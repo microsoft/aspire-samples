@@ -46,7 +46,8 @@ internal sealed class PaymentStoreHealthCheck(IConnectionMultiplexer redis, Paym
             using var probe = new Activity("payment-store health probe").Start();
             probe.ActivityTraceFlags = ActivityTraceFlags.None;
 
-            var latency = await redis.GetDatabase().PingAsync();
+            // PingAsync takes no cancellation token, so stop waiting when the check's timeout cancels the token
+            var latency = await redis.GetDatabase().PingAsync().WaitAsync(cancellationToken);
             data["latencyMs"] = (int)latency.TotalMilliseconds;
 
             return latency > s_degradedThreshold

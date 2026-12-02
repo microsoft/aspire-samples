@@ -74,7 +74,7 @@ The HealthChecksUI container polls each project's detailed `/healthz` endpoint e
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `POST` | `/api/payments` | Authorize a card payment. Returns `201` for approved and declined payments, a `400` validation problem for an unknown merchant or an amount outside 0.50–25,000, and a `503` problem when the card processor or the payment store is unavailable |
+| `POST` | `/api/payments` | Authorize a card payment. Returns `201` for approved and declined payments, a `400` validation problem for an unknown merchant, currency, or card brand or an amount outside 0.50–25,000, and a `503` problem when the card processor or the payment store is unavailable |
 | `GET` | `/api/payments?limit=20` | The most recent payments, newest first (`limit` from 1 to 50) |
 | `GET` | `/api/payments/{paymentId}` | A payment processed in the last 24 hours, or a `404` problem |
 | `GET` | `/api/merchants` | The merchants that can take payments |

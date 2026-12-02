@@ -37,5 +37,6 @@ public sealed class PaymentStore(IConnectionMultiplexer redis)
         return [.. values.Where(v => !v.IsNullOrEmpty).Select(v => JsonSerializer.Deserialize<Payment>((string)v!, JsonSerializerOptions.Web)!)];
     }
 
-    private static string PaymentKey(string paymentId) => $"payments:{paymentId}";
+    // A separate prefix keeps payment IDs from colliding with the recent-payments list key
+    private static string PaymentKey(string paymentId) => $"payment:{paymentId}";
 }

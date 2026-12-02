@@ -161,6 +161,17 @@ public static class PaymentsApi
             errors["merchantId"] = [$"Unknown merchant '{request.MerchantId}'. Use one of: {string.Join(", ", Merchants.All.Select(m => m.Id))}."];
         }
 
+        // JsonStringEnumConverter also accepts numbers, so reject values that aren't defined members
+        if (!Enum.IsDefined(request.Currency))
+        {
+            errors["currency"] = [$"Unknown currency. Use one of: {string.Join(", ", Enum.GetNames<Currency>())}."];
+        }
+
+        if (!Enum.IsDefined(request.CardBrand))
+        {
+            errors["cardBrand"] = [$"Unknown card brand. Use one of: {string.Join(", ", Enum.GetNames<CardBrand>())}."];
+        }
+
         if (request.Amount < s_minAmount || request.Amount > s_maxAmount)
         {
             errors["amount"] = [$"The amount must be between {s_minAmount} and {s_maxAmount}."];
