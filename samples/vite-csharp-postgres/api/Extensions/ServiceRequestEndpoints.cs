@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Api.Models;
 using Api.Services;
@@ -260,7 +261,8 @@ public static class ServiceRequestEndpoints
         {
             errors[field] = [$"{label} must be {maxLength} characters or fewer."];
         }
-        else if (value.Any(char.IsControl))
+        else if (value.Any(c => char.IsControl(c)
+            || char.GetUnicodeCategory(c) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
         {
             errors[field] = [$"{label} can't contain line breaks or other control characters."];
         }
