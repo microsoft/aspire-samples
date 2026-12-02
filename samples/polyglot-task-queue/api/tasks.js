@@ -57,8 +57,8 @@ export function parseSubmission(body) {
   } else if (data.length > MAX_DATA_LENGTH) {
     errors.data = [`data must be ${MAX_DATA_LENGTH.toLocaleString('en-US')} characters or fewer.`];
   }
-  if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0 || name.length > MAX_NAME_LENGTH)) {
-    errors.name = [`name must be a non-empty string of up to ${MAX_NAME_LENGTH} characters.`];
+  if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0 || name.length > MAX_NAME_LENGTH || /\p{Cc}/u.test(name))) {
+    errors.name = [`name must be a non-empty string of up to ${MAX_NAME_LENGTH} characters, without line breaks or other control characters.`];
   }
   if (Object.keys(errors).length) throw validationProblem(errors);
 

@@ -3,6 +3,7 @@
  * Scalar at `/scalar`. Keep it in sync with the handlers in index.js and the message shapes the
  * workers send back.
  */
+import { MAX_SUBSCRIBERS, summary } from './board.js';
 import { MAX_DATA_LENGTH, MAX_NAME_LENGTH, TASK_TYPES, TYPE_NAMES } from './tasks.js';
 
 const ref = (/** @type {string} */ name) => ({ $ref: `#/components/schemas/${name}` });
@@ -119,6 +120,21 @@ const routingTable = TYPE_NAMES.map((type) => {
   return `- \`${type}\`: **${label}**, published to \`${queue}\` and processed by \`${worker}\`. ${description}`;
 }).join('\n');
 
+/** Properties shared by `Task` and `TaskSummary`, in display order. */
+const taskProperties = {
+  id: { type: 'string', example: 'task-7f3a91c2' },
+  type: ref('TaskType'),
+  name: { type: 'string', example: 'northwind-invoice-INV-2026-0418.txt' },
+  status: ref('TaskStatus'),
+  worker: { type: 'string', enum: ['worker-python', 'worker-csharp', 'worker-node'], description: 'The worker the task is routed to (and, once picked up, the one processing it).' },
+  createdAt: { type: 'string', format: 'date-time' },
+  startedAt: { type: 'string', format: 'date-time', description: 'When the worker picked the task up.' },
+  completedAt: { type: 'string', format: 'date-time' },
+  durationMs: { type: 'integer', description: "The worker's processing time in milliseconds.", example: 268 },
+  traceId: { type: 'string', description: 'W3C trace id of the submission. Search for it in the Aspire dashboard.', example: traceId },
+  error: ref('TaskError'),
+};
+
 /** @param {{ simulation: boolean }} options */
 export function buildOpenApiDocument({ simulation }) {
   return {
@@ -151,7 +167,7 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['Tasks'],
           operationId: 'listTasks',
           summary: 'List tasks',
-          description: 'Returns the most recent tasks on the board, newest first. The `X-Total-Count` header has the number of tasks on the board.',
+          description: 'Returns the most recent tasks on the board, newest first, without their documents and result details (`GET /tasks/{taskId}` has them). The `X-Total-Count` header has the number of tasks on the board.',
           parameters: [
             { name: 'limit', in: 'query', description: 'How many tasks to return.', schema: { type: 'integer', minimum: 1, maximum: 500, default: 100 }, example: 20 },
           ],
@@ -159,7 +175,7 @@ export function buildOpenApiDocument({ simulation }) {
             200: {
               description: 'The latest tasks.',
               headers: { 'X-Total-Count': { description: 'Tasks on the board.', schema: { type: 'integer' }, example: 42 } },
-              content: json({ type: 'array', items: ref('Task') }, [completedTask, failedTask]),
+              content: json({ type: 'array', items: ref('TaskSummary') }, [summary(completedTask), summary(failedTask)]),
             },
             400: {
               description: '`limit` is not a whole number from 1 to 500.',
@@ -212,7 +228,7 @@ export function buildOpenApiDocument({ simulation }) {
               content: json(ref('Task'), queuedTask),
             },
             400: {
-              description: 'The task type is unknown, or the document is missing or too long.',
+              description: 'The task type is unknown, the document is missing or too long, or the name is not valid.',
               content: problemJson({
                 type: problemType[400],
                 title: 'One or more validation errors occurred.',
@@ -263,7 +279,7 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['Tasks'],
           operationId: 'streamTasks',
           summary: 'Stream the board',
-          description: 'A [server-sent event](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream that the UI follows. Each `data:` event is a snapshot of the board: the 50 latest tasks, totals by status, and per task type (one type per worker) the counts by status and the average processing time. A snapshot is sent on connect and whenever a task changes.',
+          description: `A [server-sent event](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream that the UI follows. Each \`data:\` event is a snapshot of the board: the 50 latest tasks (summaries, like \`GET /tasks\`), totals by status, and per task type (one type per worker) the counts by status and the average processing time. A snapshot is sent on connect and whenever a task changes. Up to ${MAX_SUBSCRIBERS} clients can follow the stream at once, and a client that stops reading is disconnected (\`EventSource\` reconnects).`,
           responses: {
             200: {
               description: 'The event stream.',
@@ -271,12 +287,22 @@ export function buildOpenApiDocument({ simulation }) {
                 'text/event-stream': {
                   schema: { type: 'string' },
                   example: `data: ${JSON.stringify({
-                    tasks: [completedTask],
+                    tasks: [summary(completedTask)],
                     totals: { queued: 0, processing: 0, completed: 1, failed: 0, all: 1 },
                     workers: { extract: { queued: 0, processing: 0, completed: 1, failed: 0, averageDurationMs: 268 } },
                   })}\n\n`,
                 },
               },
+            },
+            503: {
+              description: `${MAX_SUBSCRIBERS} clients are already following the stream.`,
+              content: problemJson({
+                type: problemType[503],
+                title: 'Too many stream connections',
+                status: 503,
+                detail: `The board is already streaming to ${MAX_SUBSCRIBERS} clients. Try again later.`,
+                instance: '/tasks/stream',
+              }),
             },
           },
         },
@@ -357,27 +383,40 @@ export function buildOpenApiDocument({ simulation }) {
           required: ['type', 'data'],
           properties: {
             type: ref('TaskType'),
-            name: { type: 'string', maxLength: MAX_NAME_LENGTH, description: 'Document name shown on the board.', example: 'northwind-invoice-INV-2026-0418.txt' },
-            data: { type: 'string', minLength: 1, maxLength: MAX_DATA_LENGTH, description: 'The document: CSV for `analyze`, Markdown notes for `report`, invoice text for `extract`.' },
+            name: {
+              type: 'string',
+              maxLength: MAX_NAME_LENGTH,
+              description: 'Document name shown on the board. Plain text without line breaks or other control characters.',
+              example: 'northwind-invoice-INV-2026-0418.txt',
+            },
+            data: {
+              type: 'string',
+              minLength: 1,
+              maxLength: MAX_DATA_LENGTH,
+              description: 'The document: CSV with up to 50 columns for `analyze`, Markdown notes for `report`, invoice text for `extract`.',
+            },
+          },
+        },
+        TaskSummary: {
+          type: 'object',
+          description: 'A task as `GET /tasks` and the event stream show it: without the document (`data`) and the result `details`, which `GET /tasks/{taskId}` returns.',
+          required: ['id', 'type', 'name', 'status', 'worker', 'createdAt'],
+          properties: {
+            ...taskProperties,
+            result: {
+              type: 'object',
+              required: ['headline', 'facts'],
+              properties: { headline: { type: 'string', example: completedTask.result.headline }, facts: { type: 'array', items: ref('Fact') } },
+            },
           },
         },
         Task: {
           type: 'object',
           required: ['id', 'type', 'name', 'data', 'status', 'worker', 'createdAt'],
           properties: {
-            id: { type: 'string', example: 'task-7f3a91c2' },
-            type: ref('TaskType'),
-            name: { type: 'string', example: 'northwind-invoice-INV-2026-0418.txt' },
+            ...taskProperties,
             data: { type: 'string', description: 'The submitted document.' },
-            status: ref('TaskStatus'),
-            worker: { type: 'string', enum: ['worker-python', 'worker-csharp', 'worker-node'], description: 'The worker the task is routed to (and, once picked up, the one processing it).' },
-            createdAt: { type: 'string', format: 'date-time' },
-            startedAt: { type: 'string', format: 'date-time', description: 'When the worker picked the task up.' },
-            completedAt: { type: 'string', format: 'date-time' },
-            durationMs: { type: 'integer', description: "The worker's processing time in milliseconds.", example: 268 },
-            traceId: { type: 'string', description: 'W3C trace id of the submission. Search for it in the Aspire dashboard.', example: traceId },
             result: ref('TaskResult'),
-            error: ref('TaskError'),
           },
         },
         TaskResult: {
@@ -387,7 +426,11 @@ export function buildOpenApiDocument({ simulation }) {
           properties: {
             headline: { type: 'string', description: 'One-line summary of the outcome.', example: completedTask.result.headline },
             facts: { type: 'array', items: ref('Fact'), description: 'Key figures, formatted for display.' },
-            details: { type: 'object', additionalProperties: true, description: 'Task-type specific output, such as per-group totals, report sections or invoice line items.' },
+            details: {
+              type: 'object',
+              additionalProperties: true,
+              description: 'Task-type specific output: per-column statistics and the top 10 groups, or the first 20 report sections, action items, invoice line items and email addresses. The headline and facts count all of them.',
+            },
           },
         },
         Fact: {

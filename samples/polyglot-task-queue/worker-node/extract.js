@@ -22,6 +22,8 @@ const PATTERNS = {
 };
 const LINE_ITEM = new RegExp(String.raw`^(.+?)\s*\.{3,}\s*\$${AMOUNT}\s*$`, 'gm');
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+// The result details list the first line items and email addresses; the facts count all line items.
+const MAX_LISTED = 20;
 
 const toNumber = (/** @type {string} */ amount) => Number(amount.replaceAll(',', ''));
 const money = (/** @type {number} */ value, /** @type {string} */ currency) =>
@@ -88,5 +90,5 @@ export function toResult({ fields, lineItems, emails }) {
     { label: 'Line items', value: lineItems.length ? String(lineItems.length) : undefined },
   ].filter((fact) => fact.value !== undefined);
 
-  return { headline, facts, details: { ...fields, lineItems, emails } };
+  return { headline, facts, details: { ...fields, lineItems: lineItems.slice(0, MAX_LISTED), emails: emails.slice(0, MAX_LISTED) } };
 }

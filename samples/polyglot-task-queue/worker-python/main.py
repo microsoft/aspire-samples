@@ -54,7 +54,7 @@ class HeaderGetter(Getter):
         value = carrier.get(key)
         if value is None:
             return None
-        return [value.decode() if isinstance(value, bytes) else str(value)]
+        return [value.decode(errors="replace") if isinstance(value, bytes) else str(value)]
 
     def keys(self, carrier):
         return list(carrier.keys())

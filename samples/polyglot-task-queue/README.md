@@ -37,7 +37,7 @@ graph LR
 | `report` | `tasks.report` | `worker-csharp` | Turns Markdown meeting notes into a structured report: sections, highlights, action items and reading time. |
 | `extract` | `tasks.extract` | `worker-node` | Pulls invoice number, PO, dates, line items, total and vendor out of an emailed invoice. |
 
-Each worker reports `processing` on the `task_status` queue and its outcome on the `results` queue. Every worker returns the same result envelope (`headline`, `facts`, `details`), whatever its language. The API keeps the latest tasks on an in-memory board (up to 500) and pushes changes to the UI.
+Each worker reports `processing` on the `task_status` queue and its outcome on the `results` queue. Every worker returns the same result envelope (`headline`, `facts`, `details`), whatever its language. The API keeps the latest tasks on an in-memory board (up to 500) and pushes changes to the UI as task summaries; expanding a task on the board fetches its document and result details.
 
 ## What This Demonstrates
 
@@ -66,8 +66,8 @@ Open the **Task board** link on the `frontend` resource. Choose a task type, sel
 The `api` app exposes:
 
 - `POST /tasks` - submit a document (`{ "type": "extract", "name": "invoice.txt", "data": "..." }`); `202 Accepted` with the queued task and its `traceId`.
-- `GET /tasks?limit=100` / `GET /tasks/{taskId}` / `DELETE /tasks` - list, get or clear the board.
-- `GET /tasks/stream` - server-sent events with a board snapshot whenever a task changes.
+- `GET /tasks?limit=100` / `GET /tasks/{taskId}` / `DELETE /tasks` - list task summaries (without documents and result details), get one task with its document and result, or clear the board.
+- `GET /tasks/stream` - server-sent events with a board snapshot (the 50 latest task summaries and totals) whenever a task changes.
 - `GET /tasks/samples` / `POST /tasks/samples` - list or queue the three sample documents.
 - `POST /simulate/burst?tasks=24` - run mode only; the **Simulate burst** command.
 - `GET /health`, `GET /openapi.json` and `GET /scalar`.
@@ -146,7 +146,7 @@ Open **API reference (Scalar)** on the `api` resource. The hand-written OpenAPI 
 - **API and Node.js worker**: `instrumentation.js` starts the Node.js SDK with OTLP/HTTP (protobuf) exporters for traces, metrics and logs, plus the pino and runtime instrumentations (and HTTP and Express in the API). The AppHost preloads it through `NODE_OPTIONS`. `messaging.js` creates the PRODUCER and CONSUMER spans and injects and extracts the trace context in the message headers.
 - **Python worker**: `telemetry.py` sets up the OpenTelemetry SDK with OTLP exporters and the logging handler; `main.py` propagates the context with `opentelemetry.propagate`.
 - **C# worker**: `Extensions.cs` (service defaults) exports the `TaskQueue.*` sources and meters. The RabbitMQ client's built-in tracing is turned off (`DisableTracing`) because its delivery spans start a new trace per message; `Messaging.cs` propagates the context with the OpenTelemetry propagator instead, like the other workers.
-- **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and `frontend/src/lib/tracing.ts` wraps UI actions in spans. In run mode the Vite dev server receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key, and proxies the browser's same-origin `/otlp` requests to the dashboard, adding the key server-side (see `frontend/vite.config.ts`). Because `/tasks` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is disabled in the published build.
+- **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and `frontend/src/lib/tracing.ts` wraps UI actions in spans. In run mode the Vite dev server receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key, and relays only the browser's same-origin `POST /otlp/v1/traces` requests to the dashboard, adding the key server-side (see `frontend/vite.config.ts`). Because `/tasks` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is disabled in the published build.
 
 ## Commands
 
@@ -155,20 +155,6 @@ aspire run      # Run locally
 aspire deploy   # Deploy to Docker Compose
 aspire do docker-compose-down-dc  # Teardown deployment
 ```
-
-## Security Notes
-
-This sample is intended for local demo use. RabbitMQ messages are treated as trusted internal messages, and the public HTTP endpoints are unauthenticated.
-
-The API validates input at the boundary: JSON bodies are limited to 64 KB, `type` must be `analyze`, `report` or `extract`, `data` is required and capped at 10,000 characters, `name` at 120 characters, `GET /tasks?limit=` at 500 and bursts at 100 tasks. The board keeps at most 500 tasks. The workers validate every message again, report documents they can't process as failed tasks, and drop malformed messages instead of requeueing them. The `/simulate/burst` endpoint only exists when the AppHost sets `ENABLE_BURST_SIMULATION` (run mode). Production services should add authentication and authorization, rate limits, a RabbitMQ retry and dead-letter policy, and persistent task storage.
-
-Relevant references:
-
-- [Node.js security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices)
-- [Express body parser limits](https://expressjs.com/en/resources/middleware/body-parser.html)
-- [RabbitMQ consumer acknowledgements and publisher confirms](https://www.rabbitmq.com/docs/confirms)
-- [RabbitMQ dead letter exchanges](https://www.rabbitmq.com/docs/dlx)
-- [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/)
 
 ## Key Aspire Patterns
 
@@ -225,3 +211,17 @@ with tracer.start_as_current_span(f"process {QUEUE}", context=parent, kind=SpanK
 var parent = Propagators.DefaultTextMapPropagator.Extract(default, properties.Headers, getter);
 using var activity = ActivitySource.StartActivity($"process {Queue}", ActivityKind.Consumer, parent.ActivityContext);
 ```
+
+## Security considerations
+
+This sample is built to run and inspect locally. The API checks its input at the boundary: JSON bodies are limited to 64 KB, `type` must be `analyze`, `report` or `extract`, `data` is required and capped at 10,000 characters, `name` at 120 characters on one line without control characters, `GET /tasks?limit=` at 500 and bursts at 100 tasks. The board keeps at most 500 tasks; `GET /tasks` and the event stream carry task summaries without documents or result details, and up to 50 clients can follow the stream, each disconnected if it stops reading. The workers validate every message again (the Python worker takes CSV files with up to 50 columns and single-line labels), list at most 10 groups or 20 sections, action items, line items and email addresses in their result details, report documents they can't process as failed tasks, and drop malformed messages instead of requeueing them. The following are known limitations to address before you deploy it:
+
+- **Public, unauthenticated API.** Anyone who can reach the API can submit documents, read every task's document and result (`GET /tasks`, `GET /tasks/{taskId}`, `GET /tasks/stream`) and clear the board (`DELETE /tasks`). There's no authorization or rate limiting, and `POST /tasks/samples` exists in every mode because the UI uses it (`/simulate/burst` and the dashboard commands exist only in run mode). Before deploying, add authentication, authorization and per-client rate limiting, and don't send real invoices or sales data through a deployed instance.
+- **API reference in every mode.** `/scalar` and `/openapi.json` are also served in publish mode, and `/scalar` loads a pinned Scalar release from `cdn.jsdelivr.net`. Before deploying, remove them, put them behind authentication, or serve the Scalar script yourself.
+- **Document content in telemetry.** Document names, invoice numbers, vendors and totals, report titles, CSV column names (in error messages) and result headlines go into span attributes and log messages. Redact or drop them before you export telemetry to a shared backend, and set retention and access for it.
+- **The browser telemetry relay is for local development only.** With `aspire run`, the Vite dev server holds the dashboard's OTLP API key and adds it to the browser trace exports it relays (`POST /otlp/v1/traces` only). The dev server listens on `localhost` only; don't expose it to other machines (for example with `--host`), and don't reuse this relay for a remote collector. In production, send browser telemetry to an authenticated, rate-limited collector.
+- **Inbound trace context is trusted.** The API continues the `traceparent`, `tracestate` and `baggage` headers of any caller and carries them through RabbitMQ to the workers. At a public edge, start a new trace (optionally linked to the caller's) and drop or filter incoming baggage.
+- **RabbitMQ messages are trusted.** The API and the workers accept any well-formed message on the task, `task_status` and `results` queues, so anyone with the broker credentials can queue work or forge task statuses and results. Keep the credentials secret and don't expose the broker or its Management UI. Locally, the RabbitMQ container is persistent, so queued documents survive restarts until you delete it.
+- **No durability.** The board lives in the API's memory (lost on restart and not shared between replicas), and messages a worker can't parse are dropped without a dead-letter queue. Before deploying, keep task state in a database and add a [dead-letter exchange](https://www.rabbitmq.com/docs/dlx) with a retry policy.
+
+For production deployments, also review the [Express security best practices](https://expressjs.com/en/advanced/best-practice-security.html), [Node.js security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices), [RabbitMQ consumer acknowledgements and publisher confirms](https://www.rabbitmq.com/docs/confirms) and the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).

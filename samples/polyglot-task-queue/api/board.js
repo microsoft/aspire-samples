@@ -5,12 +5,14 @@
  *
  * The board is capped at MAX_TASKS (oldest first out) and is per API instance; a real system would
  * keep task state in a database. Tasks waiting for a result are tracked apart from the board, so
- * clearing or trimming it doesn't change the pending and turnaround metrics.
+ * clearing or trimming it doesn't change the pending and turnaround metrics. Lists and stream
+ * snapshots carry task summaries; the document and the result details come with `get`.
  */
 import { tasksPending, taskTurnaround } from './telemetry.js';
 
 const MAX_TASKS = 500;
 const SNAPSHOT_SIZE = 50;
+export const MAX_SUBSCRIBERS = 50;
 
 export const STATUSES = /** @type {const} */ (['queued', 'processing', 'completed', 'failed']);
 
@@ -27,18 +29,18 @@ export const STATUSES = /** @type {const} */ (['queued', 'processing', 'complete
 const tasks = new Map();
 /** Published tasks without a result yet, by id. @type {Map<string, { type: string, createdAt: string }>} */
 const outstanding = new Map();
-/** @type {Set<(snapshot: ReturnType<typeof snapshot>) => void>} */
+/** @type {Set<(json: string) => void>} */
 const subscribers = new Set();
 let notifyPending = false;
 
-/** Coalesces bursts of updates into one push per tick. */
+/** Coalesces bursts of updates into one push per tick, serialized once for every subscriber. */
 function changed() {
   if (notifyPending || subscribers.size === 0) return;
   notifyPending = true;
   setTimeout(() => {
     notifyPending = false;
-    const current = snapshot();
-    for (const send of subscribers) send(current);
+    const json = JSON.stringify(snapshot());
+    for (const send of subscribers) send(json);
   }, 100);
 }
 
@@ -74,8 +76,16 @@ export function remove(taskId) {
 /** @param {string} taskId */
 export const get = (taskId) => tasks.get(taskId);
 
-/** Newest first. @param {number} limit */
-export const list = (limit) => [...tasks.values()].reverse().slice(0, limit);
+/**
+ * A task without its document and result details, as lists and snapshots show it.
+ * @param {Task} task
+ */
+export function summary({ data: _data, result, ...task }) {
+  return result ? { ...task, result: { headline: result.headline, facts: result.facts } } : task;
+}
+
+/** Newest first, as summaries. @param {number} limit */
+export const list = (limit) => [...tasks.values()].reverse().slice(0, limit).map(summary);
 
 /** Empties the board. Tasks still in RabbitMQ stay pending until their results arrive. */
 export function clear() {
@@ -132,8 +142,14 @@ export function snapshot() {
   return { tasks: list(SNAPSHOT_SIZE), totals: { ...totals, all: tasks.size }, workers };
 }
 
-/** @param {(snapshot: ReturnType<typeof snapshot>) => void} send @returns {() => void} unsubscribe */
+/**
+ * Follows the board: `send` gets each new snapshot as JSON. Returns undefined, without
+ * subscribing, when MAX_SUBSCRIBERS are already following it.
+ * @param {(json: string) => void} send
+ * @returns {(() => void) | undefined} unsubscribe
+ */
 export function subscribe(send) {
+  if (subscribers.size >= MAX_SUBSCRIBERS) return undefined;
   subscribers.add(send);
   return () => subscribers.delete(send);
 }

@@ -6,16 +6,21 @@ the earliest period to the latest.
 """
 
 import json
+import re
 from io import StringIO
 
 import pandas as pd
 
 PERIOD_COLUMNS = {"month", "period", "date", "quarter", "week", "year"}
+MAX_COLUMNS = 50
+TOP_GROUPS = 10
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class DatasetError(ValueError):
-    """The document can't be analyzed: it isn't CSV, has no rows, has no numeric columns, or its
-    numbers aren't finite."""
+    """The document can't be analyzed: it isn't CSV, has no rows, has too many columns or labels
+    with line breaks or other control characters, has no numeric columns, or its numbers aren't
+    finite."""
 
 
 def compact(value: float) -> str:
@@ -33,6 +38,12 @@ def load(csv_text: str) -> pd.DataFrame:
         raise DatasetError(f"The document is not a readable CSV dataset: {exc}") from exc
     if frame.empty:
         raise DatasetError("The dataset has a header but no rows.")
+    if len(frame.columns) > MAX_COLUMNS:
+        raise DatasetError(f"The dataset has {len(frame.columns)} columns; the analysis handles up to {MAX_COLUMNS}.")
+    # Column names and text values end up in results and log messages, so keep them on one line.
+    labels = [*map(str, frame.columns), *map(str, frame.select_dtypes(exclude="number").to_numpy().ravel())]
+    if any(CONTROL_CHARACTERS.search(label) for label in labels):
+        raise DatasetError("Column names and text values must not contain line breaks or other control characters.")
     return frame
 
 
@@ -85,7 +96,7 @@ def analyze(frame: pd.DataFrame) -> dict:
         by_group = frame.groupby(group)[measure].sum().sort_values(ascending=False)
         leader, leader_total = str(by_group.index[0]), float(by_group.iloc[0])
         share = leader_total / total if total else 0
-        details["groups"] = [{group: str(key), measure: round(float(value), 2)} for key, value in by_group.items()]
+        details["groups"] = [{group: str(key), measure: round(float(value), 2)} for key, value in by_group.head(TOP_GROUPS).items()]
         headline += f" across {len(by_group)} {group}s; {leader} leads with {share:.0%}"
         facts.append({"label": f"Top {group}", "value": f"{leader} ({share:.0%})"})
 

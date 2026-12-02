@@ -6,6 +6,9 @@ internal sealed record ReportSection(string Heading, int Words, int Bullets);
 
 internal sealed record Report(string Title, IReadOnlyList<ReportSection> Sections, IReadOnlyList<string> ActionItems, IReadOnlyList<string> Highlights, int WordCount)
 {
+    // The details list the first sections and action items; the headline and facts count all of them.
+    private const int MaxListed = 20;
+
     public int ReadingMinutes => Math.Max(1, (int)Math.Ceiling(WordCount / 200.0));
 
     public TaskResult ToResult() => new(
@@ -17,7 +20,7 @@ internal sealed record Report(string Title, IReadOnlyList<ReportSection> Section
             new("Reading time", $"{ReadingMinutes} min"),
             new("Action items", ActionItems.Count.ToString())
         ],
-        Details: new { Title, Sections, ActionItems, Highlights, WordCount, ReadingMinutes });
+        Details: new { Title, Sections = Sections.Take(MaxListed), ActionItems = ActionItems.Take(MaxListed), Highlights, WordCount, ReadingMinutes });
 }
 
 // Report generation: the C# worker's job. Turns Markdown meeting notes ("# Title", "## Section",

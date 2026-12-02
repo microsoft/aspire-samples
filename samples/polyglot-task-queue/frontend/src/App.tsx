@@ -22,11 +22,12 @@ interface Fact {
   value: string;
 }
 
+/** Lists and the stream leave out `data` and `result.details`; `GET /tasks/{taskId}` has them. */
 interface Task {
   id: string;
   type: TaskType;
   name: string;
-  data: string;
+  data?: string;
   status: TaskStatus;
   worker: string;
   createdAt: string;
@@ -34,7 +35,7 @@ interface Task {
   completedAt?: string;
   durationMs?: number;
   traceId?: string;
-  result?: { headline: string; facts: Fact[]; details: Record<string, unknown> } | null;
+  result?: { headline: string; facts: Fact[]; details?: Record<string, unknown> } | null;
   error?: { type: string; message: string } | null;
 }
 
@@ -108,20 +109,34 @@ const EMPTY_SNAPSHOT: Snapshot = {
 const seconds = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-/** Follows the API's task board over server-sent events. EventSource reconnects on its own. */
+/**
+ * Follows the API's task board over server-sent events. EventSource reconnects dropped connections
+ * on its own but gives up after an error response (such as a 503), so retry those after a pause.
+ */
 function useTaskStream() {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY_SNAPSHOT);
   const [connected, setConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const source = new EventSource('/tasks/stream');
-    source.onopen = () => setConnected(true);
-    source.onmessage = (event) => {
-      setSnapshot(JSON.parse(event.data) as Snapshot);
-      setConnected(true);
+    let source: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      source = new EventSource('/tasks/stream');
+      source.onopen = () => setConnected(true);
+      source.onmessage = (event) => {
+        setSnapshot(JSON.parse(event.data) as Snapshot);
+        setConnected(true);
+      };
+      source.onerror = () => {
+        setConnected(false);
+        if (source.readyState === EventSource.CLOSED) retry = setTimeout(open, 5000);
+      };
     };
-    source.onerror = () => setConnected(false);
-    return () => source.close();
+    open();
+    return () => {
+      clearTimeout(retry);
+      source.close();
+    };
   }, []);
 
   return { ...snapshot, connected };
@@ -131,6 +146,28 @@ async function problemMessage(response: Response) {
   const problem = (await response.json().catch(() => ({}))) as Problem;
   const fieldErrors = Object.values(problem.errors ?? {}).flat();
   return fieldErrors.length ? fieldErrors.join(' ') : (problem.detail ?? `The API answered ${response.status}.`);
+}
+
+/**
+ * Fetches the full task (document and result details) while its card is expanded, again when its
+ * status changes. `undefined` while loading, `null` once it has left the board.
+ */
+function useFullTask(taskId: string, status: TaskStatus, open: boolean) {
+  const [task, setTask] = useState<Task | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    fetch(`/tasks/${taskId}`, { signal: controller.signal })
+      .then((response) => (response.ok ? (response.json() as Promise<Task>) : null))
+      .then(setTask)
+      .catch(() => {
+        if (!controller.signal.aborted) setTask(null);
+      });
+    return () => controller.abort();
+  }, [taskId, status, open]);
+
+  return task;
 }
 
 function App() {
@@ -407,6 +444,8 @@ function TaskCard({ task }: { task: Task }) {
   const meta = TASK_TYPES[task.type];
   const status = STATUS[task.status] ?? STATUS.queued;
   const pending = task.status === 'queued' || task.status === 'processing';
+  const [open, setOpen] = useState(false);
+  const full = useFullTask(task.id, task.status, open);
 
   return (
     <li className={`task task-${task.status}`}>
@@ -455,10 +494,18 @@ function TaskCard({ task }: { task: Task }) {
         )}
       </div>
 
-      <details className="task-details">
+      <details className="task-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>Document{task.result ? ' and result' : ''}</summary>
-        <pre className="code-block">{task.data}</pre>
-        {task.result && <pre className="code-block">{JSON.stringify(task.result.details, null, 2)}</pre>}
+        {full === undefined ? (
+          <p className="hint">Loading…</p>
+        ) : full === null ? (
+          <p className="hint">This task is no longer on the board.</p>
+        ) : (
+          <>
+            <pre className="code-block">{full.data}</pre>
+            {full.result && <pre className="code-block">{JSON.stringify(full.result.details, null, 2)}</pre>}
+          </>
+        )}
       </details>
     </li>
   );

@@ -21,6 +21,8 @@ const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const simulationEnabled = process.env.ENABLE_BURST_SIMULATION === 'true';
 const openApiDocument = buildOpenApiDocument({ simulation: simulationEnabled });
+/** Bytes of unsent events a stream client may fall behind by before it's disconnected. */
+const MAX_STREAM_BACKLOG = 256 * 1024;
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
@@ -87,14 +89,25 @@ app.delete('/tasks', (_req, res) => {
 });
 
 app.get('/tasks/stream', (req, res) => {
+  // The client can leave while earlier middleware runs; then 'close' has already fired.
+  if (res.destroyed) return;
+  /** @param {string} chunk */
+  const write = (chunk) => {
+    // A client that stops reading would make the server buffer every snapshot for it. Drop the
+    // connection instead; EventSource reconnects and gets the latest snapshot.
+    if (res.writableLength > MAX_STREAM_BACKLOG) res.destroy();
+    else res.write(chunk);
+  };
+  const unsubscribe = board.subscribe((json) => write(`data: ${json}\n\n`));
+  if (!unsubscribe) {
+    writeProblem(req, res, new ProblemError(503, 'Too many stream connections', `The board is already streaming to ${board.MAX_SUBSCRIBERS} clients. Try again later.`));
+    return;
+  }
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   res.flushHeaders();
-  /** @param {ReturnType<typeof board.snapshot>} snapshot */
-  const send = (snapshot) => res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
-  send(board.snapshot());
-  const unsubscribe = board.subscribe(send);
-  const keepAlive = setInterval(() => res.write(': keep-alive\n\n'), 15_000);
-  req.on('close', () => {
+  write(`data: ${JSON.stringify(board.snapshot())}\n\n`);
+  const keepAlive = setInterval(() => write(': keep-alive\n\n'), 15_000);
+  res.on('close', () => {
     clearInterval(keepAlive);
     unsubscribe();
   });
@@ -135,6 +148,9 @@ app.use(
     theme: 'kepler',
     _integration: 'express',
     metaData: { title: 'Polyglot Task Queue API reference' },
+    // Load a fixed Scalar release from the CDN and keep its usage reporting off.
+    cdn: 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.js',
+    telemetry: false,
   }),
 );
 

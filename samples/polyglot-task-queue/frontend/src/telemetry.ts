@@ -1,10 +1,11 @@
 /**
  * Browser OpenTelemetry for the Aspire dashboard (run mode only).
  *
- * The browser posts spans to the same-origin `/otlp/*` path. The Vite dev server proxies it to the
- * dashboard's OTLP/HTTP endpoint and adds the dashboard API key server-side (see vite.config.ts),
- * so no secret reaches the browser and the dashboard needs no CORS configuration. Production builds
- * set `VITE_OTEL_ENABLED` to false and main.tsx never loads this module.
+ * The browser posts spans to the same-origin `/otlp/v1/traces` path. The Vite dev server relays only
+ * those requests to the dashboard's OTLP/HTTP endpoint and adds the dashboard API key server-side
+ * (see vite.config.ts), so no secret reaches the browser and the dashboard needs no CORS
+ * configuration. Production builds set `VITE_OTEL_ENABLED` to false and main.tsx never loads this
+ * module.
  *
  * Spans:
  *  - documentLoad / documentFetch / resourceFetch from the document-load instrumentation
