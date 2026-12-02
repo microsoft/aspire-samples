@@ -57,10 +57,12 @@ const frontend = await builder.addViteApp("frontend", "./frontend")
 const app = await builder.addYarp("app")
     .withConfiguration(async (yarp) =>
     {
-        const apiCluster = await yarp.addClusterWithDestination("api", "https://api");
+        // `https+http` picks the API's https endpoint when it has one (run mode, with the local
+        // development certificate) and plain http otherwise (inside the Docker Compose network).
+        const apiCluster = await yarp.addClusterWithDestination("api", "https+http://api");
         if (isRunMode)
         {
-            // Local development certificate only: deployed apps keep certificate validation on.
+            // Local development certificate only.
             await apiCluster.withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
         }
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))

@@ -105,10 +105,11 @@ const frontend = await builder.addViteApp("frontend", "./frontend")
 await builder.addYarp("app")
     .withConfiguration(async (yarp) =>
     {
-        const apiCluster = await yarp.addClusterWithDestination("api", "https://api");
+        // https with the local development certificate in run mode, plain http when published.
+        const apiCluster = await yarp.addClusterWithDestination("api", "https+http://api");
         if (isRunMode)
         {
-            // Local development certificate only: deployed apps keep certificate validation on.
+            // Local development certificate only.
             await apiCluster.withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
         }
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
@@ -134,6 +135,8 @@ await builder.addYarp("app")
 
 FastAPI uses that header as its root path (see `api/main.py`), so the OpenAPI document lists `/api` as its server and Scalar works at `/api/scalar` too.
 
+The `https+http://api` destination lets service discovery pick the API's endpoint: https in run mode, where `addUvicornApp` serves the local development certificate, and plain http inside the Docker Compose network when published.
+
 **Dashboard commands** - Dev-only buttons on the API resource:
 ```ts
 await api
@@ -153,7 +156,7 @@ This sample is built to run and inspect locally. These are its known limitations
 - **Demo endpoints while the app runs locally.** `/demo/seed` replaces the whole board and `/demo/simulate` generates activity. They exist only when the AppHost sets `ENABLE_DEMO_ENDPOINTS` (run mode), and the dashboard asks for confirmation before seeding, but while the app runs any local process, or a cross-site form post to the app's URL, can call them directly. Never set `ENABLE_DEMO_ENDPOINTS` outside local development.
 - **The browser telemetry relay is for local development only.** With `aspire run`, the Vite dev server adds the dashboard's OTLP API key to the trace exports it relays from `/otlp/v1/traces`, so anyone who can reach the app can write spans into the dashboard. Treat dashboard data, and anything an AI agent reads from it, as untrusted, and run the sample on a trusted network. Don't reuse this relay in production; send browser telemetry to an authenticated collector instead.
 - **Task content is recorded in telemetry.** Task titles and assignee names appear in span attributes (`taskboard.task.assignee`) and in structured logs; metrics use only priority and status. Don't put secrets or personal data in tasks. Before deploying, drop or redact these fields if your tasks are sensitive, and set retention and access for your telemetry backend accordingly.
-- **Relaxed certificate checks for local hops.** In run mode the YARP container accepts any certificate from the API (`dangerousAcceptAnyServerCertificate`) and from the dashboard's OTLP endpoint (`YARP_UNSAFE_OLTP_CERT_ACCEPT_ANY_SERVER_CERTIFICATE`), because both use the local development certificate. Keep these settings inside the `isRunMode` block, and use trusted certificates in deployed environments.
+- **Relaxed certificate checks for local hops, plain http when published.** In run mode the YARP container accepts any certificate from the API (`dangerousAcceptAnyServerCertificate`) and from the dashboard's OTLP endpoint (`YARP_UNSAFE_OLTP_CERT_ACCEPT_ANY_SERVER_CERTIFICATE`), because both use the local development certificate. When published, YARP calls the API over plain http inside the Docker Compose network. Keep these settings inside the `isRunMode` block, and if the network between YARP and the API isn't trusted, serve the API over https with a trusted certificate.
 - **The API reference is public.** `/scalar`, `/openapi.json`, `/docs` and `/redoc` are served in every mode and are reachable through YARP under `/api` once deployed, and the Scalar page loads a pinned `@scalar/api-reference` script from jsDelivr. Before deploying, turn them off outside development or put them behind authentication, and self-host the script if you can't load third-party code.
 - **In-memory storage with basic caps.** Tasks are lost when the API restarts. The board holds at most 100 tasks, titles are limited to 200 characters, assignee names to 60 and list pages to 100 tasks; these are safeguards, not per-user quotas, so one client can fill the board for everyone. Before deploying, use persistent storage and add per-user quotas or rate limiting.
 
