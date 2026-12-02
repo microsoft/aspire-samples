@@ -2,6 +2,7 @@
 @using System.Text.Json.Nodes
 @using System.ComponentModel.DataAnnotations
 @inject HttpClient Http
+@inject CheckoutClient Checkout
 @inject IdentityAuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
 
@@ -51,22 +52,23 @@
                 <button type="submit" class="btn btn-primary btn-lg">Sign in</button>
             </EditForm>
 
-            <aside class="demo-creds">
-                <span class="eyebrow">Demo credentials</span>
-                <dl>
-                    <div><dt>Email</dt><dd class="mono">@TestEmail</dd></div>
-                    <div><dt>Password</dt><dd class="mono">@TestPassword</dd></div>
-                </dl>
-            </aside>
+            @if (_demoUser is not null)
+            {
+                <aside class="demo-creds">
+                    <span class="eyebrow">Demo credentials</span>
+                    <dl>
+                        <div><dt>Email</dt><dd class="mono">@_demoUser.Email</dd></div>
+                        <div><dt>Password</dt><dd class="mono">@_demoUser.Password</dd></div>
+                    </dl>
+                </aside>
+            }
         </NotAuthorized>
     </AuthorizeView>
 </section>
 
 @code {
-    private const string TestEmail = "test@contoso.com";
-    private const string TestPassword = "Password1!";
-
     private string? errorMessage;
+    private DemoUser? _demoUser;
 
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }
@@ -74,13 +76,25 @@
     [SupplyParameterFromForm]
     private InputModel Input { get; set; } = default!;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        Input ??= new InputModel
+        Input ??= new InputModel();
+
+        try
         {
-            Email = TestEmail,
-            Password = TestPassword
-        };
+            // Offered by the service in Development only, where it creates the demo customer
+            _demoUser = await Checkout.GetDemoUserAsync();
+        }
+        catch (HttpRequestException)
+        {
+            // Without the demo customer the form simply starts empty
+        }
+
+        if (_demoUser is not null && Input.Email.Length == 0 && Input.Password.Length == 0)
+        {
+            Input.Email = _demoUser.Email;
+            Input.Password = _demoUser.Password;
+        }
     }
 
     public async Task LoginUser()

@@ -49,7 +49,6 @@ public static class CheckoutApi
                 TimeProvider timeProvider) =>
             {
                 Activity.Current?.SetTag("checkout.cart.id", cartId.ToString());
-                Activity.Current?.SetTag("checkout.product.sku", sku);
 
                 if (update.Quantity is < 0 or > CartItemUpdate.MaxQuantity)
                 {
@@ -70,6 +69,8 @@ public static class CheckoutApi
                         detail: $"No product exists with SKU '{sku}'.",
                         statusCode: StatusCodes.Status404NotFound);
                 }
+
+                Activity.Current?.SetTag("checkout.product.sku", product.Sku);
 
                 var added = cart.SetQuantity(product, update.Quantity, timeProvider.GetUtcNow());
                 if (added is null)

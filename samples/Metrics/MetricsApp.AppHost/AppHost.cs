@@ -10,7 +10,7 @@ var prometheus = builder.AddContainer("prometheus", "prom/prometheus", "v3.2.1")
     .WithHttpHealthCheck("/-/ready")
     .WithUrlForEndpoint("http", u => u.DisplayText = "Prometheus");
 
-var grafana = builder.AddContainer("grafana", "grafana/grafana")
+var grafana = builder.AddContainer("grafana", "grafana/grafana", "13.0.14")
     .WithBindMount("../grafana/config", "/etc/grafana", isReadOnly: true)
     .WithBindMount("../grafana/dashboards", "/var/lib/grafana/dashboards", isReadOnly: true)
     .WithEnvironment("PROMETHEUS_ENDPOINT", prometheus.GetEndpoint("http"))

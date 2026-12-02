@@ -13,7 +13,14 @@ public sealed class CheckoutClient(HttpClient http)
         http.GetFromJsonAsync<CheckoutOverview>("api/orders/overview");
 
     public async Task<string?> GetGrafanaUrlAsync() =>
-        (await http.GetFromJsonAsync<StartupConfig>("api/startup"))?.GrafanaUrl;
+        (await GetStartupConfigAsync())?.GrafanaUrl;
+
+    /// <summary>Returns the demo customer's sign-in, or null when the service doesn't offer one (outside Development).</summary>
+    public async Task<DemoUser?> GetDemoUserAsync() =>
+        (await GetStartupConfigAsync())?.DemoUser;
+
+    private Task<StartupConfig?> GetStartupConfigAsync() =>
+        http.GetFromJsonAsync<StartupConfig>("api/startup");
 
     public async Task<Cart> CreateCartAsync()
     {
@@ -54,5 +61,5 @@ public sealed class CheckoutClient(HttpClient http)
         return (null, problem?.Detail ?? $"Checkout failed ({(int)response.StatusCode} {response.ReasonPhrase}).");
     }
 
-    private sealed record StartupConfig(string? GrafanaUrl);
+    private sealed record StartupConfig(string? GrafanaUrl, DemoUser? DemoUser);
 }

@@ -40,6 +40,8 @@ public sealed record CheckoutOverview(
 
 public sealed record ProblemDetails(string? Title, string? Detail, int? Status);
 
+public sealed record DemoUser(string Email, string Password);
+
 public static class Labels
 {
     private static readonly System.Globalization.CultureInfo s_usd = System.Globalization.CultureInfo.GetCultureInfo("en-US");

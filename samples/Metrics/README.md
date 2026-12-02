@@ -7,7 +7,7 @@ The instrumented app is the checkout service for **Contoso Outfitters**, a small
 ![Contoso Outfitters checkout console with order, revenue, average order, declined payment and open cart totals above a live table of recent checkouts with their payment method, total and checkout time (light theme)](./images/metrics-app-light.png#gh-light-mode-only)
 ![Contoso Outfitters checkout console with order, revenue, average order, declined payment and open cart totals above a live table of recent checkouts with their payment method, total and checkout time (dark theme)](./images/metrics-app-dark.png#gh-dark-mode-only)
 
-The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live orders** shows the checkout totals and the latest checkouts, refreshed every two seconds. **Shop** lets you fill a cart, pick shipping and payment, and place an order. Carts are anonymous, but checkout calls a protected endpoint, so you sign in first with the demo customer (`test@contoso.com` / `Password1!`, created in Development only). The UI supports light and dark themes.
+The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live orders** shows the checkout totals and the latest checkouts, refreshed every two seconds. **Shop** lets you fill a cart, pick shipping and payment, and place an order. Carts are anonymous, but checkout calls a protected endpoint, so you sign in first with the demo customer `test@contoso.com` / `Password1!`, which the app creates and the sign-in page fills in when it runs in Development. The UI supports light and dark themes.
 
 ![Contoso Outfitters shop with outdoor gear product cards next to an order confirmation listing a rain shell, a backpack and two headlamps with subtotal, express shipping, sales tax and the total charged (light theme)](./images/metrics-checkout-light.png#gh-light-mode-only)
 ![Contoso Outfitters shop with outdoor gear product cards next to an order confirmation listing a rain shell, a backpack and two headlamps with subtotal, express shipping, sales tax and the total charged (dark theme)](./images/metrics-checkout-dark.png#gh-dark-mode-only)
@@ -54,7 +54,7 @@ For more information about using Grafana dashboards, see the [Grafana documentat
   - **Simulate card issuer outage** (`POST /dev/card-issuer-outage`) asks for confirmation, then makes card payments take 1–3 seconds and declines about a third of them for two minutes.
 - **otelcollector**: the custom OpenTelemetry Collector resource (see `MetricsApp.AppHost/OpenTelemetryCollector`). Every resource's `OTEL_EXPORTER_OTLP_ENDPOINT` points at it; it forwards traces, logs, and metrics to the Aspire dashboard and also exports metrics to Prometheus. Its health check uses the collector's `health_check` extension.
 - **prometheus**: stores the metrics it receives on its OTLP endpoint (`--web.enable-otlp-receiver`), including histogram exemplars (`--enable-feature=exemplar-storage`).
-- **grafana**: provisioned with the Prometheus data source and the **Checkout**, **ASP.NET Core**, and **ASP.NET Core Endpoint** dashboards. **Checkout dashboard** opens the checkout dashboard.
+- **grafana**: provisioned with the Prometheus data source and the **Checkout**, **ASP.NET Core**, and **ASP.NET Core Endpoint** dashboards. You use it without signing in, with the Editor role, so you can edit panels and queries. **Checkout dashboard** opens the checkout dashboard.
 
 ### API reference
 
@@ -115,3 +115,17 @@ The **Checkout** dashboard (`grafana/dashboards/checkout.json`) is Grafana's hom
 - The **ASP.NET Core** link opens the .NET team's ASP.NET Core dashboard for the same app, including request duration, error rate, and the busiest endpoints.
 
 Change the time range, enable auto-refresh, or edit the panels to try your own PromQL queries.
+
+## Security considerations
+
+This sample is built for local development. Before you deploy it or reuse its code, address these known limitations:
+
+- **Demo customer**: `test@contoso.com` / `Password1!` is hard-coded in `MetricsApp/Auth.cs`. In Development the app creates the account, and `GET /api/startup` passes it to the sign-in page, which shows and fills it in. Remove the seeded account and the `demoUser` value before deploying.
+- **Open sign-up**: the ASP.NET Core Identity endpoints, including `POST /api/register`, are mapped in every environment, and users are stored in an in-memory EF Core database. Use a persistent store, require email confirmation, and decide whether anyone should be able to register.
+- **Simulation endpoints**: `POST /dev/simulate-checkouts` and `POST /dev/card-issuer-outage` back the dashboard commands. They're mapped only in Development and don't require authentication, so any local process, or a web page you visit, can call them. Keep them out of every other environment.
+- **Anonymous carts**: anyone who knows a cart ID can read, change, or abandon the cart, and any signed-in customer can check it out. Tie carts to a session or customer.
+- **Public order data**: the **Live orders** console and `GET /api/orders/overview` don't require sign-in and show store-wide revenue, declined payments, and recent order IDs and totals. Protect them with an authorization policy.
+- **Unbounded in-memory state**: carts are kept in process memory with no limit or expiry, and no endpoint is rate limited. Use a store with expiry and add rate limiting.
+- **Observability containers**: Grafana allows anonymous access with the Editor role, Prometheus accepts OTLP writes from anyone who can reach it, and the collector's OTLP receivers accept unauthenticated telemetry and forward it to the Aspire dashboard with the dashboard's API key. In run mode they're only reachable from your machine. Before deploying, turn off anonymous access in Grafana and set up sign-in, keep Prometheus and the collector on an internal network, and keep the pinned images current.
+- **Collector certificate checks**: the collector skips certificate validation (`insecure_skip_verify: true`) when it sends telemetry to the Aspire dashboard, because the development certificate is issued for `localhost`. Use a trusted certificate and remove the setting outside local development.
+- **Telemetry content**: spans carry `checkout.customer.id`, the Identity user ID. If you connect a real payment provider, never record card numbers, security codes, expiry dates, email addresses, or raw provider responses in spans, logs, or metric tags.

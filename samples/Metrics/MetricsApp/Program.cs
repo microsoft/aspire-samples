@@ -59,7 +59,12 @@ app.MapDefaultEndpoints();
 var api = app.MapGroup("/api");
 api.MapIdentityApi<MyUser>().WithTags("Account");
 api.MapCheckoutApi();
-api.MapGet("/startup", (IConfiguration configuration) => new { GrafanaUrl = configuration["GRAFANA_URL"] })
+api.MapGet("/startup", (IConfiguration configuration, IHostEnvironment environment) => new
+    {
+        GrafanaUrl = configuration["GRAFANA_URL"],
+        // The demo customer only exists in Development (see below), so only then does the sign-in page offer it
+        DemoUser = environment.IsDevelopment() ? new { Email = Auth.TestUserEmail, Password = Auth.TestUserPassword } : null
+    })
     .ExcludeFromDescription();
 
 app.MapFallbackToFile("index.html");
