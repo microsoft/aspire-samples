@@ -45,10 +45,10 @@ public sealed class WorkerTelemetry
 
     public void TaskStarted(string taskType) => _active.Add(1, TaskType(taskType));
 
-    public void TaskFinished(string taskType, string outcome, TimeSpan elapsed, string? errorType)
-    {
-        _active.Add(-1, TaskType(taskType));
+    public void TaskEnded(string taskType) => _active.Add(-1, TaskType(taskType));
 
+    public void RecordOutcome(string taskType, string outcome, TimeSpan elapsed, string? errorType)
+    {
         var tags = new TagList { { "taskqueue.task.type", taskType }, { "taskqueue.task.outcome", outcome } };
         _processed.Add(1, tags);
         _duration.Record(elapsed.TotalSeconds, tags);

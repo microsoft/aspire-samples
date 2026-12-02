@@ -230,7 +230,7 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['Tasks'],
           operationId: 'clearTasks',
           summary: 'Clear the board',
-          description: 'Removes every task from the board. Messages already in RabbitMQ are still processed; their results are ignored.',
+          description: "Removes every task from the board. Tasks already in RabbitMQ are still processed and still count in the `taskqueue.tasks.pending` and `taskqueue.task.turnaround` metrics; their results just don't return to the board.",
           responses: { 200: { description: 'How many tasks were removed.', content: json(ref('ClearResult'), { cleared: 42 }) } },
         },
       },

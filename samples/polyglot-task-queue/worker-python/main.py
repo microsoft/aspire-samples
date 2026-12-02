@@ -85,7 +85,7 @@ def messaging_attributes(operation: str, queue: str, message_id: str | None, tas
 
 async def publish(channel: AbstractChannel, queue: str, payload: dict) -> None:
     """Publishes JSON under a PRODUCER span whose context is injected into the message headers."""
-    body = json.dumps(payload).encode()
+    body = json.dumps(payload, allow_nan=False).encode()
     message_id = uuid.uuid4().hex
     attributes = messaging_attributes("send", queue, message_id, payload["taskId"], len(body))
     with tracer.start_as_current_span(f"publish {queue}", kind=SpanKind.PRODUCER, attributes=attributes):
@@ -151,10 +151,12 @@ async def handle_task(channel: AbstractChannel, task: dict, span: Span) -> None:
 
     attributes = {"taskqueue.task.type": TASK_TYPE}
     started = time.perf_counter()
-    worker_metrics.active.add(1, attributes)
     await publish(channel, STATUS_QUEUE, {"taskId": task_id, "status": "processing", "worker": WORKER, "startedAt": datetime.now(timezone.utc).isoformat()})
 
     result, error = None, None
+    # Active once the API knows the task is processing; the finally balances it however the work
+    # ends, cancellation included.
+    worker_metrics.active.add(1, attributes)
     try:
         if invalid:
             raise InvalidTaskError(invalid)

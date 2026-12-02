@@ -2,9 +2,10 @@
 
 pandas profiles a CSV dataset (for example monthly sales by region): totals and averages for the
 numeric columns, the leading group for the last numeric column (the measure) and its trend from
-the first period to the last.
+the earliest period to the latest.
 """
 
+import json
 from io import StringIO
 
 import pandas as pd
@@ -13,7 +14,8 @@ PERIOD_COLUMNS = {"month", "period", "date", "quarter", "week", "year"}
 
 
 class DatasetError(ValueError):
-    """The document can't be analyzed: it isn't CSV, has no rows, or has no numeric columns."""
+    """The document can't be analyzed: it isn't CSV, has no rows, has no numeric columns, or its
+    numbers aren't finite."""
 
 
 def compact(value: float) -> str:
@@ -34,17 +36,29 @@ def load(csv_text: str) -> pd.DataFrame:
     return frame
 
 
+def chronological(periods: pd.Index) -> pd.Index:
+    """Puts period labels in time order: numbers (years, weeks) and labels pandas reads as dates
+    (2026-07, Jul 2026, July, 2026-Q3). Other labels keep the order they appear in the dataset."""
+    if pd.api.types.is_numeric_dtype(periods):
+        return periods.sort_values()
+    dates = pd.to_datetime(periods.astype(str), format="mixed", errors="coerce", utc=True)
+    return periods[dates.argsort()] if dates.notna().all() else periods
+
+
 def analyze(frame: pd.DataFrame) -> dict:
     """Returns the result envelope every worker sends back: headline, facts and details."""
-    numeric = frame.select_dtypes(include="number")
+    # Time columns label the rows, even when pandas reads them as numbers (a year or a week).
+    periods = [column for column in frame.columns if str(column).strip().lower() in PERIOD_COLUMNS]
+    period = periods[0] if periods else None
+    # Empty columns have nothing to profile (pandas reads them as all-NaN numbers).
+    values = frame.drop(columns=periods).dropna(axis="columns", how="all")
+    numeric = values.select_dtypes(include="number")
     if numeric.empty:
         columns = ", ".join(map(str, frame.columns))
         raise DatasetError(f"The dataset has no numeric columns to analyze (found: {columns}).")
 
     measure = str(numeric.columns[-1])
-    labels = [str(column) for column in frame.columns if column not in numeric.columns]
-    period = next((column for column in labels if column.lower() in PERIOD_COLUMNS), None)
-    group = next((column for column in labels if column != period), None)
+    group = next((str(column) for column in values.columns if column not in numeric.columns), None)
     total = float(numeric[measure].sum())
 
     details: dict = {
@@ -75,8 +89,9 @@ def analyze(frame: pd.DataFrame) -> dict:
         headline += f" across {len(by_group)} {group}s; {leader} leads with {share:.0%}"
         facts.append({"label": f"Top {group}", "value": f"{leader} ({share:.0%})"})
 
-    if period:
-        by_period = frame.groupby(period, sort=True)[measure].sum()
+    if period is not None:
+        by_period = frame.groupby(period, sort=False)[measure].sum()
+        by_period = by_period.reindex(chronological(by_period.index))
         if len(by_period) > 1 and by_period.iloc[0]:
             change = float(by_period.iloc[-1] / by_period.iloc[0] - 1)
             direction = "up" if change >= 0 else "down"
@@ -84,4 +99,11 @@ def analyze(frame: pd.DataFrame) -> dict:
             headline += f", {direction} {abs(change):.0%} from {by_period.index[0]} to {by_period.index[-1]}"
             facts.append({"label": "Trend", "value": f"{change:+.1%}"})
 
-    return {"headline": headline, "facts": facts, "details": details}
+    result = {"headline": headline, "facts": facts, "details": details}
+    # Results travel as JSON, which has no NaN or Infinity: an `inf` cell or a total too large for a
+    # float makes the dataset unprocessable rather than producing a message the API can't parse.
+    try:
+        json.dumps(result, allow_nan=False)
+    except ValueError as exc:
+        raise DatasetError("The dataset has infinite values or numbers too large to total.") from exc
+    return result

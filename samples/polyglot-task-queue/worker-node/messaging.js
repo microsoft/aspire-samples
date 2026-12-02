@@ -170,16 +170,28 @@ export async function consume(channel, queue, handler) {
     };
 
     void tracer.startActiveSpan(`process ${queue}`, { kind: SpanKind.CONSUMER, attributes }, parent, async (span) => {
+      /** @type {Error | undefined} */
+      let failure;
       try {
         await handler(JSON.parse(msg.content.toString('utf8')), span);
-        channel.ack(msg);
       } catch (err) {
-        const error = /** @type {Error} */ (err);
-        span.recordException(error);
-        span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-        span.setAttribute('error.type', error.name);
-        logger.error({ queue, error: error.message }, `Dropped a ${queue} message that could not be processed`);
-        channel.nack(msg, false, false);
+        failure = /** @type {Error} */ (err);
+        span.recordException(failure);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
+        span.setAttribute('error.type', failure.name);
+      }
+
+      try {
+        if (failure) {
+          channel.nack(msg, false, false);
+          logger.error({ queue, error: failure.message }, `Dropped a ${queue} message that could not be processed`);
+        } else {
+          channel.ack(msg);
+        }
+      } catch (err) {
+        // The channel closed while the message was being handled (RabbitMQ disconnected). The broker
+        // requeues unacknowledged messages, so it's redelivered once connect() has reconnected.
+        logger.warn({ queue, error: /** @type {Error} */ (err).message }, `The channel closed before a ${queue} message was settled; RabbitMQ will redeliver it`);
       } finally {
         span.end();
       }

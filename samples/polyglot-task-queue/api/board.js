@@ -4,7 +4,8 @@
  * it over server-sent events (`GET /tasks/stream`).
  *
  * The board is capped at MAX_TASKS (oldest first out) and is per API instance; a real system would
- * keep task state in a database.
+ * keep task state in a database. Tasks waiting for a result are tracked apart from the board, so
+ * clearing or trimming it doesn't change the pending and turnaround metrics.
  */
 import { tasksPending, taskTurnaround } from './telemetry.js';
 
@@ -24,12 +25,11 @@ export const STATUSES = /** @type {const} */ (['queued', 'processing', 'complete
 
 /** @type {Map<string, Task>} */
 const tasks = new Map();
+/** Published tasks without a result yet, by id. @type {Map<string, { type: string, createdAt: string }>} */
+const outstanding = new Map();
 /** @type {Set<(snapshot: ReturnType<typeof snapshot>) => void>} */
 const subscribers = new Set();
 let notifyPending = false;
-
-const isPending = (/** @type {Task} */ task) => task.status === 'queued' || task.status === 'processing';
-const typeAttributes = (/** @type {Task} */ task) => ({ 'taskqueue.task.type': task.type });
 
 /** Coalesces bursts of updates into one push per tick. */
 function changed() {
@@ -42,27 +42,32 @@ function changed() {
   }, 100);
 }
 
-/** @param {Task} task */
-function forget(task) {
-  tasks.delete(task.id);
-  if (isPending(task)) tasksPending.add(-1, typeAttributes(task));
+/** Stops counting a task as pending: it reported a result, or never reached the broker. @param {string} taskId */
+function retire(taskId) {
+  const submitted = outstanding.get(taskId);
+  if (submitted) {
+    outstanding.delete(taskId);
+    tasksPending.add(-1, { 'taskqueue.task.type': submitted.type });
+  }
+  return submitted;
 }
 
 /** @param {Task} task */
 export function add(task) {
   tasks.set(task.id, task);
-  tasksPending.add(1, typeAttributes(task));
-  for (const oldest of tasks.values()) {
+  outstanding.set(task.id, { type: task.type, createdAt: task.createdAt });
+  tasksPending.add(1, { 'taskqueue.task.type': task.type });
+  for (const oldest of tasks.keys()) {
     if (tasks.size <= MAX_TASKS) break;
-    forget(oldest);
+    tasks.delete(oldest);
   }
   changed();
 }
 
 /** Removes a task whose message never reached the broker. @param {string} taskId */
 export function remove(taskId) {
-  const task = tasks.get(taskId);
-  if (task) forget(task);
+  retire(taskId);
+  tasks.delete(taskId);
   changed();
 }
 
@@ -72,9 +77,10 @@ export const get = (taskId) => tasks.get(taskId);
 /** Newest first. @param {number} limit */
 export const list = (limit) => [...tasks.values()].reverse().slice(0, limit);
 
+/** Empties the board. Tasks still in RabbitMQ stay pending until their results arrive. */
 export function clear() {
   const count = tasks.size;
-  for (const task of [...tasks.values()]) forget(task);
+  tasks.clear();
   changed();
   return count;
 }
@@ -89,19 +95,19 @@ export function markProcessing({ taskId, worker, startedAt }) {
 }
 
 /**
- * Records a worker's outcome, plus the task's turnaround (submitted -> result) metric.
+ * Records a worker's outcome, plus the task's turnaround (submitted -> result) metric, also for a
+ * task cleared from the board while it was in flight. Duplicate results (redeliveries) count once.
  * @param {{ taskId: string, status: 'completed' | 'failed', worker: string, completedAt: string, durationMs: number, result?: TaskResult, error?: Task['error'] }} update
  */
 export function markFinished({ taskId, status, worker, completedAt, durationMs, result, error }) {
+  const submitted = retire(taskId);
+  if (submitted) {
+    const turnaround = (Date.parse(completedAt) - Date.parse(submitted.createdAt)) / 1000;
+    if (turnaround >= 0) taskTurnaround.record(turnaround, { 'taskqueue.task.type': submitted.type, 'taskqueue.task.outcome': status });
+  }
   const task = tasks.get(taskId);
   if (!task) return undefined; // cleared from the board while it was in flight
-  const wasPending = isPending(task);
   Object.assign(task, { status, worker, completedAt, durationMs, result, error });
-  if (wasPending) {
-    tasksPending.add(-1, typeAttributes(task));
-    const turnaround = (Date.parse(completedAt) - Date.parse(task.createdAt)) / 1000;
-    if (turnaround >= 0) taskTurnaround.record(turnaround, { ...typeAttributes(task), 'taskqueue.task.outcome': status });
-  }
   changed();
   return task;
 }

@@ -119,7 +119,7 @@ Each service has its own meter. The three workers publish the same instruments, 
 | `TaskQueue.Worker.CSharp` | `taskqueue.report.words` | Histogram | `{word}` | |
 | `TaskQueue.Worker.Node` | `taskqueue.extraction.fields` | Counter | `{field}` | `taskqueue.field.name` |
 
-Attributes only use small, fixed sets of values; task ids and document names go on spans and logs. During a burst, `taskqueue.tasks.pending` climbs and drains as the workers catch up. The Node.js services also report HTTP and runtime metrics, and the C# worker .NET runtime metrics.
+Attributes only use small, fixed sets of values; task ids and document names go on spans and logs. During a burst, `taskqueue.tasks.pending` climbs and drains as the workers catch up; clearing the board doesn't change it. The Node.js services also report HTTP and runtime metrics, and the C# worker .NET runtime metrics.
 
 ### Structured logs
 

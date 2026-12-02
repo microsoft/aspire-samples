@@ -92,13 +92,14 @@ async function handleTask(message, span) {
 
   const attributes = { 'taskqueue.task.type': TASK_TYPE };
   const started = performance.now();
-  tasksActive.add(1, attributes);
   await publish(STATUS_QUEUE, { taskId, status: 'processing', worker: WORKER, startedAt: new Date().toISOString() });
 
   /** @type {ReturnType<typeof toResult> | undefined} */
   let result;
   /** @type {{ type: string, message: string } | undefined} */
   let error;
+  // Active once the API knows the task is processing; the finally balances it however the work ends.
+  tasksActive.add(1, attributes);
   try {
     if (invalid) throw new InvalidTaskError(invalid);
     const extraction = await extract({ taskId, name, data: message.data });

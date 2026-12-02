@@ -88,12 +88,14 @@ internal sealed partial class ReportWorker(IConnection connection, WorkerTelemet
         activity?.SetTag("taskqueue.document.name", name);
 
         var started = Stopwatch.GetTimestamp();
-        telemetry.TaskStarted(TaskType);
         await Messaging.PublishAsync(publisher, connection.Endpoint, Messaging.StatusQueue, taskId,
             new StatusMessage(taskId, "processing", WorkerName, DateTimeOffset.UtcNow), cancellationToken);
 
         TaskResult? result = null;
         TaskError? error = null;
+        // Active once the API knows the task is processing; the finally balances it however the work
+        // ends, cancellation included.
+        telemetry.TaskStarted(TaskType);
         try
         {
             result = await GenerateReportAsync(taskId, name, Validate(task), cancellationToken);
@@ -111,10 +113,14 @@ internal sealed partial class ReportWorker(IConnection connection, WorkerTelemet
                 logger.ReportFailed(ex, taskId, name);
             }
         }
+        finally
+        {
+            telemetry.TaskEnded(TaskType);
+        }
 
         var elapsed = Stopwatch.GetElapsedTime(started);
         var outcome = error is null ? "completed" : "failed";
-        telemetry.TaskFinished(TaskType, outcome, elapsed, error?.Type);
+        telemetry.RecordOutcome(TaskType, outcome, elapsed, error?.Type);
 
         await Messaging.PublishAsync(publisher, connection.Endpoint, Messaging.ResultsQueue, taskId,
             new ResultMessage(taskId, outcome, WorkerName, DateTimeOffset.UtcNow, (long)elapsed.TotalMilliseconds, result, error), cancellationToken);
