@@ -198,6 +198,10 @@ export function createApp(redis: NotesDatabase, { demoEndpoints = false, logger 
             response.json({ created, replaced, notes });
         }));
     }
+    // Unknown routes, including the seed route when demo endpoints are off, get a problem details 404 too.
+    app.use((request, response) => {
+        problem(request, response, 404, 'Not found', 'No endpoint matches this method and path. GET /notes lists the stored notes.');
+    });
     const handleError: ErrorRequestHandler = (error: unknown, request, response, _next) => {
         if (error && typeof error === 'object' && 'type' in error) {
             if (error.type === 'entity.parse.failed') {

@@ -133,7 +133,12 @@ test('the seed endpoint and its OpenAPI operation exist only when enabled', asyn
             const document = await (await app.request('/openapi.json')).json();
             assert.deepEqual(Object.keys(document.paths['/notes/{id}']), ['parameters', 'get', 'put', 'delete']);
             assert.equal('/dev/notes/seed' in document.paths, demoEndpoints);
-            assert.equal((await app.request('/dev/notes/seed', { method: 'POST' })).status, demoEndpoints ? 200 : 404);
+            const seed = await app.request('/dev/notes/seed', { method: 'POST' });
+            assert.equal(seed.status, demoEndpoints ? 200 : 404);
+            if (!demoEndpoints) {
+                assert.match(seed.headers.get('content-type')!, /application\/problem\+json/);
+                assert.equal((await seed.json()).instance, '/dev/notes/seed');
+            }
         } finally {
             await app.close();
         }

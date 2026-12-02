@@ -133,7 +133,7 @@ Note IDs never become metric tags. Because REPL edits bypass the API, `notes.sto
 | `DELETE` | `/notes/{id}` | Delete a note (`204`) |
 | `POST` | `/dev/notes/seed` | Run mode only: write the sample notes |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with an `instance` and a `traceId`: a `400` validation problem with `errors.id`, `errors.text` or `errors.body`, `404` for a missing note, `413` for a body over 10 KiB, `415` for a non-JSON body and `503` when Redis is unavailable.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with an `instance` and a `traceId`: a `400` validation problem with `errors.id`, `errors.text` or `errors.body`, `404` for a missing note or an unknown route, `413` for a body over 10 KiB, `415` for a non-JSON body and `503` when Redis is unavailable.
 
 ## Data and lifecycle
 

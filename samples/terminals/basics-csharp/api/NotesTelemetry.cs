@@ -14,6 +14,7 @@ public sealed class NotesTelemetry
 
     private readonly Counter<long> _operations;
     private readonly Histogram<int> _textLength;
+    private readonly SemaphoreSlim _storedNotesLock = new(1, 1);
     private long _storedNotes = -1;
 
     public NotesTelemetry(IMeterFactory meterFactory)
@@ -52,24 +53,36 @@ public sealed class NotesTelemetry
     public void TextWritten(int length, bool created) =>
         _textLength.Record(length, new KeyValuePair<string, object?>("notes.outcome", created ? "created" : "replaced"));
 
-    public void NotesListed(int count) => Interlocked.Exchange(ref _storedNotes, count);
+    /// <summary>
+    /// List, seed, create and delete hold this lock while they call Redis and update <c>notes.stored</c>, so the gauge
+    /// applies list counts and create/delete changes in the order Redis ran them. Otherwise a list could count a new
+    /// note before its create adds one, reporting it twice.
+    /// </summary>
+    public async Task<IDisposable> LockStoredNotesAsync()
+    {
+        await _storedNotesLock.WaitAsync();
+        return new Releaser(_storedNotesLock);
+    }
 
+    /// <summary>Call while holding <see cref="LockStoredNotesAsync"/>.</summary>
+    public void NotesListed(int count) => Volatile.Write(ref _storedNotes, count);
+
+    /// <summary>Call while holding <see cref="LockStoredNotesAsync"/>.</summary>
     public void StoredNotesChanged(int delta)
     {
-        long current;
-        do
+        if (_storedNotes >= 0)
         {
-            current = Volatile.Read(ref _storedNotes);
-            if (current < 0)
-            {
-                return;
-            }
+            Volatile.Write(ref _storedNotes, Math.Max(0, _storedNotes + delta));
         }
-        while (Interlocked.CompareExchange(ref _storedNotes, Math.Max(0, current + delta), current) != current);
     }
 
     private IEnumerable<Measurement<long>> ObserveStoredNotes() =>
         Volatile.Read(ref _storedNotes) is >= 0 and var count ? [new Measurement<long>(count)] : [];
+
+    private sealed class Releaser(SemaphoreSlim semaphore) : IDisposable
+    {
+        public void Dispose() => semaphore.Release();
+    }
 }
 
 /// <summary>A domain span plus its operation count. Disposing without an outcome marks the operation as failed.</summary>

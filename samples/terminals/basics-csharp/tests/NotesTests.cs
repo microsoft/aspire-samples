@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -107,6 +108,40 @@ public class NotesTests
     }
 
     [Fact]
+    public async Task StoredNotesGaugeCountsANoteCreatedDuringAListOnce()
+    {
+        await using var factory = new NotesFactory();
+        using var client = factory.CreateClient();
+        var meterFactory = factory.Services.GetRequiredService<IMeterFactory>();
+        long? stored = null;
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Name == "notes.stored" && instrument.Meter.Scope == meterFactory)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => stored = value);
+        listener.Start();
+        await client.GetAsync("/notes");
+
+        // The write lands in the store, then a list starts before the PUT hears back.
+        factory.Store.HeldWrite = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var put = client.PutAsJsonAsync("/notes/welcome", new { text = "Hello from Slumber!" });
+        await factory.Store.WriteLanded.Task;
+        var list = client.GetAsync("/notes");
+        await Task.WhenAny(list, Task.Delay(250));
+        factory.Store.HeldWrite.SetResult();
+        await Task.WhenAll(put, list);
+
+        listener.RecordObservableInstruments();
+        Assert.Equal(1, stored);
+    }
+
+    [Fact]
     public async Task OpenApiDocumentDescribesTheNotesRoutes()
     {
         await using var factory = new NotesFactory();
@@ -141,17 +176,25 @@ public class NotesTests
     {
         private readonly Dictionary<string, string> _notes = new(StringComparer.Ordinal);
         public Exception? Failure { get; set; }
+        // When set, a write lands immediately but its caller doesn't hear back until the test completes it.
+        public TaskCompletionSource? HeldWrite { get; set; }
+        public TaskCompletionSource WriteLanded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<Note[]> ListAsync() => Failure is { } error
             ? Task.FromException<Note[]>(error)
             : Task.FromResult(_notes.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => new Note(pair.Key, pair.Value)).ToArray());
         public Task<Note?> GetAsync(string id) =>
             Task.FromResult(_notes.TryGetValue(id, out var text) ? new Note(id, text) : null);
-        public Task<bool> SetAsync(Note note)
+        public async Task<bool> SetAsync(Note note)
         {
             var created = !_notes.ContainsKey(note.Id);
             _notes[note.Id] = note.Text;
-            return Task.FromResult(created);
+            WriteLanded.TrySetResult();
+            if (HeldWrite is { } held)
+            {
+                await held.Task;
+            }
+            return created;
         }
         public Task<bool> DeleteAsync(string id) => Task.FromResult(_notes.Remove(id));
     }

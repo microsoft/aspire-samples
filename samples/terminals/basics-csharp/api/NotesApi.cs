@@ -57,6 +57,7 @@ public static partial class NotesApi
         notes.MapGet("/", async Task<Ok<Note[]>> (INotesStore store, NotesTelemetry telemetry) =>
             {
                 using var operation = telemetry.StartOperation("list");
+                using var storedNotes = await telemetry.LockStoredNotesAsync();
                 var all = await store.ListAsync();
                 operation.Activity?.SetTag("notes.count", all.Length);
                 operation.Complete("ok");
@@ -111,6 +112,7 @@ public static partial class NotesApi
 
                 operation.Activity?.SetTag("note.text.length", text.Length);
                 var note = new Note(id, text);
+                using var storedNotes = await telemetry.LockStoredNotesAsync();
                 var created = await store.SetAsync(note);
                 operation.Complete(created ? "created" : "replaced", created ? "note.created" : "note.replaced");
                 telemetry.TextWritten(text.Length, created);
@@ -136,6 +138,7 @@ public static partial class NotesApi
                 NotesTelemetry telemetry) =>
             {
                 using var operation = telemetry.StartOperation("delete", id);
+                using var storedNotes = await telemetry.LockStoredNotesAsync();
                 if (!await store.DeleteAsync(id))
                 {
                     operation.Complete("not_found");
@@ -165,6 +168,7 @@ public static partial class NotesApi
         routes.MapPost("/dev/notes/seed", async Task<Ok<SeedResult>> (INotesStore store, NotesTelemetry telemetry) =>
             {
                 using var operation = telemetry.StartOperation("seed");
+                using var storedNotes = await telemetry.LockStoredNotesAsync();
                 var created = 0;
                 foreach (var sample in SampleNotes)
                 {
