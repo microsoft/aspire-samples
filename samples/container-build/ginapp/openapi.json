@@ -373,7 +373,7 @@
           "Flags"
         ],
         "summary": "Create a flag",
-        "description": "Adds a flag to the catalog, which holds at most 100 flags. A flag has up to 10 variants and 20 targeting rules. Every variant referenced by `defaultVariant`, `offVariant`, `rules`, and `rollout` must exist, and rollout weights must add up to 100.",
+        "description": "Run mode only (`FLAGS_ADMIN_ENABLED`). Adds a flag to the catalog, which holds at most 100 flags. A flag has up to 10 variants and 20 targeting rules. Every variant referenced by `defaultVariant`, `offVariant`, `rules`, and `rollout` must exist, and rollout weights must add up to 100.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -474,6 +474,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationFailed"
+          },
+          "405": {
+            "$ref": "#/components/responses/NotRegistered"
           },
           "409": {
             "description": "A flag with the same key already exists, or the catalog already has 100 flags.",
@@ -576,7 +579,7 @@
           "Flags"
         ],
         "summary": "Update a flag",
-        "description": "Changes only the fields you send. Set `enabled` to `false` as a kill switch: every evaluation then serves `offVariant`. Each change increments `version`.",
+        "description": "Run mode only (`FLAGS_ADMIN_ENABLED`). Changes only the fields you send. Set `enabled` to `false` as a kill switch: every evaluation then serves `offVariant`. Each change increments `version`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -665,6 +668,9 @@
           "404": {
             "$ref": "#/components/responses/FlagNotFound"
           },
+          "405": {
+            "$ref": "#/components/responses/NotRegistered"
+          },
           "413": {
             "$ref": "#/components/responses/PayloadTooLarge"
           },
@@ -682,13 +688,16 @@
           "Flags"
         ],
         "summary": "Delete a flag",
-        "description": "Removes a retired flag. Clients that still ask for it get `FLAG_NOT_FOUND`.",
+        "description": "Run mode only (`FLAGS_ADMIN_ENABLED`). Removes a retired flag. Clients that still ask for it get `FLAG_NOT_FOUND`.",
         "responses": {
           "204": {
             "description": "The flag was deleted."
           },
           "404": {
             "$ref": "#/components/responses/FlagNotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/NotRegistered"
           },
           "500": {
             "$ref": "#/components/responses/ServerError"
@@ -717,7 +726,7 @@
           "Rollouts"
         ],
         "summary": "Advance a progressive rollout",
-        "description": "Moves a two-variant rollout to its next stage (5, 10, 25, 50, then 100%) by shifting weight from the default variant to the other variant. Shoppers already in the rollout stay in it, because buckets are sticky.\n\nReturns `409` when the flag doesn't have a two-variant rollout or is already at 100%.",
+        "description": "Run mode only (`FLAGS_ADMIN_ENABLED`). Moves a two-variant rollout to its next stage (5, 10, 25, 50, then 100%) by shifting weight from the default variant to the other variant. Shoppers already in the rollout stay in it, because buckets are sticky.\n\nReturns `409` when the flag doesn't have a two-variant rollout or is already at 100%.",
         "responses": {
           "200": {
             "content": {
@@ -760,7 +769,38 @@
             "description": "The rollout moved to its next stage."
           },
           "404": {
-            "$ref": "#/components/responses/FlagNotFound"
+            "description": "No flag has this key. A published app (without `FLAGS_ADMIN_ENABLED`) also returns `404` because it doesn't register this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                },
+                "examples": {
+                  "flagNotFound": {
+                    "summary": "Unknown flag",
+                    "value": {
+                      "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                      "title": "Not Found",
+                      "status": 404,
+                      "detail": "No feature flag has the key 'checkout.gift-wrap-upsell'.",
+                      "instance": "/flags/checkout.gift-wrap-upsell/rollout/advance",
+                      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+                    }
+                  },
+                  "notRegistered": {
+                    "summary": "Route not registered (published app)",
+                    "value": {
+                      "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                      "title": "Not Found",
+                      "status": 404,
+                      "detail": "No endpoint matches /flags/checkout.express-pay/rollout/advance. See /scalar for the API reference.",
+                      "instance": "/flags/checkout.express-pay/rollout/advance",
+                      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+                    }
+                  }
+                }
+              }
+            }
           },
           "409": {
             "description": "The flag can't be advanced.",
@@ -1294,6 +1334,24 @@
               "status": 404,
               "detail": "No feature flag has the key 'checkout.gift-wrap-upsell'.",
               "instance": "/flags/checkout.gift-wrap-upsell/evaluate",
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          }
+        }
+      },
+      "NotRegistered": {
+        "description": "A published app (without `FLAGS_ADMIN_ENABLED`) doesn't register this operation, so the method isn't allowed.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            },
+            "example": {
+              "type": "https://tools.ietf.org/html/rfc9110#section-15.5.6",
+              "title": "Method Not Allowed",
+              "status": 405,
+              "detail": "PATCH isn't supported on /flags/checkout.express-pay.",
+              "instance": "/flags/checkout.express-pay",
               "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
             }
           }
