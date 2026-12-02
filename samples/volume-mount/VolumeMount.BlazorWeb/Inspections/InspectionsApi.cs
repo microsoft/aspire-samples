@@ -70,6 +70,7 @@ public static class InspectionsApi
                 Attachments are uploaded to the `inspection-attachments` blob container first, then the inspection and attachment
                 metadata are inserted into SQL Server in one transaction. If an upload fails, nothing is saved and a 503 is returned.
                 """)
+            .WithMetadata(new RequestSizeLimitAttribute(AttachmentRules.MaxRequestBytes))
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 

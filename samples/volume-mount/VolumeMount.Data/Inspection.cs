@@ -34,6 +34,8 @@ public enum InspectionOutcome
 /// <summary>Metadata for a photo or document attached to an inspection. The content lives in Azure Blob Storage.</summary>
 public class InspectionAttachment
 {
+    public const int MaxFileNameLength = 260;
+
     public int Id { get; set; }
 
     public int InspectionId { get; set; }

@@ -71,6 +71,17 @@ else
 }
 
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+
+// API clients get problem details instead of the HTML error and not-found pages
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api"), api =>
+{
+    if (!app.Environment.IsDevelopment())
+    {
+        api.UseExceptionHandler();
+    }
+    api.UseStatusCodePages();
+});
+
 app.UseHttpsRedirection();
 
 app.UseAntiforgery();
