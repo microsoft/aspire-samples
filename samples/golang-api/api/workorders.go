@@ -166,7 +166,7 @@ func (r *CreateWorkOrderRequest) validate(now time.Time) error {
 	}
 	validateAssignee(v, r.Assignee)
 	validateDueDate(v, r.DueDate)
-	if r.ReportedAt != nil && r.ReportedAt.After(now.Add(time.Minute)) {
+	if r.ReportedAt != nil && r.ReportedAt.After(now) {
 		v.add("reportedAt", "The reported time can't be in the future.")
 	}
 	return v.orNil()

@@ -161,7 +161,7 @@ Open **API reference (Scalar)** to browse the operations, grouped into **Work or
 - `POST /admin/seed` - Reset to the sample backlog (local runs only)
 - `POST /admin/simulate?steps=12` - Simulate dispatcher traffic (local runs only)
 
-Errors are `application/problem+json` responses: `400` with per-field `errors` for invalid input and unknown JSON fields, `404` for a missing work order, `409` when a work order is closed or the backlog is full, `413` for bodies over 1 MiB, and `500` for unexpected errors. Each one includes the request's `traceId`:
+Errors are `application/problem+json` responses: `400` with per-field `errors` for invalid input and unknown JSON fields (or a `body` entry when the body isn't a single valid JSON object), `404` for a missing work order, `405` with an `Allow` header for an unsupported method, `409` when a work order is closed or the backlog is full, `413` for bodies over 1 MiB, and `500` for unexpected errors. Each one includes the request's `traceId`:
 
 ```json
 {

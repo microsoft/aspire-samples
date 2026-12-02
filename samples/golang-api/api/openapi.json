@@ -419,7 +419,7 @@
     },
     "responses": {
       "ValidationProblem": {
-        "description": "The request is invalid. `errors` lists each invalid field.",
+        "description": "The request is invalid. `errors` lists each invalid field, or has a `body` entry when the body isn't a single valid JSON object.",
         "content": {
           "application/problem+json": {
             "schema": { "$ref": "#/components/schemas/ValidationProblemDetails" },
@@ -619,7 +619,7 @@
             "properties": {
               "errors": {
                 "type": "object",
-                "description": "Error messages keyed by JSON field name.",
+                "description": "Error messages keyed by JSON field name, or by `body` for problems with the request body as a whole.",
                 "additionalProperties": { "type": "array", "items": { "type": "string" } }
               }
             }

@@ -95,6 +95,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // decodeJSONBody reads a single JSON object, rejecting unknown fields, trailing data, and bodies over 1 MiB.
+// Problems with the body as a whole are reported under the "body" key of the validation errors.
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONRequestBodyBytes)
 	defer r.Body.Close()
@@ -103,17 +104,21 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(dst)
 	if err == nil {
-		if decoder.Decode(&struct{}{}) != io.EOF {
-			err = errors.New("the body must contain a single JSON object")
+		// Read to the end of the body: EOF means the object was the only value, and the size limit
+		// still applies to anything after it.
+		err = decoder.Decode(&json.RawMessage{})
+		if errors.Is(err, io.EOF) {
+			return true
 		}
-	}
-	if err == nil {
-		return true
+		if err == nil {
+			err = errors.New("the body contains more than one JSON value")
+		}
 	}
 
 	var tooLarge *http.MaxBytesError
 	var typeErr *json.UnmarshalTypeError
 	var timeErr *time.ParseError
+	var syntaxErr *json.SyntaxError
 	switch {
 	case errors.As(err, &tooLarge):
 		writeProblem(w, r, ProblemDetails{Status: http.StatusRequestEntityTooLarge, Title: "Request body too large",
@@ -126,8 +131,11 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	case strings.HasPrefix(err.Error(), "json: unknown field "):
 		field := strings.Trim(strings.TrimPrefix(err.Error(), "json: unknown field "), `"`)
 		writeValidationProblem(w, r, map[string][]string{field: {"This field isn't part of the work-order schema."}})
+	case errors.As(err, &syntaxErr):
+		writeValidationProblem(w, r, map[string][]string{"body": {"The request body isn't valid JSON: " + syntaxErr.Error() + "."}})
 	default:
-		writeProblem(w, r, ProblemDetails{Status: http.StatusBadRequest, Title: "The request body isn't valid JSON.", Detail: err.Error()})
+		// An empty or truncated body, a value that isn't an object, or a second value after the object.
+		writeValidationProblem(w, r, map[string][]string{"body": {"The request body must be exactly one complete JSON object."}})
 	}
 	return false
 }

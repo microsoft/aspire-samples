@@ -127,6 +127,18 @@ func recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
+// allowedMethods lists the methods routed for path, for the Allow header that 405 responses must include.
+// chi adds that header itself only when it uses its default 405 handler.
+func allowedMethods(mux *chi.Mux, path string) string {
+	var allowed []string
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+		if mux.Match(chi.NewRouteContext(), method, path) {
+			allowed = append(allowed, method)
+		}
+	}
+	return strings.Join(allowed, ", ")
+}
+
 func newRouter(h *handlers, logger *slog.Logger, adminEnabled bool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(routeTelemetry, recoverer(logger))
@@ -135,9 +147,10 @@ func newRouter(h *handlers, logger *slog.Logger, adminEnabled bool) http.Handler
 		writeProblem(w, r, ProblemDetails{Status: http.StatusNotFound, Title: "Resource not found",
 			Detail: "No route matches this path. See /scalar for the API reference."})
 	})
-	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		writeProblem(w, r, ProblemDetails{Status: http.StatusMethodNotAllowed, Title: "Method not allowed",
-			Detail: r.Method + " isn't supported on this path. See /scalar for the API reference."})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Allow", allowedMethods(r, req.URL.Path))
+		writeProblem(w, req, ProblemDetails{Status: http.StatusMethodNotAllowed, Title: "Method not allowed",
+			Detail: req.Method + " isn't supported on this path. See /scalar for the API reference."})
 	})
 
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {

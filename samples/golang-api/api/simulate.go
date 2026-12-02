@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -257,7 +258,7 @@ func (s *simulation) reopenClosed(ctx context.Context) error {
 }
 
 func (s *simulation) browse(ctx context.Context) error {
-	queries := []string{"?status=open&priority=urgent", "?status=in_progress", "?assignee=" + technicians[rand.IntN(len(technicians))], "?status=open"}
+	queries := []string{"?status=open&priority=urgent", "?status=in_progress", "?" + url.Values{"assignee": {technicians[rand.IntN(len(technicians))]}}.Encode(), "?status=open"}
 	_, err := s.call(ctx, http.MethodGet, "/work-orders", "/work-orders"+queries[rand.IntN(len(queries))], nil, nil)
 	return err
 }
