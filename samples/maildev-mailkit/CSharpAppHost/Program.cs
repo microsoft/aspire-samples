@@ -7,7 +7,6 @@ var maildev = builder.AddMailDev("maildev");
 
 builder.AddDotnetProject("notifications", "../NotificationService/NotificationService.csproj")
     .WithHttpHealthCheck("/health")
-    .WithExternalHttpEndpoints()
     .WithReference(maildev)
     .WaitFor(maildev)
     .WithUrlForEndpoint("http", url => url.DisplayText = "Notifications API")

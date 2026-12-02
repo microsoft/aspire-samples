@@ -6,7 +6,7 @@ namespace NotificationService;
 /// <summary>
 /// Domain traces and metrics for transactional email. ServiceDefaults registers the "Contoso.*"
 /// meters and activity sources with OpenTelemetry. Tags are limited to the template and error type
-/// so metric cardinality stays bounded; recipients and order numbers only appear on spans (masked).
+/// so metric cardinality stays bounded; recipients (masked) and order numbers only appear on spans.
 /// </summary>
 public sealed class NotificationTelemetry
 {

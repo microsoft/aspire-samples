@@ -32,7 +32,6 @@ const maildev = await builder.addMailDev("maildev");
 
 const notifications = await builder.addDotnetProject("notifications", "./NotificationService/NotificationService.csproj")
     .withHttpHealthCheck({ path: "/health" })
-    .withExternalHttpEndpoints()
     .withReference(maildev)
     .waitFor(maildev);
 
@@ -56,7 +55,6 @@ var maildev = builder.AddMailDev("maildev");
 
 builder.AddDotnetProject("notifications", "../NotificationService/NotificationService.csproj")
     .WithHttpHealthCheck("/health")
-    .WithExternalHttpEndpoints()
     .WithReference(maildev)
     .WaitFor(maildev)
     .WithUrls(context =>
@@ -101,7 +99,7 @@ In the Aspire dashboard, run **Send sample emails** on the **notifications** res
 | Method | Route | Description |
 | --- | --- | --- |
 | `POST` | `/api/emails/order-confirmations` | Itemized receipt with totals and the ship-to address |
-| `POST` | `/api/emails/password-resets` | Single-use reset link that expires after `expiresInMinutes` (5–120) |
+| `POST` | `/api/emails/password-resets` | Reset link that expires after `expiresInMinutes` (5–120); the token is a random placeholder |
 | `POST` | `/api/emails/shipping-notifications` | Carrier, tracking link, delivery progress, and estimated delivery date |
 | `GET` | `/api/emails/templates` | Lists the templates and the endpoint that sends each one |
 | `GET` | `/api/emails/templates/{template}/preview` | Renders a template with sample data, without sending it |
@@ -135,7 +133,7 @@ Content-Type: application/json
 ![Aspire dashboard resources page with maildev and notifications running, MailDev inbox and API reference links, and the Send sample emails command highlighted (dark theme)](./images/maildev-mailkit-dashboard-resources-dark.png#gh-dark-mode-only)
 
 - **maildev** links to the **MailDev inbox**. Its SMTP endpoint is only listed on the resource details page.
-- **notifications** links to **API reference (Scalar)** and **OpenAPI JSON**, and has a **Send sample emails** command. The command sends two order confirmations, two shipping notifications, and two password resets for sample customers, and returns a JSON summary such as `{"sent":6,"failed":0,"receipts":[...]}`.
+- **notifications** links to **API reference (Scalar)** and **OpenAPI JSON**, which the service maps only in Development, and has a **Send sample emails** command. The command sends two order confirmations, two shipping notifications, and two password resets for sample customers, and returns a JSON summary such as `{"sent":6,"failed":0,"receipts":[...]}`.
 - Stop **maildev** and send an email to see the failure path: the API returns `503` and the failure shows up in traces, metrics, and logs.
 
 ### Traces
@@ -176,3 +174,14 @@ npm run aspire:build
 npm run aspire:lint
 dotnet build CSharpAppHost/CSharpAppHost.csproj
 ```
+
+## Security considerations
+
+This sample is built for local development. Known limitations to address before deploying it:
+
+- **No authentication or rate limiting on the Notifications API.** Any caller that reaches `/api/emails/*` chooses the recipient and much of the visible text, and the email goes out from the store's address. The AppHost doesn't mark the service's endpoint as external; keep it internal and require service-to-service authentication (for example, a bearer token or managed identity) and rate limiting before deploying.
+- **MailDev is for development only.** Its web inbox has no login, so anyone who can reach its local port can read every captured email, including password reset links. It's excluded from the publish manifest; use a real SMTP provider in deployed environments.
+- **SMTP isn't encrypted locally.** `smtp://` uses STARTTLS only when the server offers it, and MailDev doesn't, so the generated SMTP password crosses the local Docker network in clear text. For a real provider, use `smtps://` or `smtp://host:587/?starttls=always` in the connection string.
+- **The password reset token is a placeholder.** It's random but isn't stored, so the "works once" and expiry wording in the email isn't enforced. A real identity service should create, store (hashed), and validate the token and pass the finished link to this service.
+- **Telemetry masking is partial.** Recipients keep their first character and domain (`m***@example.com`), and spans record order numbers and subjects in clear. Review what your telemetry backend retains, and drop or hash these attributes if your policies require it.
+- **Development-only endpoints have no authentication.** `/dev/sample-emails`, `/scalar`, `/openapi/v1.json`, and `/health` are mapped only when the environment is `Development`, and in Development error responses include exception details. Don't run the service with the `Development` environment outside your machine.

@@ -18,7 +18,7 @@ public static class EmailTemplates
     public static readonly IReadOnlyList<EmailTemplateInfo> All =
     [
         new(EmailTemplate.OrderConfirmation, "Itemized receipt sent right after checkout.", "/api/emails/order-confirmations"),
-        new(EmailTemplate.PasswordReset, "Single-use password reset link that expires after a short window.", "/api/emails/password-resets"),
+        new(EmailTemplate.PasswordReset, "Password reset link that expires after a short window.", "/api/emails/password-resets"),
         new(EmailTemplate.ShippingNotification, "Carrier, tracking link, and delivery estimate once the parcel ships.", "/api/emails/shipping-notifications"),
     ];
 

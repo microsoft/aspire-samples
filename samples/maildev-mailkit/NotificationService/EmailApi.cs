@@ -31,7 +31,8 @@ public static class EmailApi
             .WithName("SendPasswordReset")
             .WithSummary("Send a password reset link")
             .WithDescription("""
-                Generates a single-use reset token and emails a link that expires after `expiresInMinutes`.
+                Emails a reset link that expires after `expiresInMinutes`. The sample generates a random placeholder
+                token and doesn't store it; a real identity service creates, stores, and validates the token.
                 The token is never returned or logged; only the masked recipient appears in telemetry.
                 """);
 

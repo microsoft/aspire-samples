@@ -10,7 +10,6 @@ const maildev = await builder.addMailDev("maildev");
 // MailKit client integration, which reads the "maildev" connection string.
 const notifications = await builder.addDotnetProject("notifications", "./NotificationService/NotificationService.csproj")
     .withHttpHealthCheck({ path: "/health" })
-    .withExternalHttpEndpoints()
     .withReference(maildev)
     .waitFor(maildev)
     .withUrlForEndpoint("http", async (url) => {

@@ -76,16 +76,16 @@ if (!app.Environment.IsDevelopment())
 
 app.UseStatusCodePages();
 
-app.MapOpenApi();
-app.MapScalarApiReference(options => options
-    .WithTitle("Contoso Outfitters Notifications API")
-    .SortTagsAlphabetically());
 app.MapDefaultEndpoints();
 
 app.MapEmailApi();
 
 if (app.Environment.IsDevelopment())
 {
+    app.MapOpenApi();
+    app.MapScalarApiReference(options => options
+        .WithTitle("Contoso Outfitters Notifications API")
+        .SortTagsAlphabetically());
     app.MapSampleEmailsEndpoint();
 }
 

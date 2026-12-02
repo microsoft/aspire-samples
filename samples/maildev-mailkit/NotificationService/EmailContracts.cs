@@ -102,7 +102,7 @@ public sealed class ShippingAddress
     public required string PostalCode { get; init; }
 }
 
-[Description("Sends a single-use password reset link.")]
+[Description("Sends a password reset link.")]
 public sealed class PasswordResetRequest
 {
     [Description("The account's email address.")]
