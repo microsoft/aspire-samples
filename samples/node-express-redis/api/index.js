@@ -175,6 +175,9 @@ app.use(
     theme: 'purple',
     _integration: 'express',
     metaData: { title: 'Contoso Coffee Cart API reference' },
+    // Load a fixed Scalar release from the CDN and keep its usage reporting off.
+    cdn: 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.min.js',
+    telemetry: false,
   }),
 );
 
