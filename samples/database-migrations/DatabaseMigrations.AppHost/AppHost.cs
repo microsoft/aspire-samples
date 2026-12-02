@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -34,6 +35,10 @@ var api = builder.AddDotnetProject("api", "../DatabaseMigrations.ApiService/Data
 
 if (builder.ExecutionContext.IsRunMode)
 {
+    // A key generated for each run: the API maps the reset endpoint only when it has a key, and only this command sends it
+    var resetKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    api.WithEnvironment("RESET_DATABASE_KEY", resetKey);
+
     // The API drops the database (dev-only endpoint), then the command restarts the migration worker to rebuild it
     api.WithHttpCommand("/dev/reset-database", "Reset database", commandName: "reset-database", commandOptions: new()
     {
@@ -41,6 +46,11 @@ if (builder.ExecutionContext.IsRunMode)
         ConfirmationMessage = "Drop the clinic database and rebuild it from migrations? Appointments booked since the last seed will be lost.",
         IconName = "DatabaseLightning",
         IsHighlighted = true,
+        PrepareRequest = context =>
+        {
+            context.Request.Headers.Add("X-Reset-Key", resetKey);
+            return Task.CompletedTask;
+        },
         GetCommandResult = async context =>
         {
             if (!context.Response.IsSuccessStatusCode)

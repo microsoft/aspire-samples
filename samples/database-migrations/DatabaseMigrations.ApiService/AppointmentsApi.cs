@@ -183,7 +183,7 @@ public static class AppointmentsApi
             .WithDescription("""
                 Books a visit with a clinician. The start time must be in the future and on a 15-minute boundary, and the
                 duration must be 15, 30, 45, 60, or 90 minutes. Returns `409 Conflict` when the clinician is already booked
-                for any part of the requested slot.
+                for any part of the requested slot. Appointments can be booked at most one year ahead.
                 """)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -241,6 +241,10 @@ public static class AppointmentsApi
         {
             errors[nameof(request.StartsAt)] = ["The appointment must start in the future."];
         }
+        else if (request.StartsAt > now.AddYears(1))
+        {
+            errors[nameof(request.StartsAt)] = ["Appointments can be booked at most one year ahead."];
+        }
         else if (request.StartsAt.Minute % 15 != 0 || request.StartsAt.Second != 0)
         {
             errors[nameof(request.StartsAt)] = ["Appointments start on a 15-minute boundary."];
@@ -282,7 +286,7 @@ public static class AppointmentsApi
 public record BookAppointmentRequest(
     [property: Description("The clinician to book with.")] int ClinicianId,
     [property: Description("The patient the visit is for.")] int PatientId,
-    [property: Description("When the visit starts (ISO 8601, on a 15-minute boundary).")] DateTimeOffset StartsAt,
+    [property: Description("When the visit starts (ISO 8601, on a 15-minute boundary, at most one year ahead).")] DateTimeOffset StartsAt,
     [property: Description("Length of the visit in minutes: 15, 30, 45, 60, or 90.")] int DurationMinutes,
     [property: Description("Why the patient is coming in.")] string Reason);
 

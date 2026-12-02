@@ -1,7 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using DatabaseMigrations.ApiModel;
 using DatabaseMigrations.ApiService;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
@@ -93,17 +96,29 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
     app.MapScalarApiReference(options => options.WithTitle("Contoso Clinic Appointments API"));
 
-    // Backs the AppHost's "Reset database" command: drop the database so the migration worker rebuilds it from scratch
-    app.MapPost("/dev/reset-database", async (ClinicDbContext db, ILogger<Program> logger) =>
-        {
-            var databaseName = db.Database.GetDbConnection().Database;
-            await db.Database.EnsureDeletedAsync();
-            SqlConnection.ClearAllPools();
-            logger.DatabaseDropped(databaseName);
+    // Backs the AppHost's "Reset database" command: drop the database so the migration worker rebuilds it from scratch.
+    // The AppHost passes a key it generates for each run and sends it with the command; other callers get 401.
+    if (app.Configuration["RESET_DATABASE_KEY"] is { Length: > 0 } resetKey)
+    {
+        app.MapPost("/dev/reset-database", async Task<IResult> (
+                [FromHeader(Name = "X-Reset-Key")] string? key,
+                ClinicDbContext db,
+                ILogger<Program> logger) =>
+            {
+                if (key is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(resetKey)))
+                {
+                    return TypedResults.Unauthorized();
+                }
 
-            return TypedResults.Ok(new { database = databaseName, status = "dropped" });
-        })
-        .ExcludeFromDescription();
+                var databaseName = db.Database.GetDbConnection().Database;
+                await db.Database.EnsureDeletedAsync();
+                SqlConnection.ClearAllPools();
+                logger.DatabaseDropped(databaseName);
+
+                return TypedResults.Ok(new { database = databaseName, status = "dropped" });
+            })
+            .ExcludeFromDescription();
+    }
 }
 else
 {
