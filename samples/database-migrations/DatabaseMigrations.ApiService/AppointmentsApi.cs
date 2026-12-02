@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Data;
 using System.Diagnostics;
 using DatabaseMigrations.ApiModel;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -118,13 +119,47 @@ public static class AppointmentsApi
                 }
 
                 var endsAt = request.StartsAt.AddMinutes(request.DurationMinutes);
-                var overlaps = await db.Appointments.AnyAsync(a =>
-                    a.ClinicianId == request.ClinicianId
-                    && a.Status != AppointmentStatus.Cancelled
-                    && a.StartsAt < endsAt
-                    && request.StartsAt < a.StartsAt.AddMinutes(a.DurationMinutes));
 
-                if (overlaps)
+                // Each attempt below runs a single SaveChanges, so EF's automatic savepoint before saving isn't needed
+                db.Database.AutoSavepointsEnabled = false;
+
+                // Check for an overlap and insert in one serializable transaction, so two requests for the same slot can't
+                // both see it free. SQL Server makes one of them a deadlock victim; the execution strategy retries it, and
+                // the retry sees the other booking and returns 409.
+                var strategy = db.Database.CreateExecutionStrategy();
+                var appointment = await strategy.ExecuteAsync(async () =>
+                {
+                    // Start each attempt with a clean change tracker so a retry doesn't reuse the previous attempt's entity
+                    db.ChangeTracker.Clear();
+                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+
+                    var overlaps = await db.Appointments.AnyAsync(a =>
+                        a.ClinicianId == request.ClinicianId
+                        && a.Status != AppointmentStatus.Cancelled
+                        && a.StartsAt < endsAt
+                        && request.StartsAt < a.StartsAt.AddMinutes(a.DurationMinutes));
+
+                    if (overlaps)
+                    {
+                        return null;
+                    }
+
+                    var booking = new Appointment
+                    {
+                        ClinicianId = request.ClinicianId,
+                        PatientId = request.PatientId,
+                        StartsAt = request.StartsAt,
+                        DurationMinutes = request.DurationMinutes,
+                        Reason = request.Reason.Trim()
+                    };
+
+                    db.Appointments.Add(booking);
+                    await db.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                    return booking;
+                });
+
+                if (appointment is null)
                 {
                     telemetry.Rejected("slot_taken");
                     activity?.AddEvent(new("clinic.appointment.slot_taken"));
@@ -134,18 +169,6 @@ public static class AppointmentsApi
                         detail: $"{clinician.FullName} already has an appointment between {request.StartsAt:u} and {endsAt:u}.",
                         statusCode: StatusCodes.Status409Conflict);
                 }
-
-                var appointment = new Appointment
-                {
-                    ClinicianId = request.ClinicianId,
-                    PatientId = request.PatientId,
-                    StartsAt = request.StartsAt,
-                    DurationMinutes = request.DurationMinutes,
-                    Reason = request.Reason.Trim()
-                };
-
-                db.Appointments.Add(appointment);
-                await db.SaveChangesAsync();
 
                 telemetry.Booked(clinician.Specialty, request.StartsAt - now);
                 activity?.SetTag("clinic.appointment.id", appointment.Id);
@@ -174,13 +197,21 @@ public static class AppointmentsApi
             {
                 Activity.Current?.SetTag("clinic.appointment.id", appointmentId);
 
-                var appointment = await db.Appointments.Include(a => a.Clinician).FirstOrDefaultAsync(a => a.Id == appointmentId);
+                // Change the status only if it's still Scheduled, in a single UPDATE, so concurrent requests can't both cancel it
+                var cancelledAt = clock.GetUtcNow();
+                var cancelled = await db.Appointments
+                    .Where(a => a.Id == appointmentId && a.Status == AppointmentStatus.Scheduled)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(a => a.Status, AppointmentStatus.Cancelled)
+                        .SetProperty(a => a.CancelledAt, cancelledAt));
+
+                var appointment = await db.Appointments.AsNoTracking().Where(a => a.Id == appointmentId).Select(ToDtoExpression).FirstOrDefaultAsync();
                 if (appointment is null)
                 {
                     return AppointmentNotFound(appointmentId);
                 }
 
-                if (appointment.Status is not AppointmentStatus.Scheduled)
+                if (cancelled == 0)
                 {
                     return TypedResults.Problem(
                         title: "Appointment can't be cancelled",
@@ -188,14 +219,10 @@ public static class AppointmentsApi
                         statusCode: StatusCodes.Status409Conflict);
                 }
 
-                appointment.Status = AppointmentStatus.Cancelled;
-                appointment.CancelledAt = clock.GetUtcNow();
-                await db.SaveChangesAsync();
-
-                telemetry.Cancelled(appointment.Clinician.Specialty);
+                telemetry.Cancelled(appointment.Specialty);
                 logger.AppointmentCancelled(appointmentId, appointment.ClinicianId);
 
-                return TypedResults.Ok(await db.Appointments.AsNoTracking().Where(a => a.Id == appointmentId).Select(ToDtoExpression).FirstAsync());
+                return TypedResults.Ok(appointment);
             })
             .WithName("CancelAppointment")
             .WithSummary("Cancel an appointment")

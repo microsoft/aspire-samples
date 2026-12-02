@@ -126,8 +126,32 @@ public sealed class ClinicDbInitializer(
     {
         using var activity = MigrationTelemetry.ActivitySource.StartActivity("seed clinic data");
 
-        var existingClinicians = await dbContext.Clinicians.CountAsync(cancellationToken);
-        if (existingClinicians > 0)
+        var strategy = dbContext.Database.CreateExecutionStrategy();
+        var (existingClinicians, seed) = await strategy.ExecuteAsync(async Task<(int, ClinicSeed?)> () =>
+        {
+            // Every attempt starts over: a commit that failed with a transient error may still have gone through, and the
+            // previous attempt's entities already have database-generated keys, so re-check the data and build a new graph
+            dbContext.ChangeTracker.Clear();
+
+            var existing = await dbContext.Clinicians.CountAsync(cancellationToken);
+            if (existing > 0)
+            {
+                return (existing, null);
+            }
+
+            var seed = ClinicSeedData.Create(DateTimeOffset.UtcNow);
+
+            // Seed atomically so a failure never leaves a half-seeded database behind
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            dbContext.Clinicians.AddRange(seed.Clinicians);
+            dbContext.Patients.AddRange(seed.Patients);
+            dbContext.Appointments.AddRange(seed.Appointments);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return (0, seed);
+        });
+
+        if (seed is null)
         {
             activity?.SetTag("clinic.seed.skipped", true);
             activity?.AddEvent(new("clinic.seed.skipped"));
@@ -135,27 +159,13 @@ public sealed class ClinicDbInitializer(
             return;
         }
 
-        var (clinicians, patients, appointments) = ClinicSeedData.Create(DateTimeOffset.UtcNow);
+        telemetry.RowsSeeded("clinician", seed.Clinicians.Count);
+        telemetry.RowsSeeded("patient", seed.Patients.Count);
+        telemetry.RowsSeeded("appointment", seed.Appointments.Count);
 
-        var strategy = dbContext.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            // Seed atomically so a retry never leaves a half-seeded database behind
-            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-            dbContext.Clinicians.AddRange(clinicians);
-            dbContext.Patients.AddRange(patients);
-            dbContext.Appointments.AddRange(appointments);
-            await dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        });
-
-        telemetry.RowsSeeded("clinician", clinicians.Count);
-        telemetry.RowsSeeded("patient", patients.Count);
-        telemetry.RowsSeeded("appointment", appointments.Count);
-
-        activity?.SetTag("clinic.seed.clinicians", clinicians.Count);
-        activity?.SetTag("clinic.seed.patients", patients.Count);
-        activity?.SetTag("clinic.seed.appointments", appointments.Count);
-        logger.DataSeeded(clinicians.Count, patients.Count, appointments.Count);
+        activity?.SetTag("clinic.seed.clinicians", seed.Clinicians.Count);
+        activity?.SetTag("clinic.seed.patients", seed.Patients.Count);
+        activity?.SetTag("clinic.seed.appointments", seed.Appointments.Count);
+        logger.DataSeeded(seed.Clinicians.Count, seed.Patients.Count, seed.Appointments.Count);
     }
 }

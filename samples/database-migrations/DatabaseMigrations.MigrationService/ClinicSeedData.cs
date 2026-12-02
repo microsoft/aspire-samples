@@ -11,7 +11,7 @@ internal static class ClinicSeedData
         "Chest pain follow-up", "Mole screening", "Sports injury", "Vaccination"
     ];
 
-    public static (List<Clinician> Clinicians, List<Patient> Patients, List<Appointment> Appointments) Create(DateTimeOffset now)
+    public static ClinicSeed Create(DateTimeOffset now)
     {
         List<Clinician> clinicians =
         [
@@ -58,6 +58,8 @@ internal static class ClinicSeedData
             });
         }
 
-        return (clinicians, patients, appointments);
+        return new(clinicians, patients, appointments);
     }
 }
+
+internal sealed record ClinicSeed(List<Clinician> Clinicians, List<Patient> Patients, List<Appointment> Appointments);
