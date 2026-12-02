@@ -4,7 +4,7 @@
  * In run mode the Vite dev server (see vite.config.js) proxies same-origin `/otlp/*`
  * requests to the dashboard's OTLP/HTTP endpoint and adds the dashboard API key
  * server-side, so no secret reaches the browser and no dashboard CORS is needed.
- * In a production build `VITE_OTEL_ENABLED` is false and main.js never loads this module.
+ * Production builds have no such proxy, so main.js only loads this module in dev mode.
  *
  * Spans:
  *  - documentLoad / documentFetch / resourceFetch from the document-load instrumentation

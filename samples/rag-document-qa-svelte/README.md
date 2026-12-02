@@ -68,8 +68,8 @@ The application consists of:
 - **API** (`api/`): `main.py` (routes, OpenAPI, ProblemDetails), `rag.py` (chunking, indexing, retrieval, prompt building, domain telemetry), `qdrant_setup.py`, and `telemetry.py` (OpenTelemetry bootstrap).
 - **Frontend** (`frontend/`): a Svelte 5 app with light and dark themes, a responsive layout, answers with clickable citations, and browser OpenTelemetry.
 
-![Contoso Handbook Q&A answering how much parental leave employees get, with numbered citation chips in the answer, the four retrieved source chunks with similarity scores and Cited or Not cited badges, and the knowledge base of five indexed handbook documents (light theme)](./images/rag-document-qa-svelte-app-light.png#gh-light-mode-only)
-![Contoso Handbook Q&A answering how much parental leave employees get, with numbered citation chips in the answer, the four retrieved source chunks with similarity scores and Cited or Not cited badges, and the knowledge base of five indexed handbook documents (dark theme)](./images/rag-document-qa-svelte-app-dark.png#gh-dark-mode-only)
+![Contoso Handbook Q&A answering how much parental leave employees get, with numbered citation chips in the answer, the four retrieved source chunks with similarity scores, Show more toggles for clipped passages, and Cited or Not cited badges, and the knowledge base of five indexed handbook documents (light theme)](./images/rag-document-qa-svelte-app-light.png#gh-light-mode-only)
+![Contoso Handbook Q&A answering how much parental leave employees get, with numbered citation chips in the answer, the four retrieved source chunks with similarity scores, Show more toggles for clipped passages, and Cited or Not cited badges, and the knowledge base of five indexed handbook documents (dark theme)](./images/rag-document-qa-svelte-app-dark.png#gh-dark-mode-only)
 
 ## Key Code
 
@@ -169,7 +169,7 @@ Key features:
 
 ### 1. Web UI
 
-Open the **Handbook Q&A** link for `frontend` in the dashboard. Pick a suggestion or type a question. Select a citation chip in the answer to highlight its source chunk. Use the theme button in the header to switch between light and dark.
+Open the **Handbook Q&A** link for `frontend` in the dashboard. Pick a suggestion or type a question. Select a citation chip in the answer to highlight and expand its source chunk, or select **Show more** on any source to read the full passage. Use the theme button in the header to switch between light and dark.
 
 ### 2. REST API
 

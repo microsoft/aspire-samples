@@ -1,5 +1,6 @@
 """Retrieval-augmented generation domain: chunking, indexing, retrieval, and domain telemetry."""
 
+import asyncio
 import logging
 import re
 import uuid
@@ -21,6 +22,10 @@ meter = metrics.get_meter(INSTRUMENTATION_NAME)
 
 SAMPLE_DOCS_DIR = Path(__file__).parent / "sample_docs"
 MAX_CHUNK_CHARS = 1500
+
+# Serializes index writes. Otherwise two uploads of the same document (or an upload and a clear) can
+# interleave their delete and upsert calls and leave chunks from both versions in the index.
+index_write_lock = asyncio.Lock()
 
 SYSTEM_PROMPT = (
     "You are the Contoso handbook assistant. Answer employee questions using only the numbered "
@@ -89,14 +94,14 @@ def _split_long(text: str) -> list[str]:
     pieces: list[str] = []
     current = ""
     for para in (p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()):
+        # Flush the buffer first so pieces stay in source order.
+        if current and len(current) + len(para) + 2 > MAX_CHUNK_CHARS:
+            pieces.append(current)
+            current = ""
         while len(para) > MAX_CHUNK_CHARS:
             pieces.append(para[:MAX_CHUNK_CHARS])
             para = para[MAX_CHUNK_CHARS:]
-        if current and len(current) + len(para) + 2 > MAX_CHUNK_CHARS:
-            pieces.append(current)
-            current = para
-        else:
-            current = f"{current}\n\n{para}" if current else para
+        current = f"{current}\n\n{para}" if current else para
     if current:
         pieces.append(current)
     return pieces
@@ -163,15 +168,16 @@ async def index_document(openai: AsyncOpenAI, embeddings_model: str, qdrant: Asy
         # Prefix each chunk with its title and section so headings contribute to the embedding.
         response = await openai.embeddings.create(
             model=embeddings_model, input=[f"{c.title} > {c.section}\n{c.text}" for c in chunks])
-        await qdrant.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter(
-            must=[FieldCondition(key="filename", match=MatchValue(value=filename))])))
-        await qdrant.upsert(COLLECTION_NAME, points=[
-            PointStruct(id=_point_id(c.id), vector=item.embedding, payload={
-                "chunk_id": c.id, "filename": c.document, "title": c.title,
-                "section": c.section, "chunk_index": c.index, "text": c.text,
-            })
-            for c, item in zip(chunks, response.data)
-        ])
+        async with index_write_lock:
+            await qdrant.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter(
+                must=[FieldCondition(key="filename", match=MatchValue(value=filename))])))
+            await qdrant.upsert(COLLECTION_NAME, points=[
+                PointStruct(id=_point_id(c.id), vector=item.embedding, payload={
+                    "chunk_id": c.id, "filename": c.document, "title": c.title,
+                    "section": c.section, "chunk_index": c.index, "text": c.text,
+                })
+                for c, item in zip(chunks, response.data)
+            ])
         span.add_event("rag.document.indexed", {"rag.chunk.ids": [c.id for c in chunks]})
 
     documents_indexed.add(1, {"rag.index.source": source})

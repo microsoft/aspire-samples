@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Books from 'phosphor-svelte/lib/Books';
   import UploadSimple from 'phosphor-svelte/lib/UploadSimple';
   import FileText from 'phosphor-svelte/lib/FileText';
@@ -33,6 +33,9 @@
   let error = $state('');
   let dragOver = $state(false);
   let activeCitation = $state(null);
+  // Per chunk id: whether the passage overflows its 3-line preview, and whether the user expanded it.
+  let clamped = $state({});
+  let expanded = $state({});
 
   let theme = $state(
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
@@ -139,6 +142,7 @@
     asking = true;
     error = '';
     activeCitation = null;
+    expanded = {};
     try {
       result = await traced('ask question', { 'app.question.length': q.length }, async () => {
         const res = await fetch('/api/ask', {
@@ -157,9 +161,22 @@
     }
   }
 
-  function focusCitation(n) {
+  async function focusCitation(n) {
     activeCitation = n;
+    const source = result?.citations.find((c) => c.number === n);
+    if (source) expanded[source.chunk_id] = true;
+    await tick();
     document.getElementById(`source-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  /** Records whether a passage is cut off by its 3-line preview, so "Show more" only appears when needed. */
+  function trackClamp(node, chunkId) {
+    // Measure only while collapsed, so the toggle (and its focus) stays put while the passage is expanded.
+    const observer = new ResizeObserver(() => {
+      if (!expanded[chunkId]) clamped[chunkId] = node.scrollHeight > node.clientHeight + 1;
+    });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
   }
 
   onMount(loadDocuments);
@@ -287,10 +304,28 @@
                   {c.score.toFixed(2)}
                 </span>
               </div>
-              <p class="source-text">{c.text}</p>
+              <p
+                id={`source-text-${c.number}`}
+                class="source-text"
+                class:expanded={expanded[c.chunk_id]}
+                use:trackClamp={c.chunk_id}
+              >{c.text}</p>
               <div class="source-foot">
                 <code>{c.chunk_id}</code>
-                {#if c.cited}<span class="badge">Cited</span>{:else}<span class="badge muted-badge">Not cited</span>{/if}
+                <span class="source-actions">
+                  {#if clamped[c.chunk_id]}
+                    <button
+                      type="button"
+                      class="text-btn"
+                      aria-expanded={Boolean(expanded[c.chunk_id])}
+                      aria-controls={`source-text-${c.number}`}
+                      onclick={() => (expanded[c.chunk_id] = !expanded[c.chunk_id])}
+                    >
+                      {expanded[c.chunk_id] ? 'Show less' : 'Show more'}
+                    </button>
+                  {/if}
+                  {#if c.cited}<span class="badge">Cited</span>{:else}<span class="badge muted-badge">Not cited</span>{/if}
+                </span>
               </div>
             </li>
           {/each}
@@ -670,7 +705,8 @@
   .sources {
     list-style: none;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    /* min() lets cards shrink below 300px on narrow screens and at high zoom instead of overflowing. */
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: 0.7rem;
   }
 
@@ -775,12 +811,40 @@
     overflow: hidden;
   }
 
+  .source-text.expanded {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: none;
+  }
+
   .source-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
     margin-top: auto;
+  }
+
+  .source-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-left: auto;
+  }
+
+  .text-btn {
+    padding: 0.1rem 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .text-btn:hover {
+    text-decoration: underline;
   }
 
   code {
@@ -988,7 +1052,7 @@
 
   @media (max-width: 960px) {
     .layout {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .library {

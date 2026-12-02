@@ -20,6 +20,7 @@ from opentelemetry import trace
 from pydantic import BaseModel, ConfigDict, Field
 from qdrant_client import AsyncQdrantClient
 from scalar_fastapi import get_scalar_api_reference
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import rag
 from qdrant_setup import COLLECTION_NAME, create_qdrant_client, ensure_collection
@@ -313,12 +314,18 @@ _default_openapi = app.openapi
 
 
 def _openapi() -> dict[str, Any]:
-    """Validation failures are returned as 400 ProblemDetails, so drop FastAPI's default 422 docs."""
+    """Validation failures are returned as 400 ProblemDetails, so drop FastAPI's default 422 docs,
+    and document error bodies only as `application/problem+json`."""
     if app.openapi_schema is None:
         schema = _default_openapi()
         for operations in schema["paths"].values():
             for operation in operations.values():
-                operation.get("responses", {}).pop("422", None)
+                responses = operation.get("responses", {})
+                responses.pop("422", None)
+                for response in responses.values():
+                    content = response.get("content", {})
+                    if "application/problem+json" in content and "application/json" in content:
+                        content["application/problem+json"] = content.pop("application/json")
         for name in ("HTTPValidationError", "ValidationError"):
             schema.get("components", {}).get("schemas", {}).pop(name, None)
     return app.openapi_schema
@@ -327,8 +334,10 @@ def _openapi() -> dict[str, Any]:
 app.openapi = _openapi
 
 
-@app.exception_handler(HTTPException)
-async def _http_problem(request: Request, exc: HTTPException) -> JSONResponse:
+# Starlette's base class also covers framework-raised errors (unknown routes, 405s, missing static files),
+# not only the HTTPException subclass that FastAPI handlers raise.
+@app.exception_handler(StarletteHTTPException)
+async def _http_problem(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     problem = ProblemDetails(
         title=HTTPStatus(exc.status_code).phrase, status=exc.status_code,
         detail=str(exc.detail) if exc.detail else None, instance=request.url.path,
@@ -413,7 +422,8 @@ async def upload_document(
     file: Annotated[UploadFile, File(description="A UTF-8 `.txt` document, up to 1 MB.")],
 ) -> IndexResponse:
     """Chunks the document by `## ` section, embeds the chunks in one batched call, and upserts them into
-    Qdrant. Uploading a file with the same name replaces the previous version."""
+    Qdrant. Uploading a file with the same name replaces the previous version (`policy.TXT` replaces
+    `policy.txt`)."""
     _validate_text_upload(file)
     # Stream in fixed-size reads so oversized payloads are rejected before they all sit in memory.
     buffered: list[bytes] = []
@@ -429,7 +439,9 @@ async def upload_document(
     except UnicodeDecodeError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is not valid UTF-8 text.")
 
-    name = Path(file.filename).name
+    # Chunk ids come from the file stem and replacement deletes by file name, so normalize the
+    # extension: `policy.TXT` must replace `policy.txt`, not overwrite some of its chunks.
+    name = f"{Path(file.filename).stem}.txt"
     document = await _index(name, text, "upload")
     return IndexResponse(message=f"Indexed {name} into {document.chunks} chunk(s).", documents=[document])
 
@@ -454,10 +466,11 @@ async def index_samples() -> IndexResponse:
 async def clear_documents() -> MessageResponse:
     """Deletes and recreates the Qdrant collection, removing every document."""
     store = _store()
-    removed = await rag.refresh_index_stats(store)
-    await store.delete_collection(COLLECTION_NAME)
-    await ensure_collection(store)
-    await rag.refresh_index_stats(store)
+    async with rag.index_write_lock:
+        removed = await rag.refresh_index_stats(store)
+        await store.delete_collection(COLLECTION_NAME)
+        await ensure_collection(store)
+        await rag.refresh_index_stats(store)
     logger.info("Cleared %d chunk(s) from the index", removed, extra={"rag.chunk.count": removed})
     return MessageResponse(message=f"Removed {removed} chunk(s) from the index.")
 
