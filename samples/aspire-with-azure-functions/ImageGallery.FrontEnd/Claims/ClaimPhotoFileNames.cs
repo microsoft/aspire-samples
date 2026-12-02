@@ -43,6 +43,6 @@ internal static partial class ClaimPhotoFileNames
 
     public static bool IsValid(string fileName) => ValidFileName().IsMatch(fileName);
 
-    [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*\\.(jpg|jpeg|png|webp)$")]
+    [GeneratedRegex(@"^[a-z0-9]+(-[a-z0-9]+)*\.(jpg|jpeg|png|webp)\z")]
     private static partial Regex ValidFileName();
 }

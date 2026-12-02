@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using ImageGallery.Shared;
@@ -42,7 +43,6 @@ public sealed class ClaimPhotoIntake(
     public async Task<IntakeResult> UploadAsync(string claimNumber, string fileName, long length, Func<Stream> openRead, string source, CancellationToken cancellationToken)
     {
         using var activity = ClaimIntakeTelemetry.ActivitySource.StartActivity("upload claim photo", ActivityKind.Producer);
-        activity?.SetTag("claims.claim.number", claimNumber);
         activity?.SetTag("claims.photo.source", source);
         activity?.SetTag("claims.photo.size", length);
 
@@ -50,6 +50,8 @@ public sealed class ClaimPhotoIntake(
         {
             return Reject(claimNumber, fileName, new(StatusCodes.Status404NotFound, "unknown_claim", "Claim not found", $"There's no open claim '{claimNumber}'."));
         }
+
+        activity?.SetTag("claims.claim.number", claim.Number);
 
         if (length == 0)
         {
@@ -105,7 +107,9 @@ public sealed class ClaimPhotoIntake(
             await _photos.GetBlobClient(photo.BlobName).UploadAsync(content, new BlobUploadOptions
             {
                 HttpHeaders = new BlobHttpHeaders { ContentType = type.ContentType },
-                Metadata = metadata
+                Metadata = metadata,
+                // Only sample photos may replace an existing blob; any other upload fails rather than overwrite one.
+                Conditions = source == PhotoSource.Sample ? null : new BlobRequestConditions { IfNoneMatch = ETag.All }
             }, cancellationToken);
         }
         catch (Exception ex)

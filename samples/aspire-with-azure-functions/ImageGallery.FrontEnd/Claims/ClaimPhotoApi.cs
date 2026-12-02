@@ -23,7 +23,13 @@ public static class ClaimPhotoApi
 
     public static IEndpointRouteBuilder MapClaimPhotoApi(this IEndpointRouteBuilder app)
     {
-        var claims = app.MapGroup("/api/claims");
+        var claims = app.MapGroup("/api/claims")
+            // Photos are served with the content type picked at upload; browsers shouldn't guess a different one.
+            .AddEndpointFilter((context, next) =>
+            {
+                context.HttpContext.Response.Headers.XContentTypeOptions = "nosniff";
+                return next(context);
+            });
 
         claims.MapGet("/", (ClaimPhotoCatalog catalog) =>
                 TypedResults.Ok(ClaimDirectory.OpenClaims.Select(c => ClaimSummary.From(c, catalog.GetPhotos(c.Number))).ToList()))
