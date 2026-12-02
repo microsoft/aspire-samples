@@ -357,8 +357,8 @@ function App() {
           <a href="https://aspire.dev" target="_blank" rel="noopener noreferrer">
             aspire.dev<span className="visually-hidden"> (opens in new tab)</span>
           </a>
-          <a href="https://github.com/dotnet/aspire" target="_blank" rel="noopener noreferrer">
-            github.com/dotnet/aspire<span className="visually-hidden"> (opens in new tab)</span>
+          <a href="https://github.com/microsoft/aspire" target="_blank" rel="noopener noreferrer">
+            github.com/microsoft/aspire<span className="visually-hidden"> (opens in new tab)</span>
           </a>
         </nav>
         <p className="colophon__set">Contoso Outdoors · Aspire Python sample</p>
