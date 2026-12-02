@@ -16,7 +16,7 @@ flowchart LR
     Browser -->|app + /api + /otlp| Angular[Angular dev server]
     Angular -. /api proxy .-> API[Spring Boot API<br/>OpenTelemetry Java agent]
     API --> PostgreSQL
-    Angular -. /otlp proxy .-> Dashboard[Aspire dashboard<br/>OTLP/HTTP]
+    Angular -. POST /otlp/v1/traces .-> Dashboard[Aspire dashboard<br/>OTLP/HTTP]
     API -. OTLP .-> Dashboard
 ```
 
@@ -194,10 +194,10 @@ served by the Spring Boot API, and **Test Request** calls the running API.
 - **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and
   `frontend/src/app/tracing.ts` wraps UI actions in spans. The AppHost gives the Angular resource the dashboard's
   OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key.
-  `frontend/proxy.conf.cjs` serves the non-secret settings at `/otel-config.json` and forwards the browser's
-  same-origin `/otlp` requests to the dashboard, adding the API key server-side. Because `/api` is also
-  same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is run-mode only:
-  production builds never load the SDK.
+  `frontend/proxy.conf.cjs` serves the non-secret settings at `/otel-config.json` and relays the trace exporter's
+  same-origin `POST /otlp/v1/traces` requests to the dashboard, adding the API key server-side; anything else under
+  `/otlp` gets a `404`. Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without
+  CORS. Browser telemetry is run-mode only: production builds never load the SDK.
 
 ## Project layout
 
@@ -210,17 +210,36 @@ The helper invokes `.\mvnw.cmd` explicitly so Windows resolves it from the worki
 
 Run the API tests with `./mvnw test` (or `.\mvnw.cmd test` on Windows) from the `api` directory.
 
-## Security notes
+## Security considerations
 
-This is a trusted local demo, not a production template. Its HTTP endpoints have no
-application authentication or transport encryption. Anyone who can reach the API can
-read all owner records, register owners and pets, and book or cancel visits. Do not publicly
-expose or forward these endpoints; the Angular development server listens on all interfaces (`0.0.0.0`).
-The `/demo/seed` and `/demo/simulate` endpoints are only enabled in run mode, when the AppHost sets
-`PETCLINIC_DEMO_ENABLED=true`.
+This sample is built to run and inspect locally, not as a production template. In run mode Spring Boot and the Angular
+dev server listen on `127.0.0.1` only. These are the known limitations to address before you deploy it or reuse its code:
 
-Use synthetic data only. PostgreSQL uses Aspire-generated development credentials,
-has no persistent volume configured, and should be treated as disposable. Hibernate
-automatically updates the database schema (`spring.jpa.hibernate.ddl-auto=update`).
-Before adapting this sample for production, add authentication, authorization,
-transport encryption, request-rate controls, and production secret management.
+- **No authentication or authorization.** Every `/api` endpoint works without signing in, over plain HTTP, and with no
+  rate limiting. Anyone who can reach the API (directly, or through the Angular dev server's `/api` proxy) can read every
+  owner's address and telephone number, register owners and pets, and book, check out, or cancel visits, and
+  `withExternalHttpEndpoints()` makes the API reachable from outside once deployed. Before deploying, add
+  authentication and authorization (for example Spring Security), TLS, and rate limiting, or keep the API internal.
+- **Development-only demo endpoints and commands.** `POST /demo/seed` (replaces every upcoming visit) and
+  `POST /demo/simulate` back the **Seed sample visits** and **Simulate clinic traffic** commands and require no
+  authentication. They exist only when `petclinic.demo.enabled` is `true`, which the AppHost sets through
+  `PETCLINIC_DEMO_ENABLED=true` in run mode only. Never enable `petclinic.demo.enabled` in a deployed environment.
+- **No CSRF protection.** The body-less `POST` endpoints (`/api/visits/{visitId}/complete`,
+  `/api/visits/{visitId}/cancel`, `/demo/seed`, and `/demo/simulate`) are simple cross-site requests, so another page
+  open in your browser could send them to the API at `localhost:8080` (or through the dev server at `localhost:4200`)
+  while the sample runs, unless the browser blocks requests to local addresses. Before reusing them, add authentication
+  with CSRF protection, or require a JSON `Content-Type` so browsers preflight cross-site requests.
+- **The browser telemetry relay is for local development only.** In run mode the Angular dev server holds the
+  dashboard's OTLP API key and adds it to the browser trace exports it relays to the dashboard. Don't expose the dev
+  server to other machines (for example with `--host 0.0.0.0`), and don't reuse this relay in production; send browser
+  telemetry to an authenticated collector instead. Production builds never load the telemetry SDK.
+- **Personal data in telemetry.** Owner, pet, and vet names and the owner's city appear in log messages, span
+  attributes, and span events, and the owner search's last-name prefix is recorded on the browser's `search owners` span
+  (`petclinic.owner.last_name_prefix`) and in the API request's `url.query`. Use synthetic data only; before using real
+  data, remove or redact these values and set retention and access controls for your telemetry backend.
+- **The API reference is always on.** `/scalar` and `/v3/api-docs` are served in every environment. Before deploying,
+  turn them off (`springdoc.api-docs.enabled=false` and `scalar.enabled=false`) or put them behind authentication.
+- **Disposable development database.** PostgreSQL uses Aspire-generated development credentials and no persistent
+  volume, and Hibernate updates the schema automatically (`spring.jpa.hibernate.ddl-auto=update`). Before deploying,
+  manage the credentials as secrets, use versioned schema migrations (for example Flyway or Liquibase), and set
+  `ddl-auto` to `validate` or `none`.

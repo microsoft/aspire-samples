@@ -32,7 +32,7 @@ final class ProblemExamples {
 
     static final String DUPLICATE_OWNER = """
         {"type":"https://petclinic.example/problems/duplicate-owner","title":"Owner already registered","status":409,\
-        "detail":"George Franklin with telephone 6085551023 is already registered as owner 1.",\
+        "detail":"George Franklin is already registered as owner 1.",\
         "instance":"/api/owners","existingOwnerId":1,"traceId":"5c1f0e6d9b2a4f3e8d7c6b5a49382716"}""";
 
     static final String DUPLICATE_PET = """

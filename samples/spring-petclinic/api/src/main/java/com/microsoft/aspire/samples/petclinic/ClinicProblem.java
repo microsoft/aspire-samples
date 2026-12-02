@@ -63,8 +63,8 @@ public class ClinicProblem extends ErrorResponseException {
 
     static ClinicProblem duplicateOwner(Owner existing) {
         return new ClinicProblem(HttpStatus.CONFLICT, "duplicate-owner", "Owner already registered",
-            "%s %s with telephone %s is already registered as owner %d."
-                .formatted(existing.getFirstName(), existing.getLastName(), existing.getTelephone(), existing.getId()))
+            "%s %s is already registered as owner %d."
+                .formatted(existing.getFirstName(), existing.getLastName(), existing.getId()))
             .with("existingOwnerId", existing.getId());
     }
 

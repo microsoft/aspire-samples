@@ -129,6 +129,7 @@ class PetclinicApiApplicationTests {
 			.andExpect(status().isConflict())
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.type", endsWith("/duplicate-owner")))
+			.andExpect(jsonPath("$.detail", startsWith("George Franklin is already registered as owner ")))
 			.andExpect(jsonPath("$.existingOwnerId").isNumber())
 			.andExpect(jsonPath("$.instance").value("/api/owners"));
 	}
@@ -168,6 +169,14 @@ class PetclinicApiApplicationTests {
 			.andExpect(jsonPath("$.title").value("Validation failed"))
 			.andExpect(jsonPath("$.errors.lastName").value("must not be blank"))
 			.andExpect(jsonPath("$.errors.telephone").value("must be 10 digits"));
+
+		mvc.perform(post("/api/owners")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"firstName":"Alex\\nRivera","lastName":"Rivera","address":"123 Sample St.","city":"Madison","telephone":"6085550100"}
+					"""))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors.firstName").value("must not contain line breaks or other control characters"));
 	}
 
 	@Test

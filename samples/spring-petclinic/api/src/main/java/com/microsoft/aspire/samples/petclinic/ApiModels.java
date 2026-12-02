@@ -15,6 +15,9 @@ import jakarta.validation.constraints.Size;
 /** Request and response bodies of the Petclinic API. */
 public final class ApiModels {
     static final String SPECIES = "cat|dog|bird|hamster|lizard|snake|rabbit";
+    // Names, addresses, and cities are one line of text, so they read cleanly in the UI and in log messages.
+    static final String ONE_LINE = "[^\\x00-\\x1F\\x7F-\\x9F]*";
+    static final String ONE_LINE_MESSAGE = "must not contain line breaks or other control characters";
 
     private ApiModels() {
     }
@@ -74,10 +77,14 @@ public final class ApiModels {
         A new pet owner, optionally with their first pet. Owners are unique by first name, last name (both ignoring \
         case), and telephone.""")
     public record CreateOwnerRequest(
-        @NotBlank @Size(max = 40) @Schema(example = "Maya") String firstName,
-        @NotBlank @Size(max = 40) @Schema(example = "Lindqvist") String lastName,
-        @NotBlank @Size(max = 80) @Schema(example = "1420 Willy St.") String address,
-        @NotBlank @Size(max = 40) @Schema(example = "Madison") String city,
+        @NotBlank @Size(max = 40) @Pattern(regexp = ONE_LINE, message = ONE_LINE_MESSAGE)
+        @Schema(example = "Maya") String firstName,
+        @NotBlank @Size(max = 40) @Pattern(regexp = ONE_LINE, message = ONE_LINE_MESSAGE)
+        @Schema(example = "Lindqvist") String lastName,
+        @NotBlank @Size(max = 80) @Pattern(regexp = ONE_LINE, message = ONE_LINE_MESSAGE)
+        @Schema(example = "1420 Willy St.") String address,
+        @NotBlank @Size(max = 40) @Pattern(regexp = ONE_LINE, message = ONE_LINE_MESSAGE)
+        @Schema(example = "Madison") String city,
         @NotBlank @Pattern(regexp = "\\d{10}", message = "must be 10 digits")
         @Schema(description = "Ten-digit telephone number.", example = "6085550147") String telephone,
         @Valid @Schema(description = "The owner's first pet, registered in the same transaction as the owner.")
@@ -86,7 +93,8 @@ public final class ApiModels {
 
     @Schema(description = "A new pet for an existing owner. Pet names are unique per owner.")
     public record CreatePetRequest(
-        @NotBlank @Size(max = 30) @Schema(example = "Pixel") String name,
+        @NotBlank @Size(max = 30) @Pattern(regexp = ONE_LINE, message = ONE_LINE_MESSAGE)
+        @Schema(example = "Pixel") String name,
         @NotBlank @Pattern(regexp = SPECIES, message = "must be one of cat, dog, bird, hamster, lizard, snake, rabbit")
         @Schema(allowableValues = { "cat", "dog", "bird", "hamster", "lizard", "snake", "rabbit" }, example = "dog") String type,
         @NotNull @PastOrPresent @Schema(example = "2024-05-18") LocalDate birthDate) {

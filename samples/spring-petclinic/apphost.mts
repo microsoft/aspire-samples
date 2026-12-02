@@ -43,8 +43,10 @@ await api
   .withUrl(refExpr`${apiEndpoint}/v3/api-docs`, { displayText: "OpenAPI JSON" });
 
 if (isRunMode) {
-  // Dev-only demo endpoints behind dashboard buttons, so the app, traces, metrics, and logs fill up instantly.
+  // Locally, Spring Boot only accepts connections from this machine (Aspire's endpoint proxy forwards to it), and
+  // dev-only demo endpoints back the dashboard buttons, so the app, traces, metrics, and logs fill up instantly.
   await api
+    .withEnvironment("SERVER_ADDRESS", "127.0.0.1")
     .withEnvironment("PETCLINIC_DEMO_ENABLED", "true")
     .withHttpCommand("/demo/seed", "Seed sample visits", {
       commandName: "seed-sample-visits",
@@ -65,10 +67,10 @@ if (isRunMode) {
     });
 }
 
-// Angular listens on all interfaces; keep both HTTP endpoints private and do not publicly forward them.
-// Browser telemetry: the Angular dev server gets the dashboard's OTLP/HTTP endpoint and API key, and proxies
-// same-origin /otlp requests from the browser to it (see frontend/proxy.conf.cjs). /api is proxied same-origin too,
-// so the browser's traceparent header reaches Spring and one click is one trace.
+// In run mode both servers listen on 127.0.0.1 only; keep both HTTP endpoints private and do not publicly forward them.
+// Browser telemetry: the Angular dev server gets the dashboard's OTLP/HTTP endpoint and API key, and relays the
+// browser's same-origin POST /otlp/v1/traces requests to it (see frontend/proxy.conf.cjs). /api is proxied same-origin
+// too, so the browser's traceparent header reaches Spring and one click is one trace.
 await builder.addJavaScriptApp("frontend", "./frontend", { runScriptName: "start" })
   .withHttpEndpoint({ targetPort: 4200 })
   .withEnvironment("PETCLINIC_API_URL", api.getEndpoint("http").property(EndpointProperty.Url))

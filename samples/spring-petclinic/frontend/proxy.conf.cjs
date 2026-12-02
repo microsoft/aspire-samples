@@ -39,16 +39,16 @@ module.exports = {
       return req.url;
     },
   },
-  // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added here,
-  // server-side, instead of being shipped to the browser.
+  // Browser telemetry -> Aspire dashboard OTLP/HTTP. Only the trace exporter's
+  // `POST /otlp/v1/traces` is relayed; any other method or path under /otlp gets a 404. The API key
+  // header is added here, server-side, instead of being shipped to the browser.
   ...(otlpEndpoint && {
     '/otlp': {
       target: otlpEndpoint,
       changeOrigin: true,
-      // The dashboard uses the ASP.NET Core development certificate locally.
-      secure: false,
       headers: parseDelimited(process.env.OTEL_EXPORTER_OTLP_HEADERS),
-      pathRewrite: { '^/otlp': '' },
+      bypass: (req) => (req.method === 'POST' && req.url === '/otlp/v1/traces' ? undefined : false),
+      rewrite: () => '/v1/traces',
     },
   }),
 };
