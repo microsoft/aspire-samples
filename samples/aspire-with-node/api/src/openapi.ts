@@ -232,7 +232,7 @@ export const openApiDocument = {
             content: json(ref('RouteAssessment')),
           },
           '400': {
-            description: 'The body is not valid JSON, or a field is missing or out of range.',
+            description: 'The body is not valid JSON, or a field is missing or invalid.',
             content: problemJson({
               type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1',
               title: 'One or more validation errors occurred.',
@@ -307,7 +307,7 @@ export const openApiDocument = {
         type: 'object',
         description: 'A named stop, junction or mountain pass on a route.',
         properties: {
-          name: { type: 'string', maxLength: 60, examples: ['Eisenhower Tunnel'] },
+          name: { type: 'string', maxLength: 60, description: 'Plain text without line breaks or other control characters.', examples: ['Eisenhower Tunnel'] },
           lat: { type: 'number', minimum: -90, maximum: 90, description: 'Latitude in decimal degrees.', examples: [39.6797] },
           lon: { type: 'number', minimum: -180, maximum: 180, description: 'Longitude in decimal degrees.', examples: [-105.9289] },
         },
@@ -423,7 +423,12 @@ export const openApiDocument = {
       CustomRouteRequest: {
         type: 'object',
         properties: {
-          name: { type: 'string', maxLength: 80, default: 'Custom route' },
+          name: {
+            type: 'string',
+            maxLength: 80,
+            default: 'Custom route',
+            description: 'Plain text without line breaks or other control characters.',
+          },
           windowHours: { type: 'integer', minimum: 1, maximum: 48, default: 24 },
           waypoints: { type: 'array', items: ref('Waypoint'), minItems: 2, maxItems: 10 },
         },

@@ -55,8 +55,8 @@ await api
 
 // Run the Vite frontend after the API and inject the API URL for local proxying.
 // Browser telemetry: the Vite dev server gets the dashboard's OTLP/HTTP endpoint (not the
-// default gRPC one) and API key, and proxies same-origin `/otlp/*` requests from the
-// browser to the dashboard (see frontend/vite.config.ts).
+// default gRPC one) and API key, and relays the browser's same-origin `POST /otlp/v1/traces`
+// requests to the dashboard (see frontend/vite.config.ts).
 const frontend = await builder
     .addViteApp("frontend", "./frontend")
     .withReference(api)

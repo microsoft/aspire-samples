@@ -65,11 +65,20 @@ function badRequest(req: Request, res: Response, errors: ValidationErrors) {
   problem(req, res, 400, 'One or more validation errors occurred.', 'See errors for the invalid fields.', errors);
 }
 
+/** Reads an optional display name: trimmed, `maxLength` characters or fewer and free of control characters. */
+function parseName(value: unknown, field: string, maxLength: number, errors: ValidationErrors): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const name = value.trim();
+  if (name.length > maxLength || /\p{Cc}/u.test(name)) {
+    errors[field] = [`${field} must be ${maxLength} characters or fewer, without line breaks or other control characters.`];
+  }
+  return name;
+}
+
 /** Validates a custom route body: an optional name, 2-10 waypoints and an optional window. */
 function parseCustomRoute(body: unknown, errors: ValidationErrors): RouteInput {
   const input = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
-  const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : 'Custom route';
-  if (name.length > 80) errors.name = ['name must be 80 characters or fewer.'];
+  const name = parseName(input.name, 'name', 80, errors) ?? 'Custom route';
 
   const raw = input.waypoints;
   const waypoints: Waypoint[] = [];
@@ -81,7 +90,7 @@ function parseCustomRoute(body: unknown, errors: ValidationErrors): RouteInput {
       const { lat, lon } = point;
       if (typeof lat !== 'number' || lat < -90 || lat > 90) errors[`waypoints[${i}].lat`] = ['lat must be a number from -90 to 90.'];
       if (typeof lon !== 'number' || lon < -180 || lon > 180) errors[`waypoints[${i}].lon`] = ['lon must be a number from -180 to 180.'];
-      const label = typeof point.name === 'string' && point.name.trim() ? point.name.trim().slice(0, 60) : `Stop ${i + 1}`;
+      const label = parseName(point.name, `waypoints[${i}].name`, 60, errors) ?? `Stop ${i + 1}`;
       waypoints.push({ name: label, lat: Number(lat), lon: Number(lon) });
     });
   }
@@ -174,6 +183,9 @@ app.use(
     theme: 'purple',
     _integration: 'express',
     metaData: { title: 'Fleet Weather API reference' },
+    // Load a fixed Scalar release from the CDN and keep its usage reporting off.
+    cdn: 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.85.0/dist/browser/standalone.min.js',
+    telemetry: false,
   }),
 );
 app.get('/reference', (_req, res) => {

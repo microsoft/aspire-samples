@@ -20,7 +20,7 @@ flowchart LR
     Browser -->|/api/*| Vite
     Vite -. proxy .-> Express[Express API<br/>tsx + OpenTelemetry]
     Express --> OpenMeteo[Open-Meteo<br/>external service]
-    Browser -->|/otlp/*| Vite
+    Browser -->|POST /otlp/v1/traces| Vite
     Vite -. proxy .-> Dashboard[Aspire dashboard<br/>OTLP/HTTP]
     Express -. OTLP/HTTP .-> Dashboard
     Browser -. map & radar tiles .-> Tiles[Esri / OSM<br/>RainViewer]
@@ -150,15 +150,7 @@ Open **API reference (Scalar)** on the `api` resource. The OpenAPI document (`ap
 ## OpenTelemetry setup
 
 - **API**: `api/src/instrumentation.ts` starts the Node.js SDK with OTLP/HTTP (protobuf) exporters for traces, metrics and logs, plus the HTTP, Express, pino and runtime instrumentations. The Open-Meteo client (`api/src/openMeteo.ts`) uses `node:https` rather than `fetch` so that concurrent calls on a cold connection pool still get their own client spans under the right `assess leg`. The AppHost preloads it through `NODE_OPTIONS`, and it registers the `import-in-the-middle` loader hook so that Express and pino can be patched when they're imported from ES modules. OTLP/HTTP is used because the gRPC exporter doesn't trust the dashboard's local development certificate. The domain tracer and meter live in `api/src/telemetry.ts`.
-- **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and `frontend/src/lib/tracing.ts` wraps UI actions in spans. In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp` path, and the Vite dev server forwards them to the dashboard, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is run-mode only: production builds don't include the SDK.
-
-## Security notes
-
-This sample keeps the API endpoints public and unauthenticated so it is easy to run and inspect locally. It does not add authentication, authorization, CSRF protection, or rate limiting, so treat it as a demo pattern rather than production-ready API security.
-
-Inputs are validated at the boundary (route ids, the 1–48 hour window, 2–10 waypoints with valid coordinates, and a 16 KB JSON body limit) and every outbound call uses a bounded timeout. The API caches forecasts in memory and retries transient Open-Meteo failures, but a cold **Assess all routes** still makes one Open-Meteo request per leg, and the browser loads map and radar tiles directly from their providers. Production services should add real authN/authZ, request rate limiting, a shared cache, and resilient handling of upstream outages.
-
-For production applications, see the [Node.js security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices), [Express security best practices](https://expressjs.com/en/advanced/best-practice-security.html), and the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).
+- **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and `frontend/src/lib/tracing.ts` wraps UI actions in spans. In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp/v1/traces` path, and the Vite dev server relays only those requests to the dashboard, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is run-mode only: production builds don't include the SDK.
 
 ## Attributions
 
@@ -168,3 +160,17 @@ This sample relies on several free, community-maintained data sources. If you bu
 - **Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors** — the base map geometry comes from the OpenStreetMap project and is available under the [Open Database License (ODbL)](https://www.openstreetmap.org/copyright).
 - Radar imagery by [RainViewer](https://www.rainviewer.com).
 - Basemap tiles rendered by [Esri](https://www.esri.com) and [OpenStreetMap](https://www.openstreetmap.org).
+
+## Security considerations
+
+This sample is built to run and inspect locally. The API validates input at the boundary (route ids, the 1–48 hour window, 2–10 waypoints with valid coordinates, plain-text names of limited length, and a 16 KB JSON body limit), and every Open-Meteo call has an 8-second timeout. The following are known limitations to address before you deploy it:
+
+- **Public, unauthenticated API.** `withExternalHttpEndpoints()` makes every API endpoint public once deployed, including `POST /api/routes/assessments` (the **Assess all routes** command) and `POST /api/assessments`. There is no authentication, authorization or rate limiting. Before deploying, add authentication and per-client rate limiting, or keep the API internal.
+- **Open-Meteo quota can be spent by any caller.** Clients can skip the forecast cache with `Cache-Control: no-cache` or by posting new custom routes. Each leg costs three Open-Meteo location calls (78 for a fresh **Assess all routes**), and failed calls are retried up to twice. The cache is in memory and per instance. Before deploying, ignore or limit client cache bypass, rate-limit assessments, use a shared cache, and check that your use fits Open-Meteo's [terms](https://open-meteo.com/en/terms) (the free API is for non-commercial use).
+- **Route details are recorded in telemetry and sent to Open-Meteo.** Custom route and stop names appear in span attributes (`fleetweather.route.name`, `fleetweather.leg.from`/`to`) and structured logs, and every leg's coordinates appear in the Open-Meteo client span URLs and are sent to Open-Meteo. Treat them as user data: before deploying, drop or redact them from telemetry if your routes are sensitive, and set retention and access for your telemetry backend accordingly.
+- **The browser telemetry relay is for local development only.** With `aspire run`, the Vite dev server adds the dashboard's OTLP API key to the trace exports it relays. Don't expose the dev server to other machines, and don't reuse this relay in production; send browser telemetry to an authenticated collector instead.
+- **The API reference is public once deployed.** `/scalar` and `/openapi.json` are served without authentication, and the Scalar page loads a pinned `@scalar/api-reference` script from jsDelivr. Before deploying, turn them off outside development or put them behind authentication, and self-host the script if you can't load third-party code.
+- **No response hardening headers in publish mode.** The API serves the SPA without a Content Security Policy, `X-Content-Type-Options` or `frame-ancestors`. Before deploying, add them (for example with [helmet](https://helmetjs.github.io)), allowing the Esri, OpenStreetMap and RainViewer tile hosts the map needs, and jsDelivr if you keep `/scalar`.
+- **Map and radar tiles come straight from third parties.** The browser loads tiles directly from Esri, OpenStreetMap and RainViewer, which see each user's IP address and map viewport. Before deploying, check each provider's usage policy and mention them in your privacy notice, or serve tiles through your own proxy.
+
+For production applications, see the [Node.js security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices), [Express security best practices](https://expressjs.com/en/advanced/best-practice-security.html), and the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).
