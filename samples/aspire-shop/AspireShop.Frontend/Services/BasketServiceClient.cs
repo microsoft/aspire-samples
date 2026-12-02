@@ -95,15 +95,16 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
     }
 
     /// <summary>
-    /// Baskets saved by earlier versions of the sample didn't capture a unit price. Capture the current catalog
-    /// price for those items, so the cart shows the same prices the Basket service totals at checkout.
+    /// Baskets saved by earlier versions of the sample didn't capture a unit price or limit the quantity per item.
+    /// Capture the current catalog price for those items and save the basket with quantities within the limit,
+    /// so the cart shows the same prices and quantities the Basket service totals at checkout.
     /// </summary>
     public async Task<CustomerBasket> BackfillUnitPricesAsync(CustomerBasket basket, IEnumerable<CatalogItem> catalogItems)
     {
         var prices = catalogItems.ToDictionary(i => i.Id, i => i.Price);
         var unpriced = basket.Items.Where(i => i.UnitPrice <= 0 && prices.ContainsKey(i.ProductId)).ToList();
 
-        if (unpriced.Count == 0)
+        if (unpriced.Count == 0 && !basket.Items.Any(i => i.Quantity > BasketItem.MaxQuantity))
         {
             return basket;
         }
@@ -113,8 +114,13 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
             item.UnitPrice = prices[item.ProductId];
         }
 
+        // The request keeps every quantity within the per-item limit
         var response = await client.UpdateBasketAsync(MapToCustomerBasketRequest(basket));
-        logger.UnitPricesBackfilled(unpriced.Count, basket.BuyerId!);
+
+        if (unpriced.Count > 0)
+        {
+            logger.UnitPricesBackfilled(unpriced.Count, basket.BuyerId!);
+        }
 
         return MapToCustomerBasket(response);
     }
@@ -174,7 +180,8 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
                 Id = item.Id,
                 OldUnitPrice = item.OldUnitPrice,
                 ProductId = item.ProductId,
-                Quantity = item.Quantity,
+                // Baskets saved by earlier versions of the sample can hold more than the per-item limit
+                Quantity = Math.Clamp(item.Quantity, 1, BasketItem.MaxQuantity),
                 UnitPrice = item.UnitPrice
             });
         }

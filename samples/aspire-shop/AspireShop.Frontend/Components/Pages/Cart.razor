@@ -269,7 +269,7 @@
         {
             lines = await ToCartLinesAsync(basket.Items);
 
-            if (lines.Any(l => l.UnitPrice <= 0 && l.Item is not null))
+            if (lines.Any(l => (l.UnitPrice <= 0 && l.Item is not null) || l.Quantity > BasketItem.MaxQuantity))
             {
                 basket = await BasketClient.BackfillUnitPricesAsync(basket, catalogItems.Values.OfType<CatalogItem>());
                 lines = await ToCartLinesAsync(basket.Items);
