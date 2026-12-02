@@ -86,7 +86,7 @@ export function buildOpenApiDocument({ simulation }) {
       description: [
         'Shopping carts for the Contoso Coffee storefront. Create a cart, add products from the catalog, change quantities and check out.',
         '',
-        '**Carts expire.** Each cart is a Redis hash with a 30-minute *sliding* expiry: every read or write renews it, so carts that shoppers walk away from clean themselves up. A request for an expired cart returns `404 Cart not found`.',
+        '**Carts expire.** Each cart is a Redis hash with a 30-minute *sliding* expiry: every read or write renews it (except `GET /carts/{cartId}?renew=false`), so carts that shoppers walk away from clean themselves up. A request for an expired cart returns `404 Cart not found`.',
         '',
         '| Redis key | Type | Holds |',
         '| --- | --- | --- |',
@@ -147,10 +147,31 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['Carts'],
           operationId: 'getCart',
           summary: 'Get a cart',
-          description: 'Returns the cart with its lines, item count and subtotal, and renews its 30-minute expiry.',
+          description:
+            "Returns the cart with its lines, item count and subtotal, and renews its 30-minute expiry. With `renew=false` the cart is read without renewing it, and `ttlSeconds` and `expiresAt` report the time Redis has left on it. The storefront checks this way when its countdown runs out, so an idle cart isn't kept alive by being checked on.",
+          parameters: [
+            {
+              name: 'renew',
+              in: 'query',
+              required: false,
+              description: "Whether reading the cart renews its expiry. Use `false` to check on a cart without keeping it alive.",
+              schema: { type: 'boolean', default: true },
+            },
+          ],
           responses: {
             200: { description: 'The cart.', content: json(ref('Cart'), exampleCart) },
-            400: { $ref: '#/components/responses/InvalidCartId' },
+            400: {
+              description: "The cart id is not a UUID, or `renew` isn't `true` or `false`.",
+              content: problemJson({
+                type: problemType[400],
+                title: 'One or more validation errors occurred.',
+                status: 400,
+                detail: 'See errors for the invalid fields.',
+                instance: `/carts/${cartId}?renew=yes`,
+                traceId,
+                errors: { renew: ['renew must be true or false.'] },
+              }),
+            },
             404: { $ref: '#/components/responses/CartNotFound' },
             503: { $ref: '#/components/responses/StoreUnavailable' },
           },
@@ -512,9 +533,13 @@ export function buildOpenApiDocument({ simulation }) {
             expiresAt: {
               type: 'string',
               format: 'date-time',
-              description: 'When the cart expires unless it is read or changed again.',
+              description: 'When the cart expires unless it is read or changed again (reads with `renew=false` leave it unchanged).',
             },
-            ttlSeconds: { type: 'integer', description: 'The sliding expiry in seconds.', examples: [1800] },
+            ttlSeconds: {
+              type: 'integer',
+              description: 'Seconds until the cart expires: the full sliding expiry after a renewing read or write, or the time Redis has left on it with `renew=false`.',
+              examples: [1800],
+            },
           },
           required: ['id', 'lines', 'itemCount', 'subtotal', 'currency', 'orderLimit', 'createdAt', 'expiresAt', 'ttlSeconds'],
         },

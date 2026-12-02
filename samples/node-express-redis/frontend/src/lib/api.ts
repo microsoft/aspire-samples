@@ -83,7 +83,9 @@ export const api = {
   products: () => request<Product[]>('/api/products'),
   recentOrders: (limit = 5) => request<Order[]>(`/api/orders/recent?limit=${limit}`),
   createCart: () => request<Cart>('/api/carts', send('POST')),
-  getCart: (cartId: string) => request<Cart>(cartUrl(cartId)),
+  /** Reads the cart; `renew: false` leaves its expiry alone and reports the time Redis has left. */
+  getCart: (cartId: string, { renew = true } = {}) =>
+    request<Cart>(renew ? cartUrl(cartId) : `${cartUrl(cartId)}?renew=false`),
   addItem: (cartId: string, sku: string, quantity = 1) =>
     request<Cart>(`${cartUrl(cartId)}/items`, send('POST', { sku, quantity })),
   setQuantity: (cartId: string, sku: string, quantity: number) =>

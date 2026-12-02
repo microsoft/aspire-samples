@@ -57,14 +57,14 @@ The `app` (YARP) resource uses explicit start: start it from the dashboard, then
 | `contoso-coffee:carts:expiry` | sorted set | cart ids scored by expiry time |
 | `contoso-coffee:orders:recent` | list, capped at 20 | the latest orders as JSON |
 
-Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction or Lua script. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active.
+Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction or Lua script; only `GET /carts/{cartId}?renew=false` reads a cart without renewing it. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active.
 
 Two operations read the cart and then change it based on what they read, so they run as small Lua scripts (`EVAL`) that Redis executes atomically:
 
 - **Add to cart** checks that the cart exists and that the line stays within 10 units, then increments the line (`HINCRBY`) and renews the expiry. Two tabs adding the same product at once both count, and a line never goes over the limit.
 - **Checkout** validates the cart and builds the order from what it read, then places the order only if the cart is unchanged: the script deletes the cart and its expiry entry and records the order (`DEL`, `ZREM`, `LPUSH`, `LTRIM`). If another request changed the cart in between, checkout reads it again. A cart becomes at most one order: when it's checked out twice at once, the second request gets `404 Cart not found`.
 
-The storefront's countdown shows when the cart will expire. When it runs out, the storefront asks the API before it lets go of the cart, because another tab may have renewed it.
+The storefront's countdown shows when the cart will expire. When it runs out, the storefront checks the cart with `renew=false`, which reads it and its remaining TTL (`PTTL`) without renewing it. If another tab renewed the cart, the countdown continues from the time Redis has left; if the cart is gone, the storefront lets it go. Checking never keeps an idle cart alive, so carts left open in several tabs still expire.
 
 ## API endpoints
 
@@ -72,7 +72,7 @@ The `api` app exposes (YARP serves these under `/api`):
 
 - `GET /products` - the catalog.
 - `POST /carts` - create a cart (`201` with a `Location` header).
-- `GET /carts/{cartId}` / `DELETE /carts/{cartId}` - read (and renew) or delete a cart.
+- `GET /carts/{cartId}` / `DELETE /carts/{cartId}` - read (and renew) or delete a cart. `GET /carts/{cartId}?renew=false` reads the cart without renewing it, and its `ttlSeconds` and `expiresAt` report the time Redis has left.
 - `POST /carts/{cartId}/items` - add units of a product (`{ "sku": "yirgacheffe", "quantity": 2 }`).
 - `PUT /carts/{cartId}/items/{sku}` / `DELETE /carts/{cartId}/items/{sku}` - set a line's quantity (0 removes it) or remove the line.
 - `POST /carts/{cartId}/checkout` - place the order (`201`), or `409` when the cart is empty or over the $500 limit. Checking out the same cart twice places one order; the other request gets `404`.
@@ -105,7 +105,7 @@ One click in the storefront is one trace, from the browser to Redis:
 - → `cart.checkout`, with `cart.id`, `cart.line_count`, `cart.item_count`, `cart.subtotal`, `cart.age_seconds` and `order.id`, an `order.placed` event (or `checkout.rejected` with `checkout.reason`), and a **span link** to the trace that created the cart. The cart's `traceparent` is stored in Redis, so the context crosses the cache.
 - → one span per Redis command: `HGETALL` reads the cart and `EVAL` runs the Lua script that places the order (the span shows the script and its arguments).
 
-**Add** and the quantity buttons trace as `add to cart`, `change quantity` and `remove item` through `cart.add_item` (whose Lua script is one `EVAL` span), `cart.update_item` and `cart.remove_item`. When the countdown runs out, the storefront re-reads the cart as `refresh cart`. The expiry sweep traces as `cart.expire` (with a `cart.expired` event per cart) only when carts actually expired, and **Simulate shoppers** traces as `cart.simulate_shoppers` with one `cart.simulate_shopper` span per shopper. Page loads appear as `documentLoad` traces.
+**Add** and the quantity buttons trace as `add to cart`, `change quantity` and `remove item` through `cart.add_item` (whose Lua script is one `EVAL` span), `cart.update_item` and `cart.remove_item`. When the countdown runs out, the storefront checks the cart without renewing it as `refresh cart`. The expiry sweep traces as `cart.expire` (with a `cart.expired` event per cart) only when carts actually expired, and **Simulate shoppers** traces as `cart.simulate_shoppers` with one `cart.simulate_shopper` span per shopper. Page loads appear as `documentLoad` traces.
 
 ### Metrics
 

@@ -46,8 +46,8 @@ export function useStorefront() {
   const cartRef = useRef<Cart | null>(null);
 
   const updateCart = useCallback((next: Cart | null) => {
-    // Count down from when the response arrived rather than by the server's clock, so the refresh
-    // at the end of the countdown never reaches Redis before the cart's TTL has run out.
+    // Count down from when the response arrived rather than by the server's clock, so the check
+    // at the end of the countdown doesn't reach Redis before the cart's TTL has run out.
     const cart = next && { ...next, expiresAt: new Date(Date.now() + next.ttlSeconds * 1000).toISOString() };
     cartRef.current = cart;
     setCart(cart);
@@ -153,13 +153,16 @@ export function useStorefront() {
 
   /**
    * Called when the countdown runs out. Another tab may have used the cart since (which renews it
-   * in Redis), so ask the API: keep the cart if it's still there, let it go only if it's gone.
+   * in Redis), so ask the API without renewing it: if the cart is still there, keep counting down
+   * from the time Redis has left; let it go only if it's gone. Checking never keeps it alive.
    */
   const refreshCart = useCallback(() => {
     const current = cartRef.current;
     if (!current) return;
     traced('refresh cart', { 'cart.id': current.id }, async (span) => {
-      const fresh = await api.getCart(current.id).catch((err) => (isCartGone(err) ? null : Promise.reject(err)));
+      const fresh = await api
+        .getCart(current.id, { renew: false })
+        .catch((err) => (isCartGone(err) ? null : Promise.reject(err)));
       // The shopper may have started another cart while the request was in flight.
       if (cartRef.current?.id !== current.id) return;
       updateCart(fresh);

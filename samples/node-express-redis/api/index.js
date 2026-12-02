@@ -13,6 +13,7 @@ import {
   createCart,
   deleteCart,
   getCart,
+  peekCart,
   recentOrders,
   redis,
   removeItem,
@@ -107,7 +108,10 @@ app.post('/carts', route(async (_req, res) => {
 }));
 
 app.get('/carts/:cartId', route(async (req, res) => {
-  res.json(await getCart(cartIdOf(req)));
+  const cartId = cartIdOf(req);
+  const { renew = 'true' } = req.query;
+  if (renew !== 'true' && renew !== 'false') throw validationProblem({ renew: ['renew must be true or false.'] });
+  res.json(renew === 'true' ? await getCart(cartId) : await peekCart(cartId));
 }));
 
 app.delete('/carts/:cartId', route(async (req, res) => {

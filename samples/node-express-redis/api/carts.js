@@ -4,6 +4,7 @@
  * - `contoso-coffee:cart:{id}` is a hash with `createdAt`, the W3C `traceparent` of the request
  *   that created the cart, and one `item:{sku}` field per line holding its quantity. Every read
  *   or write renews the key's TTL (30 minutes by default), so idle carts clean themselves up.
+ *   Only `peekCart` reads a cart without renewing it.
  * - `contoso-coffee:carts:expiry` is a sorted set of cart ids scored by expiry time. A background
  *   sweep uses it to count carts that expired before checkout (abandoned carts) and to report
  *   how many carts are active.
@@ -215,6 +216,20 @@ export async function getCart(id) {
   const fields = await loadFields(id);
   await touch(redis.multi(), id).exec();
   return toCart(id, fields);
+}
+
+/**
+ * Reads a cart without renewing its expiry: `ttlSeconds` and `expiresAt` report the time Redis
+ * has left on it (`PTTL`). The storefront uses this when its countdown runs out, so checking on
+ * an idle cart never keeps it alive.
+ * @param {string} id
+ */
+export async function peekCart(id) {
+  const [fields, ttlMs] = /** @type {[Record<string, string>, number]} */ (
+    await redis.multi().hGetAll(cartKey(id)).pTTL(cartKey(id)).exec()
+  );
+  if (!fields.createdAt) throw cartNotFound(id);
+  return toCart(id, fields, Math.max(1, Math.ceil(ttlMs / 1000)));
 }
 
 /**
