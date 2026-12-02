@@ -10,11 +10,12 @@ configure_opentelemetry()
 
 import fastapi.staticfiles
 import redis
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, status
+from fastapi import FastAPI, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from scalar_fastapi import Layout, get_scalar_api_reference
+from starlette.exceptions import HTTPException
 
 from inventory import (
     CACHE_TTL_SECONDS,
@@ -112,7 +113,9 @@ INVALID = {422: problem_response("The request failed validation.", ValidationPro
 
 # --- Problem details ---------------------------------------------------------
 
-def _problem(request: Request, status_code: int, detail: str | None, **extra) -> JSONResponse:
+def _problem(
+    request: Request, status_code: int, detail: str | None, headers: dict[str, str] | None = None, **extra
+) -> JSONResponse:
     body = {
         "type": "about:blank",
         "title": HTTPStatus(status_code).phrase,
@@ -121,7 +124,7 @@ def _problem(request: Request, status_code: int, detail: str | None, **extra) ->
         "instance": request.url.path,
         **extra,
     }
-    return JSONResponse(body, status_code=status_code, media_type="application/problem+json")
+    return JSONResponse(body, status_code=status_code, headers=headers, media_type="application/problem+json")
 
 
 @app.exception_handler(SkuNotFound)
@@ -139,9 +142,10 @@ async def cache_unavailable_handler(request: Request, exc: CacheUnavailable):
     return _problem(request, 503, str(exc))
 
 
+# Starlette's HTTPException also covers the router's own 404 and 405 responses (FastAPI's subclasses it).
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    return _problem(request, exc.status_code, str(exc.detail))
+    return _problem(request, exc.status_code, str(exc.detail), headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)

@@ -164,9 +164,7 @@ class InventoryService:
                     record = json.loads(payload) if payload else None
                 except redis.RedisError as exc:
                     client = None
-                    span.record_exception(exc)
-                    logger.warning("Redis is unavailable; serving %s straight from the warehouse system", sku,
-                                   extra={"inventory.sku": sku, "error.type": type(exc).__name__})
+                    self._log_cache_bypass(sku, span, exc)
 
             if record is None:
                 span.add_event(f"cache.{result.value}", {"inventory.cache.key": cache_key(sku)})
@@ -174,9 +172,13 @@ class InventoryService:
                 if client is not None:
                     try:
                         client.set(cache_key(sku), json.dumps(record), ex=CACHE_TTL_SECONDS)
-                        span.add_event("cache.populated", {"inventory.cache.ttl_seconds": CACHE_TTL_SECONDS})
                     except redis.RedisError as exc:
-                        span.record_exception(exc)
+                        # Nothing was cached, so report the lookup as a bypass rather than a miss.
+                        result = CacheResult.bypass
+                        self._log_cache_bypass(sku, span, exc)
+                    else:
+                        span.add_event("cache.populated", {"inventory.cache.ttl_seconds": CACHE_TTL_SECONDS})
+                        self._drop_overtaken(client, {sku: record}, span)
 
             elapsed_ms = (time.perf_counter() - started) * 1000
             availability = self._to_availability(product, record, result, elapsed_ms)
@@ -222,6 +224,29 @@ class InventoryService:
                                    product.name, sku, availability.units_available, product.reorder_point,
                                    extra={**log_extra, "inventory.reorder_point": product.reorder_point})
             return availability
+
+    @staticmethod
+    def _log_cache_bypass(sku: str, span: Span, exc: redis.RedisError) -> None:
+        span.record_exception(exc)
+        logger.warning("Redis is unavailable; serving %s straight from the warehouse system", sku,
+                       extra={"inventory.sku": sku, "error.type": type(exc).__name__})
+
+    def _drop_overtaken(self, client: redis.Redis, records: dict[str, dict], span: Span) -> int:
+        """Delete just-cached records whose stock changed after the warehouse read; returns how many.
+
+        A reservation or restock that lands between the read and the SET may invalidate the key before
+        the SET writes the old numbers. Re-checking stock after the write closes that gap: either this
+        check sees the change and deletes the entry, or the change comes later and its own invalidation does.
+        """
+        with self._lock:
+            overtaken = [cache_key(sku) for sku, record in records.items() if record["units"] != self._stock[sku]]
+        if overtaken:
+            try:
+                client.delete(*overtaken)
+                span.add_event("cache.discarded", {"inventory.cache.discarded": len(overtaken)})
+            except redis.RedisError as exc:
+                span.record_exception(exc)
+        return len(overtaken)
 
     def _query_warehouse(self, skus: list[str]) -> dict[str, dict]:
         """Read stock from the warehouse management system (simulated: a slow, authoritative source)."""
@@ -353,12 +378,13 @@ class InventoryService:
                     pipe.execute()
             except redis.RedisError as exc:
                 raise CacheUnavailable(f"Redis is unavailable: {exc}") from exc
+            warmed = len(records) - self._drop_overtaken(client, records, span)
             duration_ms = (time.perf_counter() - started) * 1000
-            span.set_attribute("inventory.cache.entries_written", len(records))
+            span.set_attribute("inventory.cache.entries_written", warmed)
             logger.info("Warmed the availability cache with %d SKUs in %.0f ms (TTL %d s)",
-                        len(records), duration_ms, CACHE_TTL_SECONDS,
-                        extra={"inventory.cache.entries_written": len(records)})
-            return CacheWarmResult(warmed=len(records), ttl_seconds=CACHE_TTL_SECONDS, duration_ms=round(duration_ms, 1))
+                        warmed, duration_ms, CACHE_TTL_SECONDS,
+                        extra={"inventory.cache.entries_written": warmed})
+            return CacheWarmResult(warmed=warmed, ttl_seconds=CACHE_TTL_SECONDS, duration_ms=round(duration_ms, 1))
 
     def flush(self) -> CacheFlushResult:
         with tracer.start_as_current_span("inventory.cache.flush") as span:

@@ -615,12 +615,13 @@ main {
     grid-column: 1 / -1;
   }
   .ledger__row {
-    grid-template-columns: 1.75rem repeat(3, 3.75rem) 1fr auto;
+    grid-template-columns: 1.75rem repeat(3, minmax(0, 1fr)) auto;
     grid-template-areas:
-      'index product product product product total'
-      'index sea den atl . action'
-      'index status status status status status'
-      'index cache cache cache cache cache';
+      'index product product product total'
+      'index sea den atl action'
+      'index status status status status'
+      'index cache cache cache cache';
+    column-gap: 0.5rem;
   }
 }
 
