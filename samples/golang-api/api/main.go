@@ -140,8 +140,16 @@ func allowedMethods(mux *chi.Mux, path string) string {
 }
 
 func newRouter(h *handlers, logger *slog.Logger, adminEnabled bool) http.Handler {
+	// Browsers may only send POST, PATCH, and DELETE requests from pages on this origin, such as /scalar.
+	// curl, the simulator, and dashboard commands don't send Origin or Sec-Fetch-Site and are unaffected.
+	sameOrigin := http.NewCrossOriginProtection()
+	sameOrigin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeProblem(w, r, ProblemDetails{Status: http.StatusForbidden, Title: "Cross-origin request rejected",
+			Detail: "Browsers can change work orders only from pages served by this API, such as /scalar."})
+	}))
+
 	r := chi.NewRouter()
-	r.Use(routeTelemetry, recoverer(logger))
+	r.Use(routeTelemetry, recoverer(logger), sameOrigin.Handler)
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, ProblemDetails{Status: http.StatusNotFound, Title: "Resource not found",

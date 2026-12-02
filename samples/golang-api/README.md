@@ -161,7 +161,7 @@ Open **API reference (Scalar)** to browse the operations, grouped into **Work or
 - `POST /admin/seed` - Reset to the sample backlog (local runs only)
 - `POST /admin/simulate?steps=12` - Simulate dispatcher traffic (local runs only)
 
-Errors are `application/problem+json` responses: `400` with per-field `errors` for invalid input and unknown JSON fields (or a `body` entry when the body isn't a single valid JSON object), `404` for a missing work order, `405` with an `Allow` header for an unsupported method, `409` when a work order is closed or the backlog is full, `413` for bodies over 1 MiB, and `500` for unexpected errors. Each one includes the request's `traceId`:
+Errors are `application/problem+json` responses: `400` with per-field `errors` for invalid input and unknown JSON fields (or a `body` entry when the body isn't a single valid JSON object), `403` when a browser sends `POST`, `PATCH`, or `DELETE` from a page on another origin, `404` for a missing work order, `405` with an `Allow` header for an unsupported method, `409` when a work order is closed or the backlog is full, `413` for bodies over 1 MiB, and `500` for unexpected errors. Each one includes the request's `traceId`:
 
 ```json
 {
@@ -187,16 +187,18 @@ Because `GET /` historically returned JSON, the root is content negotiated: brow
 ![Themed Scalar API reference showing the Update, assign, or close a work order operation, with its description, the request body schema, a curl example that assigns a technician and starts work, the 200, 400, 404, 409, 413, and 500 responses, and an example completed work order (light theme)](./images/golang-api-scalar-light.png#gh-light-mode-only)
 ![Themed Scalar API reference showing the Update, assign, or close a work order operation, with its description, the request body schema, a curl example that assigns a technician and starts work, the 200, 400, 404, 409, 413, and 500 responses, and an example completed work order (dark theme)](./images/golang-api-scalar-dark.png#gh-dark-mode-only)
 
-## Security Notes
+## Security considerations
 
-This sample keeps the API intentionally small for demo purposes:
+This sample keeps the API small so the Aspire and OpenTelemetry pieces stay easy to follow, and work orders live only in memory. Address these known limitations before you deploy it or reuse its code:
 
-- It does not implement authentication or authorization.
-- Data is stored only in memory and is lost when the process restarts.
-- The seed and simulate routes exist only when `WORKORDERS_ADMIN_ENABLED=true`, which the AppHost sets in run mode only.
-- The 1 MiB request body limit and the 1,000 work-order limit are illustrative safeguards, not production capacity planning.
-- External HTTP endpoints are enabled to make the demo easy to run and inspect.
-- Production services should add real authentication, authorization, rate limiting, persistent storage, and monitoring appropriate for their threat model.
+- **No authentication or authorization.** When published, the API listens on `0.0.0.0` and `WithExternalHttpEndpoints()` publishes its port on the Docker host, so anyone who can reach that port can list, create, change, and delete work orders. Add authentication and authorization, or put the API behind an authenticating gateway; if only other services call it, remove `WithExternalHttpEndpoints()`.
+- **Seed and simulate routes.** `POST /admin/seed` replaces every work order and `POST /admin/simulate` sends traffic through the API, both without authentication. They exist only when `WORKORDERS_ADMIN_ENABLED=true`, which the AppHost sets in run mode only. Never set that variable in a deployed environment.
+- **Technician names in telemetry.** `work_order.assignee`, `work_order.assignee.previous`, and `work_order.filter.assignee` appear in span attributes, span events, and structured logs (`api/service.go`). Restrict who can read your telemetry, or drop or hash the assignee before you send telemetry for real people.
+- **Panic stack traces in logs.** The recovery middleware logs the panic value and its stack to stdout and the dashboard, while clients get only a generic `500` with a `traceId`. Treat console and structured logs as internal data and restrict access to them.
+- **Scalar loads from a CDN.** `api/reference.html` loads `@scalar/api-reference` 1.85.0 from jsDelivr without a Subresource Integrity hash or a Content Security Policy, and the page needs internet access. Serve a vendored copy of the bundle, add `integrity` and `crossorigin` attributes, or stop serving `/scalar` and `/` as HTML in production.
+- **No rate limiting.** The 1 MiB body limit, the 1,000 work-order cap, and the 50-step simulation limit are illustrative. Add rate limiting in middleware or at a gateway, and size the limits for your traffic.
+- **Caller-supplied `reportedAt`.** Only future timestamps are rejected, so a client can skew the `workorders.resolution.duration` histogram with old timestamps. Enforce a maximum age that fits your business rules, or set the time on the server.
+- **Published dashboard.** Docker Compose publishes the Aspire dashboard on host port 9003, protected by its browser-token login. Keep that login enabled and don't expose the port publicly, because anyone who can open the dashboard can read all telemetry.
 
 Related references:
 

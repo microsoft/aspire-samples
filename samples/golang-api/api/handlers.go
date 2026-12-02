@@ -34,6 +34,7 @@ type ProblemDetails struct {
 
 var problemTypes = map[int]string{
 	http.StatusBadRequest:            "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+	http.StatusForbidden:             "https://tools.ietf.org/html/rfc9110#section-15.5.4",
 	http.StatusNotFound:              "https://tools.ietf.org/html/rfc9110#section-15.5.5",
 	http.StatusMethodNotAllowed:      "https://tools.ietf.org/html/rfc9110#section-15.5.6",
 	http.StatusConflict:              "https://tools.ietf.org/html/rfc9110#section-15.5.10",
