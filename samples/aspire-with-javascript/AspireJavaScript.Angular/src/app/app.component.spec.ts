@@ -76,4 +76,35 @@ describe('AppComponent', () => {
       .flush({ shipment: shipment('CTS-48214101', 'exception'), history: [scan] });
     expect(fixture.componentInstance['selectedId']()).toBe('CTS-48214101');
   });
+
+  it('ignores a superseded board response that arrives last', () => {
+    const { fixture } = render();
+    const app = fixture.componentInstance;
+    app['setFilter']('in-transit');
+    app['setFilter']('delivered');
+    const slow = httpMock.expectOne('api/shipments?status=in-transit');
+    httpMock.expectOne('api/shipments?status=delivered').flush({
+      status: 'delivered',
+      total: 2,
+      statusCounts: [],
+      shipments: [shipment('CTS-48214387', 'delivered')],
+    });
+    httpMock
+      .expectOne('api/shipments/CTS-48214387')
+      .flush({ shipment: shipment('CTS-48214387', 'delivered'), history: [scan] });
+    slow.flush({ status: 'in-transit', total: 2, statusCounts: [], shipments: [shipment('CTS-48213922', 'in-transit')] });
+    expect(app['board']()?.status).toBe('delivered');
+    expect(app['selectedId']()).toBe('CTS-48214387');
+  });
+
+  it('never shows the previous shipment while another one loads or fails', () => {
+    const { fixture, el } = render();
+    fixture.componentInstance['select']('CTS-48214101');
+    fixture.detectChanges();
+    expect(el.querySelector('app-shipment-detail')).toBeNull();
+    httpMock.expectOne('api/shipments/CTS-48214101').flush('boom', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+    expect(el.querySelector('app-shipment-detail')).toBeNull();
+    expect(el.querySelector('#detail')?.textContent).toContain('couldn’t be loaded');
+  });
 });

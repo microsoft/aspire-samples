@@ -51,6 +51,11 @@ export class AppComponent implements OnInit {
 
   private readonly http = inject(HttpClient);
 
+  // Only the latest board load and shipment lookup may update the UI, so a slow, superseded response
+  // can't overwrite a newer filter or selection.
+  private boardRequest = 0;
+  private detailRequest = 0;
+
   constructor(iconRegistry: MatIconRegistry) {
     // Render every <mat-icon> with the Material Symbols (outlined) font.
     iconRegistry.setDefaultFontSetClass('material-symbols-outlined');
@@ -61,23 +66,28 @@ export class AppComponent implements OnInit {
   }
 
   load(): void {
+    const request = ++this.boardRequest;
     const status = this.filter();
     this.state.set('loading');
     // The UI span parents the fetch span, so the dashboard shows one browser-to-API trace per board load.
     tracer.startActiveSpan('load shipment board', { attributes: { 'contoso.shipment.status_filter': status ?? 'all' } }, (span) => {
       this.http.get<ShipmentBoard>('api/shipments', { params: status ? { status } : {} }).subscribe({
         next: (result) => {
-          this.board.set(result);
-          this.counts.set(result.statusCounts.length ? result.statusCounts : this.counts());
-          this.state.set('ready');
-          const first = result.shipments[0]?.id ?? null;
-          if (!result.shipments.some((s) => s.id === this.selectedId())) this.select(first);
+          if (request === this.boardRequest) {
+            this.board.set(result);
+            this.counts.set(result.statusCounts.length ? result.statusCounts : this.counts());
+            this.state.set('ready');
+            const first = result.shipments[0]?.id ?? null;
+            if (!result.shipments.some((s) => s.id === this.selectedId())) this.select(first);
+          }
           span.end();
         },
         error: (err) => {
           console.error('Failed to load shipments', err);
-          this.board.set(null);
-          this.state.set('error');
+          if (request === this.boardRequest) {
+            this.board.set(null);
+            this.state.set('error');
+          }
           span.setStatus({ code: SpanStatusCode.ERROR, message: String(err?.message ?? err) });
           span.end();
         },
@@ -92,9 +102,10 @@ export class AppComponent implements OnInit {
   }
 
   protected select(id: string | null, scrollIntoView = false): void {
+    const request = ++this.detailRequest;
     this.selectedId.set(id);
+    this.detail.set(null);
     if (!id) {
-      this.detail.set(null);
       this.detailState.set('idle');
       return;
     }
@@ -103,7 +114,7 @@ export class AppComponent implements OnInit {
     tracer.startActiveSpan('track shipment', { attributes: { 'contoso.shipment.id': id } }, (span) => {
       this.http.get<ShipmentDetail>(`api/shipments/${encodeURIComponent(id)}`).subscribe({
         next: (result) => {
-          if (this.selectedId() === id) {
+          if (request === this.detailRequest) {
             this.detail.set(result);
             this.detailState.set('ready');
             if (scrollIntoView && matchMedia('(max-width: 900px)').matches) {
@@ -114,7 +125,7 @@ export class AppComponent implements OnInit {
         },
         error: (err) => {
           console.error(`Failed to load shipment ${id}`, err);
-          if (this.selectedId() === id) this.detailState.set('error');
+          if (request === this.detailRequest) this.detailState.set('error');
           span.setStatus({ code: SpanStatusCode.ERROR, message: String(err?.message ?? err) });
           span.end();
         },

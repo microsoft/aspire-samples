@@ -27,6 +27,12 @@ const filter = ref<ShipmentStatus | null>(null)
 const state = ref<'loading' | 'ready' | 'error'>('loading')
 const selectedId = ref<string | null>(null)
 const detail = ref<ShipmentDetail | null>(null)
+const detailState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+
+// Only the latest board load and shipment lookup may update the UI, so a slow, superseded response
+// can't overwrite a newer filter or selection.
+let boardRequest = 0
+let detailRequest = 0
 
 const counts = computed(() => Object.fromEntries((board.value?.statusCounts ?? []).map((c) => [c.status, c.count])))
 const shipments = computed(() => board.value?.shipments ?? [])
@@ -38,21 +44,30 @@ const statusText = computed(() => {
   return `${n} ${n === 1 ? 'shipment' : 'shipments'}${filter.value ? ` · ${STATUS_LABELS[filter.value]}` : ' on the move'}`
 })
 
+const detailText = computed(() => {
+  if (detailState.value === 'loading') return `Following ${selectedId.value}…`
+  if (detailState.value === 'error') return `Couldn’t load ${selectedId.value}. Select it again to retry.`
+  return 'Select a shipment to follow its journey.'
+})
+
 async function load() {
+  const request = ++boardRequest
   state.value = 'loading'
   const status = filter.value
   try {
     const query = status ? `?status=${encodeURIComponent(status)}` : ''
-    board.value = await traced('load shipment board', { 'contoso.shipment.status_filter': status ?? 'all' }, () =>
+    const result = await traced('load shipment board', { 'contoso.shipment.status_filter': status ?? 'all' }, () =>
       getJson<ShipmentBoard>(`api/shipments${query}`)
     )
+    if (request !== boardRequest) return
+    board.value = result
     state.value = 'ready'
-    if (!board.value.shipments.some((s) => s.id === selectedId.value)) {
-      select(board.value.shipments[0]?.id ?? null)
+    if (!result.shipments.some((s) => s.id === selectedId.value)) {
+      select(result.shipments[0]?.id ?? null)
     }
   } catch (err) {
     console.error('Failed to load shipments', err)
-    state.value = 'error'
+    if (request === boardRequest) state.value = 'error'
   }
 }
 
@@ -63,19 +78,22 @@ function setFilter(status: ShipmentStatus | null) {
 }
 
 async function select(id: string | null) {
+  const request = ++detailRequest
   selectedId.value = id
-  if (!id) {
-    detail.value = null
-    return
-  }
+  detail.value = null
+  detailState.value = id ? 'loading' : 'idle'
+  if (!id) return
   try {
     // "track shipment" -> GET -> GET /api/shipments/{id} -> shipments.track -> carrier.track, as one trace.
     const result = await traced('track shipment', { 'contoso.shipment.id': id }, () =>
       getJson<ShipmentDetail>(`api/shipments/${encodeURIComponent(id)}`)
     )
-    if (selectedId.value === id) detail.value = result
+    if (request !== detailRequest) return
+    detail.value = result
+    detailState.value = 'ready'
   } catch (err) {
     console.error(`Failed to load shipment ${id}`, err)
+    if (request === detailRequest) detailState.value = 'error'
   }
 }
 
@@ -160,7 +178,7 @@ onMounted(load)
 
       <aside class="detail" aria-live="polite">
         <JourneyPanel v-if="detail" :detail="detail" />
-        <p v-else class="empty">Select a shipment to follow its journey.</p>
+        <p v-else class="empty">{{ detailText }}</p>
       </aside>
     </div>
   </section>
@@ -251,8 +269,13 @@ h2 {
 }
 .pill[aria-pressed='true'] {
   color: #fff;
-  background: var(--status, var(--slate));
+  background: var(--slate);
   border-color: transparent;
+}
+/* Selected status pills invert their tone: --status-ink is AA on the surface, so surface-coloured text is AA on it. */
+.pill[data-status][aria-pressed='true'] {
+  color: var(--surface);
+  background: var(--status-ink);
 }
 .pill-count {
   display: inline-grid;
@@ -266,8 +289,8 @@ h2 {
   background: var(--surface-3);
 }
 .pill[aria-pressed='true'] .pill-count {
-  color: inherit;
-  background: rgba(255, 255, 255, 0.22);
+  color: var(--status-ink, var(--ink));
+  background: var(--surface);
 }
 
 .layout {

@@ -132,9 +132,14 @@
   min-width: 1.6rem;
   padding: 0 0.3rem;
   font-variant-numeric: tabular-nums;
-  color: var(--nb-on-bright);
-  background: var(--status-color, var(--nb-surface-2));
+  color: var(--nb-ink);
+  background: var(--nb-surface-2);
   border: 2px solid var(--nb-border);
+}
+/* Status counts sit on a bright status block, so they keep dark ink in both themes. */
+.filter[data-status] .count {
+  color: var(--nb-on-bright);
+  background: var(--status-color);
 }
 .filter[aria-pressed="true"] .count {
   background: var(--nb-paper);

@@ -12,31 +12,43 @@ function App() {
   const [state, setState] = useState("loading");
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [detailState, setDetailState] = useState("idle");
   const selectedRef = useRef(null);
+  // Only the latest board load and shipment lookup may update the UI, so a slow, superseded response
+  // can't overwrite a newer filter or selection.
+  const boardRequest = useRef(0);
+  const detailRequest = useRef(0);
 
   const selectShipment = useCallback((id) => {
+    const request = ++detailRequest.current;
     selectedRef.current = id;
     setSelectedId(id);
-    if (!id) {
-      setDetail(null);
-      return;
-    }
+    setDetail(null);
+    setDetailState(id ? "loading" : "idle");
+    if (!id) return;
     // "track shipment" -> GET -> GET /api/shipments/{id} -> shipments.track -> carrier.track, as one trace.
     traced("track shipment", { "contoso.shipment.id": id }, () => getJson(`api/shipments/${encodeURIComponent(id)}`))
       .then((result) => {
-        if (selectedRef.current === id) setDetail(result);
+        if (request !== detailRequest.current) return;
+        setDetail(result);
+        setDetailState("ready");
       })
-      .catch((err) => console.error(`Failed to load shipment ${id}`, err));
+      .catch((err) => {
+        console.error(`Failed to load shipment ${id}`, err);
+        if (request === detailRequest.current) setDetailState("error");
+      });
   }, []);
 
   const loadBoard = useCallback(
     async (status) => {
+      const request = ++boardRequest.current;
       setState("loading");
       try {
         const query = status ? `?status=${encodeURIComponent(status)}` : "";
         const result = await traced("load shipment board", { "contoso.shipment.status_filter": status ?? "all" }, () =>
           getJson(`api/shipments${query}`)
         );
+        if (request !== boardRequest.current) return;
         setBoard(result);
         setState("ready");
         if (!result.shipments.some((s) => s.id === selectedRef.current)) {
@@ -44,7 +56,7 @@ function App() {
         }
       } catch (err) {
         console.error("Failed to load shipments", err);
-        setState("error");
+        if (request === boardRequest.current) setState("error");
       }
     },
     [selectShipment]
@@ -63,6 +75,13 @@ function App() {
       : state === "error"
         ? "Couldn't reach the shipments API. Try again."
         : `${shipments.length} ${shipments.length === 1 ? "shipment" : "shipments"}${filter ? ` · ${STATUS_LABELS[filter]}` : " on the manifest"}.`;
+
+  const detailText =
+    detailState === "loading"
+      ? `Printing the label for ${selectedId}…`
+      : detailState === "error"
+        ? `Couldn't load ${selectedId}. Select it again to retry.`
+        : "Select a shipment to print its label.";
 
   return (
     <>
@@ -190,11 +209,7 @@ function App() {
           </section>
 
           <aside className={styles.detail} aria-live="polite">
-            {detail ? (
-              <ShippingLabel detail={detail} />
-            ) : (
-              <p className={styles.placeholder}>Select a shipment to print its label.</p>
-            )}
+            {detail ? <ShippingLabel detail={detail} /> : <p className={styles.placeholder}>{detailText}</p>}
           </aside>
         </main>
 

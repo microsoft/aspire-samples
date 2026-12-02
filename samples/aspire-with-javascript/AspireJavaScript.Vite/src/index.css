@@ -329,9 +329,11 @@ body {
   border: 1px solid color-mix(in srgb, var(--neon, var(--accent)) 60%, transparent);
   box-shadow: 0 8px 22px -16px var(--halo);
 }
+/* Selected chips fill with --neon-ink (dark by day, bright at night), which is AA against the panel,
+   so --accent-ink labels and panel-colored counts stay readable across the whole gradient. */
 .filter-chip[aria-pressed="true"] {
-  color: #fff;
-  background: linear-gradient(120deg, var(--neon, var(--btn-from)), color-mix(in srgb, var(--neon, var(--btn-to)) 70%, var(--btn-to)));
+  color: var(--accent-ink);
+  background: linear-gradient(120deg, var(--neon-ink, var(--btn-from)), color-mix(in srgb, var(--neon-ink, var(--btn-to)) 70%, var(--btn-to)));
   box-shadow: 0 0 var(--glow-blur) var(--neon, var(--halo));
 }
 .filter-chip:focus-visible {
@@ -349,8 +351,8 @@ body {
   background: color-mix(in srgb, var(--neon, var(--accent)) 18%, transparent);
 }
 .filter-chip[aria-pressed="true"] .filter-count {
-  color: #fff;
-  background: rgba(0, 0, 0, 0.22);
+  color: var(--neon-ink, var(--ink));
+  background: var(--panel);
 }
 
 .neon-track {

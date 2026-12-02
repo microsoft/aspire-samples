@@ -61,27 +61,38 @@ function App() {
   const [state, setState] = useState<LoadState>("loading");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ShipmentDetail | null>(null);
+  const [detailState, setDetailState] = useState<LoadState | "idle">("idle");
   const selectedRef = useRef<string | null>(null);
+  // Only the latest board load and shipment lookup may update the UI, so a slow, superseded response
+  // can't overwrite a newer filter or selection.
+  const boardRequest = useRef(0);
+  const detailRequest = useRef(0);
 
   const selectShipment = useCallback((id: string | null) => {
+    const request = ++detailRequest.current;
     selectedRef.current = id;
     setSelectedId(id);
-    if (!id) {
-      setDetail(null);
-      return;
-    }
+    setDetail(null);
+    setDetailState(id ? "loading" : "idle");
+    if (!id) return;
     // "track shipment" -> GET -> GET /api/shipments/{id} -> shipments.track -> carrier.track, as one trace.
     traced("track shipment", { "contoso.shipment.id": id }, () =>
       getJson<ShipmentDetail>(`api/shipments/${encodeURIComponent(id)}`)
     )
       .then((result) => {
-        if (selectedRef.current === id) setDetail(result);
+        if (request !== detailRequest.current) return;
+        setDetail(result);
+        setDetailState("ready");
       })
-      .catch((err) => console.error(`Failed to load shipment ${id}`, err));
+      .catch((err) => {
+        console.error(`Failed to load shipment ${id}`, err);
+        if (request === detailRequest.current) setDetailState("error");
+      });
   }, []);
 
   const loadBoard = useCallback(
     async (status: ShipmentStatus | null) => {
+      const request = ++boardRequest.current;
       setState("loading");
       try {
         const query = status ? `?status=${encodeURIComponent(status)}` : "";
@@ -90,6 +101,7 @@ function App() {
           { "contoso.shipment.status_filter": status ?? "all" },
           () => getJson<ShipmentBoard>(`api/shipments${query}`)
         );
+        if (request !== boardRequest.current) return;
         setBoard(result);
         setState("ready");
         if (!result.shipments.some((s) => s.id === selectedRef.current)) {
@@ -97,7 +109,7 @@ function App() {
         }
       } catch (err) {
         console.error("Failed to load shipments", err);
-        setState("error");
+        if (request === boardRequest.current) setState("error");
       }
     },
     [selectShipment]
@@ -116,6 +128,13 @@ function App() {
       : state === "error"
         ? "Lost the signal to the shipments API. Hit refresh to retry."
         : `Tracking ${shipments.length} ${shipments.length === 1 ? "shipment" : "shipments"}${filter ? ` · ${STATUS_LABELS[filter]}` : ""}.`;
+
+  const detailText =
+    detailState === "loading"
+      ? `Tuning into ${selectedId}…`
+      : detailState === "error"
+        ? `Lost the signal to ${selectedId}. Select it again to retry.`
+        : "Select a shipment to tune into its scan log.";
 
   return (
     <>
@@ -300,7 +319,7 @@ function App() {
               </article>
             ) : (
               <p className="synth-panel rounded-2xl px-6 py-8 font-mono text-sm text-[color:var(--muted)]">
-                Select a shipment to tune into its scan log.
+                {detailText}
               </p>
             )}
           </aside>

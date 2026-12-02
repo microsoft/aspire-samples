@@ -96,14 +96,10 @@
             }
           }
           @case ('loading') {
-            @if (detail(); as d) {
-              <app-shipment-detail [detail]="d" />
-            } @else {
-              <div class="detail-placeholder skeleton" aria-label="Loading shipment"></div>
-            }
+            <div class="detail-placeholder skeleton" aria-label="Loading shipment"></div>
           }
           @case ('error') {
-            <div class="notice"><p class="notice-text">That shipment couldn’t be loaded.</p></div>
+            <div class="notice"><p class="notice-text">That shipment couldn’t be loaded. Select it again to retry.</p></div>
           }
           @default {
             <div class="notice"><p class="notice-text">Select a shipment to see its journey.</p></div>
