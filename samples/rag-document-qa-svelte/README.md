@@ -29,7 +29,7 @@ When you run the app for the first time, Aspire prompts you for your OpenAI API 
 1. In the dashboard, run **Index sample documents** from the `api` resource (or select **Index sample documents** in the UI). This loads the five Contoso handbook documents in `api/sample_docs/`.
 2. Open **Handbook Q&A** and ask a question, for example *"How much parental leave do I get?"*, *"What is the hotel limit for a trip to London?"*, or *"Can I paste customer data into an AI tool?"*.
 
-You can also upload your own UTF-8 `.txt` policy. Use `## Section` headings so citations point at the right section.
+You can also upload your own UTF-8 `.txt` policy. Use `## Section` headings so citations point at the right section. Uploading a file with the same name replaces it. The names of the bundled sample documents are reserved, so uploads can't replace them.
 
 ### Using an OpenAI-compatible endpoint
 
@@ -73,7 +73,7 @@ The application consists of:
 
 ## Key Code
 
-The AppHost references both models from the API and turns on GenAI message capture for local runs only:
+The AppHost references both models from the API. For local runs only, it turns on GenAI message capture and enables the endpoint behind the **Clear index** command:
 
 ```ts
 const openai = await builder.addOpenAI("openai").withApiKey(openAiApiKey);
@@ -89,10 +89,12 @@ const api = await builder.addUvicornApp("api", "./api", "main:app")
     .withReference(embeddings)          // EMBEDDINGS_URI, EMBEDDINGS_KEY, EMBEDDINGS_MODELNAME
     .withUrls(/* "API reference (Scalar)" and "OpenAPI JSON" links */)
     .withHttpCommand("/api/documents/samples", "Index sample documents", { methodName: "POST" })
-    .withHttpCommand("/api/ask", "Ask a sample question", { /* POST a canned question */ });
+    .withHttpCommand("/api/ask", "Ask a sample question", { /* POST a canned question */ })
+    .withHttpCommand("/api/documents", "Clear index", { methodName: "DELETE" });
 
 if (await executionContext.isRunMode()) {
     await api.withEnvironment("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "span_only");
+    await api.withEnvironment("RAG_ENABLE_CLEAR_INDEX", "true");   // adds DELETE /api/documents
 }
 
 const frontend = await builder.addViteApp("frontend", "./frontend")
@@ -113,7 +115,7 @@ with tracer.start_as_current_span("rag.retrieve") as span:
         span.add_event("rag.retrieval.hit", {"rag.chunk.id": hit.chunk.id, "rag.chunk.score": hit.score})
 ```
 
-In the browser, `frontend/src/telemetry.js` registers the document-load and fetch instrumentations. The Vite dev server proxies `/otlp/*` to the dashboard and adds the OTLP API key server-side, so no secret reaches the browser. A click on **Ask** creates an `ask question` span. Its `fetch` call injects `traceparent`, so the server spans join the same trace.
+In the browser, `frontend/src/telemetry.js` registers the document-load and fetch instrumentations. The Vite dev server relays the exporter's `POST /otlp/v1/traces` requests to the dashboard and adds the OTLP API key server-side, so no secret reaches the browser. Other `/otlp` requests get a `404`. A click on **Ask** creates an `ask question` span. Its `fetch` call injects `traceparent`, so the server spans join the same trace.
 
 Key features:
 
@@ -177,18 +179,26 @@ Browse and try the API in **Scalar** at `/scalar` (raw document at `/openapi.jso
 
 - `POST /api/ask`: ask a question and get the answer, citations with scores, the model, and token usage
 - `GET /api/documents`: list indexed documents and chunk counts
-- `POST /api/documents`: upload and index a `.txt` document
+- `POST /api/documents`: upload and index a `.txt` document (`409` for the name of a bundled sample document)
 - `POST /api/documents/samples`: index the sample handbook documents
-- `DELETE /api/documents`: clear the index
+- `DELETE /api/documents`: clear the index (local runs only: the AppHost sets `RAG_ENABLE_CLEAR_INDEX=true` in run mode, so deployed apps don't have this endpoint)
 - `GET /health`: health check
 
 ![Scalar API reference for the Contoso Handbook Q&A API with the POST /api/ask operation, its request example, and responses (light theme)](./images/rag-document-qa-svelte-scalar-light.png#gh-light-mode-only)
 ![Scalar API reference for the Contoso Handbook Q&A API with the POST /api/ask operation, its request example, and responses (dark theme)](./images/rag-document-qa-svelte-scalar-dark.png#gh-dark-mode-only)
 
-## Security Notes
+## Security considerations
 
-This is a local-first sample, not a production-ready document service. Uploaded documents are untrusted input and the API only accepts UTF-8 `.txt` text uploads with size, chunk, question length, and per-client rate limits to reduce accidental OpenAI cost or quota burn.
+This is a local-first sample, not a production-ready document service. Uploads must be UTF-8 `.txt` files of up to 1 MB and 200 chunks, questions are limited to 2,000 characters, and each client gets a per-minute request budget, which reduces accidental OpenAI cost. Before you deploy it or reuse its patterns, address these known limitations:
 
-RAG apps can be affected by prompt injection and data disclosure risks because retrieved document text is placed into model context. The sample does not provide tenant isolation, per-document access control, malware/content scanning, or durable data-retention policies.
+- **No authentication by default**: the `api` resource has external HTTP endpoints, and anyone who can reach it can ask questions (spending your OpenAI quota), upload or replace uploaded documents, and re-index the samples. Setting `RAG_API_KEY` requires an `X-API-Key` header on those endpoints, but the UI and the dashboard commands don't send it. Put the app behind real authentication and authorization before you deploy it.
+- **Clear index is a local-only, unauthenticated endpoint**: `DELETE /api/documents` exists only when `RAG_ENABLE_CLEAR_INDEX=true`, which the AppHost sets in run mode for the **Clear index** command. While it exists, any local process that can reach the API can clear the index. Never set the flag in a deployment.
+- **No per-document access control**: `GET /api/documents` lists every file name and title, and `POST /api/ask` returns the full text of the retrieved chunks to every caller. Upload only documents that every user may read, or filter the Qdrant queries by user or tenant.
+- **Prompt injection and poisoning**: uploaded text goes straight into the model's context. The system prompt tells the model to ignore instructions inside sources, the model has no tools, and answers render as plain text, so the impact is limited to wrong or misleading answers, but an uploaded document can still contradict the handbook. Index only documents you trust, and review uploads before they reach users.
+- **Message content in telemetry during local runs**: in run mode, questions, retrieved document text, and answers are recorded on spans (`span_only`, plus the `rag.retrieval.query` attribute). Publish mode leaves capture off. Keep it off wherever documents or questions may be confidential.
+- **Document metadata in telemetry**: file names, titles, section headings, and chunk ids are always recorded in spans and logs. Keep personal data out of file names and headings, or remove those attributes before exporting telemetry.
+- **Rate limiting is in memory and per process**: requests are counted per client IP address in each API process. Behind a reverse proxy, every user may share one budget, and each replica keeps its own. Rate-limit at the gateway and set spending limits with your model provider.
+- **Upload limits apply after the request body arrives**: the 1 MB and 200-chunk limits are checked after the multipart body is received. Set a request-body size limit at your ingress or reverse proxy.
+- **Public API documentation**: `/scalar`, `/docs`, `/redoc`, and `/openapi.json` are served in deployments too, and the documentation pages load their scripts from the jsDelivr CDN (`/scalar` pins an exact Scalar version). Turn them off (`docs_url=None`, `redoc_url=None`, `openapi_url=None`, and drop the `/scalar` route) or serve them only internally.
 
-Before adapting this for production, add real authentication and authorization, data retention and deletion workflows, monitoring, and malware/content scanning as appropriate for your data. Relevant references include [FastAPI security](https://fastapi.tiangolo.com/tutorial/security/), [OWASP LLM01 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/), [OWASP LLM02 Sensitive Information Disclosure](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/), [OWASP LLM08 Vector and Embedding Weaknesses](https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/), and OpenAI's [production best practices](https://developers.openai.com/api/docs/guides/production-best-practices) and [safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices).
+The sample doesn't provide tenant isolation, malware or content scanning, or data-retention and deletion workflows. Relevant references include [FastAPI security](https://fastapi.tiangolo.com/tutorial/security/), [OWASP LLM01 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/), [OWASP LLM02 Sensitive Information Disclosure](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/), [OWASP LLM08 Vector and Embedding Weaknesses](https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/), and OpenAI's [production best practices](https://developers.openai.com/api/docs/guides/production-best-practices) and [safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices).

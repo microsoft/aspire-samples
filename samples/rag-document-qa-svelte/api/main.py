@@ -38,11 +38,15 @@ DEFAULT_EMBEDDINGS_MODEL = "text-embedding-3-small"
 # OpenAI cost-burn or memory-growth vector when the AppHost wires the api with
 # `withExternalHttpEndpoints`.
 MAX_FILE_SIZE = 1_000_000      # 1 MB hard ceiling on uploaded payload size
+MAX_FILE_NAME_LENGTH = 100     # characters before `.txt`
 MAX_CHUNKS_PER_DOC = 200
 MAX_QUESTION_LENGTH = 2000
 MAX_COMPLETION_TOKENS = 500
 RATE_LIMIT_CAPACITY = 20
 RATE_LIMIT_REFILL_PER_SEC = 0.33  # ~20 requests per minute per client
+SCALAR_JS_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"
+# The AppHost sets this only for local runs, so deployed apps have no DELETE /api/documents.
+CLEAR_INDEX_ENABLED = os.getenv("RAG_ENABLE_CLEAR_INDEX", "").strip().lower() == "true"
 
 _openai_client: openai.AsyncOpenAI | None = None
 _qdrant: AsyncQdrantClient | None = None
@@ -358,7 +362,8 @@ async def _validation_problem(request: Request, exc: RequestValidationError) -> 
 
 @app.get("/scalar", include_in_schema=False)
 def scalar_html():
-    return get_scalar_api_reference(openapi_url=app.openapi_url, title=app.title)
+    return get_scalar_api_reference(openapi_url=app.openapi_url, title=app.title, scalar_js_url=SCALAR_JS_URL,
+                                    telemetry=False)
 
 
 @app.get("/health", tags=["Service"], summary="Health check", response_model=HealthResponse)
@@ -388,12 +393,24 @@ async def list_documents() -> DocumentsResponse:
     return DocumentsResponse(documents=documents, total_chunks=sum(d.chunks for d in documents))
 
 
-def _validate_text_upload(file: UploadFile) -> None:
-    if Path(file.filename or "").suffix.lower() != ".txt":
+def _upload_name(file: UploadFile) -> str:
+    """Checks the upload's name and content type and returns the name to store it under (`<name>.txt`)."""
+    path = Path(file.filename or "")
+    if path.suffix.lower() != ".txt":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only .txt text uploads are supported.")
     content_type = (file.content_type or "").split(";", maxsplit=1)[0].strip().lower()
     if content_type and not (content_type.startswith("text/") or content_type == "application/octet-stream"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file must be text content.")
+    if len(path.stem) > MAX_FILE_NAME_LENGTH or not path.stem.isprintable():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            f"File names must be at most {MAX_FILE_NAME_LENGTH} printable characters before `.txt`.")
+    # Replacement deletes by file name, so normalize the extension: `policy.TXT` must replace
+    # `policy.txt` rather than add a second copy with the same chunk ids.
+    name = f"{path.stem}.txt"
+    if name.lower() in rag.SAMPLE_DOCUMENT_NAMES:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"{name} is the name of a bundled sample document. Rename the file and upload it again.")
+    return name
 
 
 async def _index(filename: str, text: str, source: str) -> DocumentSummary:
@@ -413,7 +430,8 @@ async def _index(filename: str, text: str, source: str) -> DocumentSummary:
 @app.post(
     "/api/documents", tags=["Documents"], summary="Upload and index a document",
     status_code=status.HTTP_201_CREATED, response_model=IndexResponse,
-    responses={400: _problem("Not a UTF-8 `.txt` file, or the file is empty."),
+    responses={400: _problem("Not a UTF-8 `.txt` file, the file name is invalid, or the file is empty."),
+               409: _problem("The file name matches a bundled sample document."),
                413: _problem("The file is larger than 1 MB or produces more than 200 chunks."),
                **PROTECTED_ERRORS, **MODEL_ERRORS},
     dependencies=PROTECTED,
@@ -423,8 +441,8 @@ async def upload_document(
 ) -> IndexResponse:
     """Chunks the document by `## ` section, embeds the chunks in one batched call, and upserts them into
     Qdrant. Uploading a file with the same name replaces the previous version (`policy.TXT` replaces
-    `policy.txt`)."""
-    _validate_text_upload(file)
+    `policy.txt`). The names of the bundled sample documents are reserved, so uploads can't replace them."""
+    name = _upload_name(file)
     # Stream in fixed-size reads so oversized payloads are rejected before they all sit in memory.
     buffered: list[bytes] = []
     size = 0
@@ -439,9 +457,6 @@ async def upload_document(
     except UnicodeDecodeError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is not valid UTF-8 text.")
 
-    # Chunk ids come from the file stem and replacement deletes by file name, so normalize the
-    # extension: `policy.TXT` must replace `policy.txt`, not overwrite some of its chunks.
-    name = f"{Path(file.filename).stem}.txt"
     document = await _index(name, text, "upload")
     return IndexResponse(message=f"Indexed {name} into {document.chunks} chunk(s).", documents=[document])
 
@@ -459,12 +474,9 @@ async def index_samples() -> IndexResponse:
                          documents=documents)
 
 
-@app.delete(
-    "/api/documents", tags=["Documents"], summary="Clear the index", response_model=MessageResponse,
-    responses=PROTECTED_ERRORS, dependencies=PROTECTED,
-)
 async def clear_documents() -> MessageResponse:
-    """Deletes and recreates the Qdrant collection, removing every document."""
+    """Deletes and recreates the Qdrant collection, removing every document. Available only in local runs,
+    where the AppHost sets `RAG_ENABLE_CLEAR_INDEX=true` for the dashboard's **Clear index** command."""
     store = _store()
     async with rag.index_write_lock:
         removed = await rag.refresh_index_stats(store)
@@ -473,6 +485,14 @@ async def clear_documents() -> MessageResponse:
         await rag.refresh_index_stats(store)
     logger.info("Cleared %d chunk(s) from the index", removed, extra={"rag.chunk.count": removed})
     return MessageResponse(message=f"Removed {removed} chunk(s) from the index.")
+
+
+if CLEAR_INDEX_ENABLED:
+    app.add_api_route(
+        "/api/documents", clear_documents, methods=["DELETE"], tags=["Documents"],
+        summary="Clear the index", response_model=MessageResponse, responses=PROTECTED_ERRORS,
+        dependencies=PROTECTED,
+    )
 
 
 @app.post(

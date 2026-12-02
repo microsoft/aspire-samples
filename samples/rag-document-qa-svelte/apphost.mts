@@ -71,11 +71,13 @@ if (await executionContext.isRunMode()) {
     // Local dev only: record prompts and completions on gen_ai spans so the dashboard's
     // GenAI visualizer can show them. Keep this off in production.
     await api.withEnvironment("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "span_only");
+    // Local dev only: adds DELETE /api/documents, which the "Clear index" command calls.
+    await api.withEnvironment("RAG_ENABLE_CLEAR_INDEX", "true");
 }
 
 // Browser telemetry: send the dashboard's OTLP/HTTP endpoint and API key to the Vite dev
-// server, which proxies same-origin `/otlp/*` requests from the browser to the dashboard
-// (see frontend/vite.config.js).
+// server, which relays the browser's same-origin `POST /otlp/v1/traces` requests to the
+// dashboard (see frontend/vite.config.js).
 const frontend = await builder.addViteApp("frontend", "./frontend")
     .withReference(api)
     .waitFor(api)
