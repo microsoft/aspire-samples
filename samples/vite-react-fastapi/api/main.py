@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException
 
 from board import BoardConflict, TaskNotFound, board, seed_sample_tasks, simulate_traffic
 from models import (
+    MAX_ASSIGNEE_LENGTH,
     MAX_TASKS,
     BoardSummary,
     DemoResult,
@@ -36,6 +37,9 @@ logger = logging.getLogger("contoso.taskboard")
 
 # Demo-only endpoints (seed, simulate) are enabled by the AppHost in run mode.
 DEMO_ENDPOINTS = os.getenv("ENABLE_DEMO_ENDPOINTS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+# A fixed Scalar release, so the API reference page doesn't change underneath the sample.
+SCALAR_JS_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"
 
 app = FastAPI(
     title="Contoso Task Board API",
@@ -166,8 +170,10 @@ def scalar_reference(request: Request):
     reference = get_scalar_api_reference(
         openapi_url=request.scope.get("root_path", "") + app.openapi_url,
         title="Contoso Task Board API reference",
+        scalar_js_url=SCALAR_JS_URL,
         layout=Layout.MODERN,
         default_open_all_tags=True,
+        telemetry=False,
     )
     # scalar-fastapi emits a bare <html> tag; add a language for accessibility.
     return HTMLResponse(reference.body.decode("utf-8").replace("<html>", '<html lang="en">', 1))
@@ -201,8 +207,10 @@ TaskId = Annotated[int, Path(ge=1, description="Task id.", examples=[7])]
 def list_tasks(
     status_filter: Annotated[Optional[Status], Query(alias="status", description="Only tasks in this column.")] = None,
     priority: Annotated[Optional[Priority], Query(description="Only tasks with this priority.")] = None,
-    assignee: Annotated[Optional[str], Query(max_length=60, description="Only tasks owned by this person.",
-                                             examples=["Priya Patel"])] = None,
+    assignee: Annotated[
+        Optional[str],
+        Query(max_length=MAX_ASSIGNEE_LENGTH, description="Only tasks owned by this person.", examples=["Priya Patel"]),
+    ] = None,
     skip: Annotated[int, Query(ge=0, description="Tasks to skip.")] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_TASKS, description="Page size.")] = MAX_TASKS,
 ):

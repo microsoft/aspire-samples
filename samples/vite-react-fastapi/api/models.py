@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from enum import Enum
 from typing import Any, Optional
@@ -6,6 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_TASKS = 100
 MAX_TITLE_LENGTH = 200
+MAX_ASSIGNEE_LENGTH = 60
+
+PLAIN_TEXT = "Plain text, without line breaks or other control characters."
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class Priority(str, Enum):
@@ -22,10 +27,15 @@ class Status(str, Enum):
     done = "done"
 
 
-def _strip_required(value: str) -> str:
+def _plain_text(value: Optional[str]) -> Optional[str]:
+    """Trim a title or name and require a single line of plain text."""
+    if value is None:
+        return None
     value = value.strip()
     if not value:
         raise ValueError("must not be blank")
+    if CONTROL_CHARACTERS.search(value):
+        raise ValueError("must not contain line breaks or other control characters")
     return value
 
 
@@ -46,16 +56,20 @@ class TaskCreate(BaseModel):
         }
     )
 
-    title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH, description="Short, actionable summary.")
-    assignee: Optional[str] = Field(default=None, min_length=1, max_length=60, description="Owner's display name.")
+    title: str = Field(
+        min_length=1, max_length=MAX_TITLE_LENGTH, description=f"Short, actionable summary. {PLAIN_TEXT}"
+    )
+    assignee: Optional[str] = Field(
+        default=None, min_length=1, max_length=MAX_ASSIGNEE_LENGTH, description=f"Owner's display name. {PLAIN_TEXT}"
+    )
     priority: Priority = Field(default=Priority.medium, description="Triage priority.")
     status: Status = Field(default=Status.todo, description="Initial board column.")
     due_date: Optional[date] = Field(default=None, description="Target completion date (ISO 8601).")
 
-    @field_validator("title")
+    @field_validator("title", "assignee")
     @classmethod
-    def _title(cls, value: str) -> str:
-        return _strip_required(value)
+    def _text(cls, value: Optional[str]) -> Optional[str]:
+        return _plain_text(value)
 
 
 class TaskUpdate(BaseModel):
@@ -65,9 +79,14 @@ class TaskUpdate(BaseModel):
         json_schema_extra={"examples": [{"status": "in_progress"}, {"priority": "high", "assignee": "Marcus Chen"}]}
     )
 
-    title: Optional[str] = Field(default=None, min_length=1, max_length=MAX_TITLE_LENGTH)
+    title: Optional[str] = Field(
+        default=None, min_length=1, max_length=MAX_TITLE_LENGTH, description=f"New summary. {PLAIN_TEXT}"
+    )
     assignee: Optional[str] = Field(
-        default=None, min_length=1, max_length=60, description="New owner's display name, or `null` to unassign."
+        default=None,
+        min_length=1,
+        max_length=MAX_ASSIGNEE_LENGTH,
+        description=f"New owner's display name, or `null` to unassign. {PLAIN_TEXT}",
     )
     priority: Optional[Priority] = None
     status: Optional[Status] = Field(
@@ -75,10 +94,10 @@ class TaskUpdate(BaseModel):
     )
     due_date: Optional[date] = Field(default=None, description="New target date (ISO 8601), or `null` to clear it.")
 
-    @field_validator("title")
+    @field_validator("title", "assignee")
     @classmethod
-    def _title(cls, value: Optional[str]) -> Optional[str]:
-        return None if value is None else _strip_required(value)
+    def _text(cls, value: Optional[str]) -> Optional[str]:
+        return _plain_text(value)
 
 
 class Task(BaseModel):

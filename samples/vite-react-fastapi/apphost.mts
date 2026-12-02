@@ -48,7 +48,7 @@ if (isRunMode)
 }
 
 // Browser telemetry: the Vite dev server gets the dashboard's OTLP/HTTP endpoint and API key,
-// and proxies same-origin `/otlp/*` requests from the browser to it (see frontend/vite.config.js).
+// and relays the browser's same-origin `POST /otlp/v1/traces` requests to it (see frontend/vite.config.js).
 const frontend = await builder.addViteApp("frontend", "./frontend")
     .withReference(api)
     .waitFor(api)
@@ -57,8 +57,12 @@ const frontend = await builder.addViteApp("frontend", "./frontend")
 const app = await builder.addYarp("app")
     .withConfiguration(async (yarp) =>
     {
-        const apiCluster = await (await yarp.addClusterWithDestination("api", "https://api"))
-            .withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
+        const apiCluster = await yarp.addClusterWithDestination("api", "https://api");
+        if (isRunMode)
+        {
+            // Local development certificate only: deployed apps keep certificate validation on.
+            await apiCluster.withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
+        }
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
             .withTransformPathRemovePrefix("/api")
             // Tell FastAPI it's served under /api, so its OpenAPI document and Scalar page work at

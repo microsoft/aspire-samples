@@ -24,13 +24,11 @@ export default defineConfig({
   },
   server: {
     allowedHosts: ['aspire.dev.internal', 'host.docker.internal'],
-    host: true,
     proxy: {
       // Used when browsing the Vite endpoint directly; through YARP, `/api` never reaches Vite.
       '/api': {
         target: process.env.API_HTTPS || process.env.API_HTTP,
         changeOrigin: true,
-        secure: false,
         // Same as YARP: tell FastAPI it's served under /api (used by its OpenAPI document and Scalar).
         headers: { 'X-Forwarded-Prefix': '/api' },
         rewrite: (path) => path.replace(/^\/api/, ''),
@@ -42,8 +40,6 @@ export default defineConfig({
         '/otlp': {
           target: otlpEndpoint,
           changeOrigin: true,
-          // The dashboard uses the ASP.NET Core development certificate locally.
-          secure: false,
           headers: otlpHeaders(),
           bypass: (req) => (req.method === 'POST' && req.url === '/otlp/v1/traces' ? undefined : false),
           rewrite: () => '/v1/traces',
