@@ -103,14 +103,28 @@ public sealed class ClaimPhotoIntake(
 
         try
         {
-            await using var content = openRead();
-            await _photos.GetBlobClient(photo.BlobName).UploadAsync(content, new BlobUploadOptions
+            var blob = _photos.GetBlobClient(photo.BlobName);
+            try
             {
-                HttpHeaders = new BlobHttpHeaders { ContentType = type.ContentType },
-                Metadata = metadata,
-                // Only sample photos may replace an existing blob; any other upload fails rather than overwrite one.
-                Conditions = source == PhotoSource.Sample ? null : new BlobRequestConditions { IfNoneMatch = ETag.All }
-            }, cancellationToken);
+                await using var content = openRead();
+                await blob.UploadAsync(content, new BlobUploadOptions
+                {
+                    HttpHeaders = new BlobHttpHeaders { ContentType = type.ContentType },
+                    Metadata = metadata,
+                    // Only sample photos may replace an existing blob; any other upload fails rather than overwrite one.
+                    Conditions = source == PhotoSource.Sample ? null : new BlobRequestConditions { IfNoneMatch = ETag.All }
+                }, cancellationToken);
+            }
+            catch (RequestFailedException ex) when (ex.ErrorCode == BlobErrorCode.BlobAlreadyExists)
+            {
+                // The SDK retries a write whose response was lost. If the first attempt already stored this upload,
+                // the retry finds this upload's own blob, so the photo is stored.
+                var existing = (await blob.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
+                if (ClaimPhotoStorage.UploadIdOf(existing.Metadata, photo.FileName) != uploadId)
+                {
+                    throw;
+                }
+            }
         }
         catch (Exception ex)
         {
