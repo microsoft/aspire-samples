@@ -171,17 +171,21 @@ async def create_customer(request: CustomerCreate) -> Customer:
         span.set_attributes({"customer.segment": values["segment"], "customer.status": values["status"],
                              "customer.country": values["country"]})
         # ON CONFLICT turns a duplicate email into "no row returned" instead of a failed INSERT, so the
-        # SQL span never carries PostgreSQL's error text (which quotes the full address).
-        async with connection() as conn:
-            cur = await conn.execute(
-                sql.SQL(
-                    "INSERT INTO customers (name, email, company, segment, status, country, lifetime_value) "
-                    "VALUES (%(name)s, %(email)s, %(company)s, %(segment)s, %(status)s, %(country)s, "
-                    "%(lifetime_value)s) ON CONFLICT (email) DO NOTHING RETURNING {}"
-                ).format(COLUMNS),
-                values,
-            )
-            row = await cur.fetchone()
+        # SQL span never carries PostgreSQL's error text (which quotes the full address). With no conflict
+        # target it covers any unique rule on email (the id is generated, so it can't conflict).
+        try:
+            async with connection() as conn:
+                cur = await conn.execute(
+                    sql.SQL(
+                        "INSERT INTO customers (name, email, company, segment, status, country, lifetime_value) "
+                        "VALUES (%(name)s, %(email)s, %(company)s, %(segment)s, %(status)s, %(country)s, "
+                        "%(lifetime_value)s) ON CONFLICT DO NOTHING RETURNING {}"
+                    ).format(COLUMNS),
+                    values,
+                )
+                row = await cur.fetchone()
+        except errors.UniqueViolation:
+            row = None  # Defensive: answer 409 rather than 500 if a unique rule still rejects the row.
         if row is None:
             span.add_event("customer.duplicate_email", {"customer.segment": values["segment"]})
             logger.warning(
