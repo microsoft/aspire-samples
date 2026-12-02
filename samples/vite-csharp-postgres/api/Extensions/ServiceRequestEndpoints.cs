@@ -103,9 +103,9 @@ public static class ServiceRequestEndpoints
                 var title = body.Title is null ? null : Required(body.Title, "title", "Title", ServiceRequest.MaxTitleLength, errors);
                 var assignee = body.AssignedTo?.Trim();
 
-                if (assignee?.Length > ServiceRequest.MaxPersonNameLength)
+                if (assignee is not null)
                 {
-                    errors["assignedTo"] = [$"Assigned to must be {ServiceRequest.MaxPersonNameLength} characters or fewer."];
+                    PlainText(assignee, "assignedTo", "Assigned to", ServiceRequest.MaxPersonNameLength, errors);
                 }
 
                 if (errors.Count > 0)
@@ -245,12 +245,25 @@ public static class ServiceRequestEndpoints
         {
             errors[field] = [$"{label} is required."];
         }
-        else if (trimmed.Length > maxLength)
+        else
         {
-            errors[field] = [$"{label} must be {maxLength} characters or fewer."];
+            PlainText(trimmed, field, label, maxLength, errors);
         }
 
         return trimmed;
+    }
+
+    // Titles and names are one line of plain text, so they read cleanly in the UI and in log messages.
+    private static void PlainText(string value, string field, string label, int maxLength, Dictionary<string, string[]> errors)
+    {
+        if (value.Length > maxLength)
+        {
+            errors[field] = [$"{label} must be {maxLength} characters or fewer."];
+        }
+        else if (value.Any(char.IsControl))
+        {
+            errors[field] = [$"{label} can't contain line breaks or other control characters."];
+        }
     }
 
     private static ValidationProblem Invalid(ILogger logger, string field, string message) =>

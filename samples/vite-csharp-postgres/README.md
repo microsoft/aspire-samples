@@ -15,7 +15,7 @@ flowchart LR
     Browser --> Vite[Vite Dev Server<br/>HMR enabled]
     Vite -->|Proxy /api| API[Minimal API]
     API --> PostgreSQL
-    Vite -.->|Proxy /otlp| Dashboard[Aspire Dashboard]
+    Vite -.->|Proxy POST /otlp/v1/traces| Dashboard[Aspire Dashboard]
     API -.->|OTLP| Dashboard
 ```
 
@@ -80,15 +80,7 @@ Open **Service desk UI** on the `frontend` resource. If the queue is empty, choo
 
 ### Browser telemetry
 
-In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp` path, and the Vite dev server proxies them to the dashboard, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without any CORS configuration. Browser telemetry is disabled in the published static build.
-
-## Security Notes
-
-This sample is intentionally small and demo-focused. The service desk endpoints under `/api/requests` and `/api/queue` are public and unauthenticated, and the app does not add authentication, authorization, CSRF protection, or rate limiting. `GET /api/requests` applies bounded pagination with `offset` and `limit` query parameters, defaulting to 50 requests and capping responses at 100. Titles are limited to 200 characters and names to 80.
-
-The `/api/demo/seed` and `/api/demo/simulate` endpoints, the OpenAPI document and Scalar are mapped only in the Development environment (run mode). The PostgreSQL pgAdmin container is included as local demo tooling. Do not expose pgAdmin or these unauthenticated endpoints directly in production.
-
-For production deployments, review the [ASP.NET Core security overview](https://learn.microsoft.com/aspnet/core/security/), add appropriate authentication and authorization, keep request validation in place using [ASP.NET Core minimal API parameter validation](https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/parameter-binding?view=aspnetcore-10.0#parameter-validation), add [rate limiting](https://learn.microsoft.com/aspnet/core/performance/rate-limit), use [antiforgery APIs](https://learn.microsoft.com/aspnet/core/security/anti-request-forgery) when browser clients rely on cookies, and evaluate the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).
+In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp/v1/traces` path, and the Vite dev server relays only those requests to the dashboard, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without any CORS configuration. Browser telemetry is disabled in the published static build.
 
 ## Commands
 
@@ -158,3 +150,17 @@ logger.RequestResolvedLate(request.Id, request.AssignedTo, hoursOpen, overdueHou
 ```csharp
 app.UseFileServer(); // Serves wwwroot/index.html and assets
 ```
+
+## Security considerations
+
+This sample is built to run and inspect locally. The API checks its input at the boundary: titles are limited to 200 characters and names to 80, both on one line without control characters; categories, priorities and statuses are accepted by name only; and `GET /api/requests` returns at most 100 requests per page (50 by default). The following are known limitations to address before you deploy it:
+
+- **Public, unauthenticated API.** Every `/api/requests` and `/api/queue` endpoint works without signing in, and `withExternalHttpEndpoints()` makes the API reachable from outside once deployed (for example with `aspire deploy` to Docker Compose), so anyone who can reach it can read, change or delete every request. There's no authorization or rate limiting. Before deploying, add authentication and authorization and per-client [rate limiting](https://learn.microsoft.com/aspnet/core/performance/rate-limit), or keep the API internal.
+- **Development-only demo endpoints and commands.** `POST /api/demo/seed` (replaces every request in the queue) and `POST /api/demo/simulate` back the **Seed sample data** and **Simulate traffic** commands. They're mapped only when `ASPNETCORE_ENVIRONMENT` is `Development`, which the API's launch profile sets in run mode. They have no authentication or antiforgery protection, take no request body, and listen on a fixed local port (`https://localhost:7234`), so another page open in your browser could call them unless the browser blocks requests to local addresses. Treat local data as disposable, and never deploy with the Development environment.
+- **API reference and health checks are Development-only.** `/scalar`, `/openapi/v1.json`, `/health` and `/alive` are mapped only in the Development environment, so the dashboard links return `404` elsewhere. If you need them in a deployed environment, serve them behind authentication (see [health checks in Aspire](https://aka.ms/dotnet/aspire/healthchecks)).
+- **Names and request titles are recorded in telemetry.** Structured logs record request titles and the people who raise and work on requests (`RequestedBy`, `AssignedTo`) at `Information` level, and the domain spans carry `servicedesk.request.assignee`. Treat them as personal data: before deploying, remove or redact them from logs and spans (or lower the log level), and set retention and access for your telemetry backend.
+- **The browser telemetry relay is for local development only.** With `aspire run`, the Vite dev server holds the dashboard's OTLP API key and adds it to the browser trace exports it relays. The dev server listens on `localhost` only; don't expose it to other machines (for example with `--host`), and don't reuse this relay in production. Send browser telemetry to an authenticated collector instead.
+- **pgAdmin and the PostgreSQL data volume are local tooling.** pgAdmin and the persistent `postgres` container and data volume are there for local development, and the volume keeps every request (including names) between runs. Don't add pgAdmin to a deployment, and delete the volume to clear local data.
+- **No response hardening in publish mode.** The published API also serves the React app from `wwwroot`, without a Content Security Policy, HSTS, `X-Content-Type-Options` or `frame-ancestors`, and without [antiforgery](https://learn.microsoft.com/aspnet/core/security/anti-request-forgery) protection. Before exposing it publicly, add these headers, HTTPS redirection, and antiforgery if you add cookie-based sign-in.
+
+For production deployments, review the [ASP.NET Core security overview](https://learn.microsoft.com/aspnet/core/security/), keep request validation in place using [ASP.NET Core minimal API parameter validation](https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/parameter-binding?view=aspnetcore-10.0#parameter-validation), and evaluate the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).

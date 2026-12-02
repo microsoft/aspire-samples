@@ -24,23 +24,21 @@ export default defineConfig({
     'import.meta.env.VITE_OTEL_RESOURCE_ATTRIBUTES': JSON.stringify(process.env.OTEL_RESOURCE_ATTRIBUTES ?? ''),
   },
   server: {
-    allowedHosts: ['host.docker.internal'],
-    host: true,
     proxy: {
       '/api': {
         target: process.env.API_HTTPS || process.env.API_HTTP,
         changeOrigin: true,
       },
       // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added
-      // here, server-side, instead of being shipped to the browser.
+      // here, server-side, instead of being shipped to the browser. Only the trace exporter's
+      // `POST /otlp/v1/traces` is relayed; any other method or path under /otlp gets a 404.
       ...(otlpEndpoint && {
         '/otlp': {
           target: otlpEndpoint,
           changeOrigin: true,
-          // The dashboard uses the ASP.NET Core development certificate locally.
-          secure: false,
           headers: otlpHeaders(),
-          rewrite: (path: string) => path.replace(/^\/otlp/, ''),
+          bypass: (req) => (req.method === 'POST' && req.url === '/otlp/v1/traces' ? undefined : false),
+          rewrite: () => '/v1/traces',
         },
       }),
     },

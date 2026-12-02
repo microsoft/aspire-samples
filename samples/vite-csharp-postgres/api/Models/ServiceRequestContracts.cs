@@ -32,17 +32,17 @@ public record ServiceRequestDto(
 
 [Description("A new service desk request.")]
 public record CreateServiceRequest(
-    [property: Description("A short summary of the problem or ask (1-200 characters).")] string? Title,
-    [property: Description("The employee raising the request (1-80 characters).")] string? RequestedBy,
+    [property: Description("A short summary of the problem or ask (1-200 characters, without line breaks or other control characters).")] string? Title,
+    [property: Description("The employee raising the request (1-80 characters, without line breaks or other control characters).")] string? RequestedBy,
     [property: Description("The kind of help needed. Defaults to `Software`.")] RequestCategory Category = RequestCategory.Software,
     [property: Description("Business impact, which sets the SLA due time. Defaults to `Medium`.")] RequestPriority Priority = RequestPriority.Medium);
 
 [Description("Changes to a service desk request. Omit a property to leave it unchanged.")]
 public record UpdateServiceRequest(
-    [property: Description("A new title (1-200 characters).")] string? Title = null,
+    [property: Description("A new title (1-200 characters, without line breaks or other control characters).")] string? Title = null,
     [property: Description("A new priority. Changing it doesn't move the SLA due time.")] RequestPriority? Priority = null,
     [property: Description("The next status. Allowed moves: `New` → `InProgress` (requires an assignee), `InProgress` → `Resolved` or back to `New`, and `Resolved` → `InProgress` (reopen). Anything else returns 409.")] RequestStatus? Status = null,
-    [property: Description("The agent to assign (up to 80 characters). Use an empty string to unassign.")] string? AssignedTo = null);
+    [property: Description("The agent to assign (up to 80 characters, without line breaks or other control characters). Use an empty string to unassign.")] string? AssignedTo = null);
 
 [Description("Headline numbers for the request queue.")]
 public record QueueSummary(
