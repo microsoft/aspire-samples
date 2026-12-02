@@ -1,9 +1,9 @@
 /**
  * Browser OpenTelemetry for the Aspire dashboard (run mode only).
  *
- * The webpack dev server (see webpack.config.js) proxies same-origin `/otlp/*` requests to the dashboard's
- * OTLP/HTTP endpoint and adds the dashboard API key server-side, so no secret reaches the browser and the
- * dashboard needs no CORS configuration. Production builds never include this module.
+ * The webpack dev server (see webpack.config.js) relays the exporter's same-origin `POST /otlp/v1/traces` requests
+ * to the dashboard's OTLP/HTTP endpoint and adds the dashboard API key server-side, so no secret reaches the browser
+ * and the dashboard needs no CORS configuration. Production builds never include this module.
  *
  * Spans:
  *  - documentLoad / documentFetch / resourceFetch from the document-load instrumentation

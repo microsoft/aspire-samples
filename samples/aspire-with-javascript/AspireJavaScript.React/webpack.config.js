@@ -14,14 +14,14 @@ const parseDelimited = (value) =>
   );
 
 module.exports = (env, argv) => {
-  // Browser telemetry only runs from the dev server, which proxies /otlp to the dashboard.
+  // Browser telemetry only runs from the dev server, which relays browser trace exports to the dashboard.
   const otelEnabled = argv.mode === "development" && Boolean(otlpEndpoint);
 
   return {
     entry: "./src/index.js",
     devServer: {
+      host: "localhost",
       port: env.PORT || 4001,
-      allowedHosts: "all",
       proxy: [
         {
           // Same origin as the page, so the fetch instrumentation's `traceparent` header reaches the API.
@@ -32,17 +32,16 @@ module.exports = (env, argv) => {
           secure: false,
         },
         // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added here,
-        // server-side, instead of being shipped to the browser.
+        // server-side, instead of being shipped to the browser. Only the trace exporter's
+        // `POST /otlp/v1/traces` is relayed; any other method or path under /otlp gets a 404.
         ...(otelEnabled
           ? [
               {
-                context: ["/otlp"],
+                context: (path, req) => req.method === "POST" && path === "/otlp/v1/traces",
                 target: otlpEndpoint,
                 changeOrigin: true,
-                // The dashboard uses the ASP.NET Core development certificate locally.
-                secure: false,
                 headers: parseDelimited(process.env.OTEL_EXPORTER_OTLP_HEADERS),
-                pathRewrite: { "^/otlp": "" },
+                pathRewrite: () => "/v1/traces",
               },
             ]
           : []),

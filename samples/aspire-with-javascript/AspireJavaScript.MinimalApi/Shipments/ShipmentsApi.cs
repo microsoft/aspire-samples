@@ -22,7 +22,7 @@ public static partial class ShipmentsApi
                 {
                     if (!ShipmentStatusNames.TryParse(status, out var parsed))
                     {
-                        logger.RequestRejected(nameof(status), status);
+                        logger.RequestRejected(nameof(status), ForLog(status));
                         return TypedResults.ValidationProblem(
                             new Dictionary<string, string[]> { [nameof(status)] = [$"'{status}' isn't a shipment status. Use one of: {string.Join(", ", ShipmentStatusNames.All)}."] },
                             title: "Invalid status filter");
@@ -47,7 +47,7 @@ public static partial class ShipmentsApi
             {
                 if (!TrackingNumber().IsMatch(id))
                 {
-                    logger.RequestRejected(nameof(id), id);
+                    logger.RequestRejected(nameof(id), ForLog(id));
                     return TypedResults.ValidationProblem(
                         new Dictionary<string, string[]> { [nameof(id)] = ["Tracking numbers look like CTS-48214101."] },
                         title: "Invalid tracking number");
@@ -74,6 +74,13 @@ public static partial class ShipmentsApi
         return group;
     }
 
-    [GeneratedRegex("^CTS-[0-9]{8}$", RegexOptions.IgnoreCase)]
+    /// <summary>Keeps a rejected value short and on one line before it's written to the logs.</summary>
+    private static string ForLog(string value) =>
+        NonPrintable().Replace(value.Length > 32 ? $"{value[..32]}…" : value, "?");
+
+    [GeneratedRegex(@"^CTS-[0-9]{8}\z", RegexOptions.IgnoreCase)]
     private static partial Regex TrackingNumber();
+
+    [GeneratedRegex(@"\p{C}")]
+    private static partial Regex NonPrintable();
 }

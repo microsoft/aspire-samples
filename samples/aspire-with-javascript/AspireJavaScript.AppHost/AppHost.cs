@@ -24,8 +24,8 @@ var shipmentsApi = builder.AddDotnetProject("shipmentsapi", "../AspireJavaScript
     });
 
 // Each front end proxies /api to the shipments API (same origin, so the browser's `traceparent` header
-// reaches the API) and /otlp to the dashboard's OTLP/HTTP endpoint so browser spans join the same trace.
-// OTLP/HTTP is required because browsers can't speak gRPC.
+// reaches the API) and relays the browser's POST /otlp/v1/traces to the dashboard's OTLP/HTTP endpoint,
+// so browser spans join the same trace. OTLP/HTTP is required because browsers can't speak gRPC.
 builder.AddJavaScriptApp("angular", "../AspireJavaScript.Angular", runScriptName: "start")
     .WithNpm(installCommand: "ci")
     .WithReference(shipmentsApi)
