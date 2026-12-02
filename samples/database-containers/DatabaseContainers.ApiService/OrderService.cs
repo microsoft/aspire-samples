@@ -155,6 +155,11 @@ public sealed class OrderService(
         {
             errors["lines"] = [$"An order can have at most {MaxLines} lines."];
         }
+        // JSON deserialization doesn't enforce non-nullable collection elements either, so "lines": [null] arrives as a null line
+        else if (lines.Any(line => line is null))
+        {
+            errors["lines"] = ["Each line needs a product ID and a quantity."];
+        }
         else if (lines.Any(line => line.Quantity is < 1 or > MaxQuantity))
         {
             errors["lines"] = [$"Each quantity must be between 1 and {MaxQuantity}."];
