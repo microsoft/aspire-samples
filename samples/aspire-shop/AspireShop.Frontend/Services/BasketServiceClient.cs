@@ -38,7 +38,7 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
         // Capture the current catalog price so the Basket service can total the order at checkout
         if (basket.Items.FirstOrDefault(i => i.ProductId == catalogItem.Id) is { } item)
         {
-            item.Quantity = Math.Min(item.Quantity + 1, MaxQuantityPerItem);
+            item.Quantity = Math.Min(item.Quantity + 1, BasketItem.MaxQuantity);
             item.UnitPrice = catalogItem.Price;
         }
         else
@@ -137,7 +137,7 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
             }
             else
             {
-                item.Quantity = Math.Min(newQuantity, MaxQuantityPerItem);
+                item.Quantity = Math.Min(newQuantity, BasketItem.MaxQuantity);
             }
         }
 
@@ -159,8 +159,6 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
         var response = await client.UpdateBasketAsync(MapToCustomerBasketRequest(basket));
         return MapToCustomerBasket(response);
     }
-
-    private const int MaxQuantityPerItem = 99;
 
     private static CustomerBasketRequest MapToCustomerBasketRequest(CustomerBasket customerBasket)
     {

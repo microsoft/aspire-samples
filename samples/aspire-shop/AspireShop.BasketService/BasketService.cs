@@ -31,6 +31,13 @@ public class BasketService(IBasketRepository repository, BasketTelemetry telemet
             throw new RpcException(new Status(StatusCode.InvalidArgument, "A buyer id is required"));
         }
 
+        // Checkout totals the order from these quantities and prices, so only accept values the storefront can produce
+        if (request.Items.Any(i => i.Quantity is < 1 or > BasketItem.MaxQuantity || i.UnitPrice is null || i.UnitPrice < 0m))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument,
+                $"Each item needs a quantity from 1 to {BasketItem.MaxQuantity} and a unit price of zero or more"));
+        }
+
         using var activity = BasketTelemetry.ActivitySource.StartActivity("update basket");
         activity?.SetTag("aspireshop.buyer.id", request.BuyerId);
 
