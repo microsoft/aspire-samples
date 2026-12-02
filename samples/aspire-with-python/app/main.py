@@ -14,7 +14,7 @@ from fastapi import FastAPI, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
-from scalar_fastapi import Layout, get_scalar_api_reference
+from scalar_fastapi import AgentScalarConfig, Layout, get_scalar_api_reference
 from starlette.exceptions import HTTPException
 
 from inventory import (
@@ -44,6 +44,9 @@ logger = logging.getLogger("contoso.inventory")
 
 # Cache administration and demo endpoints are enabled by the AppHost in run mode only.
 DEMO_ENDPOINTS = os.getenv("ENABLE_DEMO_ENDPOINTS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+# A fixed Scalar release, so the API reference page doesn't change underneath the sample.
+SCALAR_JS_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"
 
 app = FastAPI(
     title="Contoso Outdoors Inventory API",
@@ -103,7 +106,7 @@ CACHE_DOWN = {
             "type": "about:blank",
             "title": "Service Unavailable",
             "status": 503,
-            "detail": "Redis is unavailable: Error 10061 connecting to localhost:6379.",
+            "detail": "Redis is unavailable.",
             "instance": "/api/cache/warm",
         },
     )
@@ -174,8 +177,11 @@ def scalar_reference():
     reference = get_scalar_api_reference(
         openapi_url=app.openapi_url,
         title="Contoso Outdoors Inventory API reference",
+        scalar_js_url=SCALAR_JS_URL,
         layout=Layout.MODERN,
         default_open_all_tags=True,
+        telemetry=False,
+        agent=AgentScalarConfig(disabled=True),
     )
     # scalar-fastapi emits a bare <html> tag; add a language for accessibility.
     return HTMLResponse(reference.body.decode("utf-8").replace("<html>", '<html lang="en">', 1))

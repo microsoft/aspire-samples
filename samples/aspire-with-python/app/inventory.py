@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 import redis
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.metrics import CallbackOptions, Observation
-from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.trace import Span, Status, StatusCode, get_current_span
 
 from models import (
     Availability,
@@ -366,6 +366,14 @@ class InventoryService:
             raise CacheUnavailable("No Redis cache is configured (CACHE_URI is not set).")
         return client
 
+    @staticmethod
+    def _cache_unavailable(exc: redis.RedisError, action: str) -> CacheUnavailable:
+        """Record the Redis error in telemetry and return the short 503 detail that callers see."""
+        get_current_span().record_exception(exc)
+        logger.warning("Couldn't %s the availability cache: Redis is unavailable", action,
+                       extra={"error.type": type(exc).__name__})
+        return CacheUnavailable("Redis is unavailable.")
+
     def warm(self) -> CacheWarmResult:
         started = time.perf_counter()
         with tracer.start_as_current_span("inventory.cache.warm") as span:
@@ -377,7 +385,7 @@ class InventoryService:
                         pipe.set(cache_key(sku), json.dumps(record), ex=CACHE_TTL_SECONDS)
                     pipe.execute()
             except redis.RedisError as exc:
-                raise CacheUnavailable(f"Redis is unavailable: {exc}") from exc
+                raise self._cache_unavailable(exc, "warm") from exc
             warmed = len(records) - self._drop_overtaken(client, records, span)
             duration_ms = (time.perf_counter() - started) * 1000
             span.set_attribute("inventory.cache.entries_written", warmed)
@@ -392,7 +400,7 @@ class InventoryService:
             try:
                 flushed = client.delete(*(cache_key(sku) for sku in PRODUCTS))
             except redis.RedisError as exc:
-                raise CacheUnavailable(f"Redis is unavailable: {exc}") from exc
+                raise self._cache_unavailable(exc, "flush") from exc
             span.set_attribute("inventory.cache.entries_removed", flushed)
             logger.info("Flushed %d cached availability entries; the next lookups will miss", flushed,
                         extra={"inventory.cache.entries_removed": flushed})
@@ -403,7 +411,7 @@ class InventoryService:
         try:
             cached = client.exists(*(cache_key(sku) for sku in PRODUCTS))
         except redis.RedisError as exc:
-            raise CacheUnavailable(f"Redis is unavailable: {exc}") from exc
+            raise self._cache_unavailable(exc, "read") from exc
         with self._lock:
             hits, misses = self._hits, self._misses
         return CacheStats(

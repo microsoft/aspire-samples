@@ -58,7 +58,7 @@ if (builder.ExecutionContext.IsRunMode)
 }
 
 // Browser telemetry: the Vite dev server gets the dashboard's OTLP/HTTP endpoint and API key,
-// and proxies same-origin `/otlp/*` requests from the browser to it (see frontend/vite.config.ts).
+// and relays the browser's same-origin `POST /otlp/v1/traces` requests to it (see frontend/vite.config.ts).
 var frontend = builder.AddViteApp("frontend", "./frontend")
     .WithReference(app)
     .WaitFor(app)
