@@ -22,6 +22,8 @@ module.exports = (env, argv) => {
     devServer: {
       host: "localhost",
       port: env.PORT || 4001,
+      // Connect the hot reload socket to the page's own host and port (the Aspire proxy) instead of the dev server's.
+      client: { webSocketURL: { hostname: "0.0.0.0", port: 0 } },
       proxy: [
         {
           // Same origin as the page, so the fetch instrumentation's `traceparent` header reaches the API.
@@ -29,7 +31,7 @@ module.exports = (env, argv) => {
           target:
             process.env.services__shipmentsapi__https__0 ||
             process.env.services__shipmentsapi__http__0,
-          secure: false,
+          changeOrigin: true,
         },
         // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added here,
         // server-side, instead of being shipped to the browser. Only the trace exporter's

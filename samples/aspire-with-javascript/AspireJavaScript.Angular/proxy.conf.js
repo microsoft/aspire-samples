@@ -16,7 +16,7 @@ module.exports = {
     target:
       process.env["services__shipmentsapi__https__0"] ||
       process.env["services__shipmentsapi__http__0"],
-    secure: process.env["NODE_ENV"] !== "development"
+    changeOrigin: true,
   },
   // angular.json can't read environment variables, so the dev server answers this request itself
   // with the non-secret telemetry settings that src/main.ts reads before bootstrapping.

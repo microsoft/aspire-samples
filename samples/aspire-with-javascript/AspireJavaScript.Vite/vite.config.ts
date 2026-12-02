@@ -35,7 +35,6 @@ export default defineConfig(({ mode, command }) => {
                     target: process.env.services__shipmentsapi__https__0 ||
                         process.env.services__shipmentsapi__http__0,
                     changeOrigin: true,
-                    secure: false,
                 },
                 // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added here,
                 // server-side, instead of being shipped to the browser. Only the trace exporter's
