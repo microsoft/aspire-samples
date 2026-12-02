@@ -1,9 +1,14 @@
+using VolumeMount.Data;
+
 namespace VolumeMount.BlazorWeb.Inspections;
 
 public static class AttachmentRules
 {
     public const long MaxFileBytes = 10 * 1024 * 1024;
     public const int MaxFiles = 6;
+
+    /// <summary>Request body limit for a new inspection: every attachment at its maximum size, plus the form fields and multipart framing.</summary>
+    public const long MaxRequestBytes = MaxFiles * MaxFileBytes + 1024 * 1024;
 
     private static readonly Dictionary<string, string> s_allowedTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -32,6 +37,10 @@ public static class AttachmentRules
 
         foreach (var file in files)
         {
+            if (file.FileName.Length > InspectionAttachment.MaxFileNameLength)
+            {
+                return $"File names can be at most {InspectionAttachment.MaxFileNameLength} characters.";
+            }
             if (file.Length == 0)
             {
                 return $"'{file.FileName}' is empty.";

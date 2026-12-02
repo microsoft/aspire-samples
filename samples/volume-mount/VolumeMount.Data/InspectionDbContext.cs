@@ -25,7 +25,7 @@ public class InspectionDbContext(DbContextOptions<InspectionDbContext> options) 
 
         modelBuilder.Entity<InspectionAttachment>(attachment =>
         {
-            attachment.Property(a => a.FileName).HasMaxLength(260);
+            attachment.Property(a => a.FileName).HasMaxLength(InspectionAttachment.MaxFileNameLength);
             attachment.Property(a => a.ContentType).HasMaxLength(100);
             attachment.Property(a => a.BlobName).HasMaxLength(400);
         });
