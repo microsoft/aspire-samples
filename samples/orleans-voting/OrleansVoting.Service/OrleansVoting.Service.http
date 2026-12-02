@@ -19,11 +19,11 @@ Content-Type: application/json
 }
 
 ### Look up a reservation (use the id from the previous response)
-GET {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations/GT-4C1E8B
+GET {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations/GT-4C1E8B92D07A
 Accept: application/json
 
 ### Cancel a reservation and release its seats
-DELETE {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations/GT-4C1E8B
+DELETE {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations/GT-4C1E8B92D07A
 
 ### 400 validation problem details (unknown section, too many seats)
 POST {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations

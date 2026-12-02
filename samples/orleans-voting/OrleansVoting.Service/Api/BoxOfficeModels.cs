@@ -57,8 +57,8 @@ public sealed record EventDetails(
 
 [Description("A request to reserve seats in one section of an event.")]
 public sealed record ReservationRequest(
-    [property: Description("The fan making the reservation. A fan can hold at most 8 seats per event.")]
-    [property: Required, StringLength(64, MinimumLength = 3)] string FanId,
+    [property: Description("The fan making the reservation: 3 to 64 letters, digits, hyphens, or underscores. A fan can hold at most 8 seats per event.")]
+    [property: Required, StringLength(64, MinimumLength = 3), RegularExpression("^[A-Za-z0-9_-]+$")] string FanId,
     [property: Description("The section to reserve seats in, such as `floor`. See `GET /api/events/{eventId}` for the sections.")]
     [property: Required] string SectionId,
     [property: Description("The number of seats to reserve (1-8).")]

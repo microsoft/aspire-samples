@@ -42,7 +42,7 @@ public static class BoxOfficeOpenApi
             {
                 schema.Examples = [new JsonObject
                 {
-                    ["id"] = "GT-4C1E8B",
+                    ["id"] = "GT-4C1E8B92D07A",
                     ["eventId"] = "midnight-arcade-seattle",
                     ["eventName"] = "The Midnight Arcade: Neon Skyline Tour",
                     ["sectionId"] = "floor",

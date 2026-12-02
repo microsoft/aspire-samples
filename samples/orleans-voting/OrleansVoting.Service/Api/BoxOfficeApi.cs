@@ -87,7 +87,7 @@ public static class BoxOfficeApi
 
         events.MapGet("{eventId}/reservations/{reservationId}", async Task<Results<Ok<ReservationResponse>, ProblemHttpResult>> (
                 [Description("The event ID, for example `midnight-arcade-seattle`.")] string eventId,
-                [Description("The reservation ID, for example `GT-7F3A91`.")] string reservationId,
+                [Description("The reservation ID, for example `GT-7F3A91C04B2E`.")] string reservationId,
                 BoxOfficeService boxOffice) =>
             {
                 if (EventCatalog.Find(eventId) is not { } @event)
@@ -107,7 +107,7 @@ public static class BoxOfficeApi
 
         events.MapDelete("{eventId}/reservations/{reservationId}", async Task<Results<NoContent, ProblemHttpResult>> (
                 [Description("The event ID, for example `midnight-arcade-seattle`.")] string eventId,
-                [Description("The reservation ID, for example `GT-7F3A91`.")] string reservationId,
+                [Description("The reservation ID, for example `GT-7F3A91C04B2E`.")] string reservationId,
                 BoxOfficeService boxOffice) =>
             {
                 if (EventCatalog.Find(eventId) is not { } @event)
@@ -160,9 +160,9 @@ public static class BoxOfficeApi
     {
         var errors = new Dictionary<string, string[]>();
 
-        if (string.IsNullOrWhiteSpace(request.FanId) || request.FanId.Length is < 3 or > 64)
+        if (request.FanId is not { Length: >= 3 and <= 64 } fanId || !fanId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
         {
-            errors[nameof(request.FanId)] = ["'fanId' must be between 3 and 64 characters."];
+            errors[nameof(request.FanId)] = ["'fanId' must be 3 to 64 letters, digits, hyphens, or underscores."];
         }
 
         if (@event.FindSection(request.SectionId ?? "") is null)

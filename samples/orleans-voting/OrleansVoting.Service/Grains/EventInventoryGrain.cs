@@ -227,7 +227,7 @@ public sealed class EventInventoryGrain(
         string id;
         do
         {
-            id = $"GT-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+            id = $"GT-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}";
         }
         while (state.State.Reservations.ContainsKey(id));
 
