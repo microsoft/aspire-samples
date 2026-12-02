@@ -25,8 +25,10 @@ public sealed class PhotoIngestService(
 
     // A small, highly compressed file can declare dimensions that need far more memory to decode,
     // so photos are also limited by pixel count. 40 MP (for example 8000×5000) is about 160 MB as RGBA.
-    // The API only reads the header; the worker decodes the full image.
     private const long MaxPixelCount = 40_000_000;
+
+    // Validation decodes one photo at a time, so it holds at most one full-size bitmap (about 160 MB).
+    private static readonly SemaphoreSlim DecodeSlot = new(1, 1);
 
     public static readonly IReadOnlyDictionary<string, SKEncodedImageFormat> AllowedFormatsByExtension =
         new Dictionary<string, SKEncodedImageFormat>(StringComparer.OrdinalIgnoreCase)
@@ -49,34 +51,33 @@ public sealed class PhotoIngestService(
 
     public readonly record struct ValidatedPhoto(string ContentType, string Format);
 
-    public ProblemHttpResult? Validate(string fileName, string? declaredContentType, long length, Func<Stream> openRead, out ValidatedPhoto photo)
+    public async Task<(ValidatedPhoto Photo, ProblemHttpResult? Problem)> ValidateAsync(
+        string fileName, string? declaredContentType, long length, Func<Stream> openRead, CancellationToken cancellationToken)
     {
-        photo = default;
-
         if (length == 0)
         {
-            return Reject(fileName, "empty", StatusCodes.Status400BadRequest, "No file uploaded", "The request didn't include a photo, or the file was empty.");
+            return (default, Reject(fileName, "empty", StatusCodes.Status400BadRequest, "No file uploaded", "The request didn't include a photo, or the file was empty."));
         }
 
         if (length > MaxFileSizeBytes)
         {
-            return Reject(fileName, "too_large", StatusCodes.Status413PayloadTooLarge, "Photo too large",
-                $"Product photos can be at most {MaxFileSizeBytes / (1024 * 1024)} MB; this file is {length / (1024.0 * 1024):F1} MB.");
+            return (default, Reject(fileName, "too_large", StatusCodes.Status413PayloadTooLarge, "Photo too large",
+                $"Product photos can be at most {MaxFileSizeBytes / (1024 * 1024)} MB; this file is {length / (1024.0 * 1024):F1} MB."));
         }
 
         if (declaredContentType is not null && !declaredContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
-            return Reject(fileName, "unsupported_type", StatusCodes.Status400BadRequest, "Unsupported file type", "The file must be an image.");
+            return (default, Reject(fileName, "unsupported_type", StatusCodes.Status400BadRequest, "Unsupported file type", "The file must be an image."));
         }
 
         var extension = Path.GetExtension(fileName);
         if (string.IsNullOrEmpty(extension) || !AllowedFormatsByExtension.TryGetValue(extension, out var expectedFormat))
         {
-            return Reject(fileName, "unsupported_type", StatusCodes.Status400BadRequest, "Unsupported file type",
-                $"Allowed file types: {string.Join(", ", AllowedFormatsByExtension.Keys)}.");
+            return (default, Reject(fileName, "unsupported_type", StatusCodes.Status400BadRequest, "Unsupported file type",
+                $"Allowed file types: {string.Join(", ", AllowedFormatsByExtension.Keys)}."));
         }
 
-        // Reads only the header: enough to confirm the format and dimensions without decoding the pixels.
+        // Check the format and dimensions from the header first, so oversized images are never decoded.
         using var stream = openRead();
         using var codec = SKCodec.Create(stream);
         if (codec is null ||
@@ -85,20 +86,34 @@ public sealed class PhotoIngestService(
             codec.Info.Height <= 0 ||
             !ContentTypesByFormat.TryGetValue(codec.EncodedFormat, out var contentType))
         {
-            return Reject(fileName, "invalid_image", StatusCodes.Status400BadRequest, "Unreadable image",
-                "The file contents must be a valid JPEG, PNG, GIF or WebP image that matches its extension.");
+            return (default, InvalidImage(fileName));
         }
 
         if ((long)codec.Info.Width * codec.Info.Height > MaxPixelCount)
         {
-            return Reject(fileName, "too_large", StatusCodes.Status413PayloadTooLarge, "Photo too large",
-                $"Product photos can be at most {MaxPixelCount / 1_000_000} megapixels; this image is {codec.Info.Width}×{codec.Info.Height}.");
+            return (default, Reject(fileName, "too_large", StatusCodes.Status413PayloadTooLarge, "Photo too large",
+                $"Product photos can be at most {MaxPixelCount / 1_000_000} megapixels; this image is {codec.Info.Width}×{codec.Info.Height}."));
         }
 
-        photo = new ValidatedPhoto(contentType, codec.EncodedFormat.ToString().ToLowerInvariant());
+        // Then decode the pixels the same way the worker does, so a photo with a valid header but
+        // damaged image data is rejected here instead of being stored and never getting a thumbnail.
+        await DecodeSlot.WaitAsync(cancellationToken);
+        try
+        {
+            using var bitmap = SKBitmap.Decode(codec);
+            if (bitmap is null)
+            {
+                return (default, InvalidImage(fileName));
+            }
+        }
+        finally
+        {
+            DecodeSlot.Release();
+        }
+
         Activity.Current?.SetTag("lumina.photo.width", codec.Info.Width);
         Activity.Current?.SetTag("lumina.photo.height", codec.Info.Height);
-        return null;
+        return (new ValidatedPhoto(contentType, codec.EncodedFormat.ToString().ToLowerInvariant()), null);
     }
 
     public async Task<Image> StoreAsync(string fileName, long size, ValidatedPhoto photo, Func<Stream> openRead, string source, CancellationToken cancellationToken)
@@ -169,6 +184,9 @@ public sealed class PhotoIngestService(
         telemetry.ThumbnailRequested(trigger);
         logger.ThumbnailRequested(image.Id, receipt.Value.MessageId, trigger);
     }
+
+    private ProblemHttpResult InvalidImage(string fileName) => Reject(fileName, "invalid_image", StatusCodes.Status400BadRequest, "Unreadable image",
+        "The file contents must be a valid JPEG, PNG, GIF or WebP image that matches its extension.");
 
     private ProblemHttpResult Reject(string? fileName, string reason, int statusCode, string title, string detail)
     {

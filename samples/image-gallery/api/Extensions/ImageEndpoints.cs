@@ -127,7 +127,8 @@ public static class ImageEndpoints
                     return invalidToken;
                 }
 
-                if (ingest.Validate(file.FileName, file.ContentType, file.Length, file.OpenReadStream, out var photo) is { } problem)
+                var (photo, problem) = await ingest.ValidateAsync(file.FileName, file.ContentType, file.Length, file.OpenReadStream, context.RequestAborted);
+                if (problem is not null)
                 {
                     return problem;
                 }
@@ -150,7 +151,7 @@ public static class ImageEndpoints
             .WithSummary("Upload a product photo")
             .WithDescription("""
                 Accepts a `multipart/form-data` upload with a single `file` field (max 10 MB and 40 megapixels; JPEG, PNG, GIF or WebP).
-                The image format and dimensions are checked, the original is stored in Blob Storage, metadata is written to SQL,
+                The image bytes are validated, the original is stored in Blob Storage, metadata is written to SQL,
                 and a thumbnail request is published to the `thumbnails` queue with the caller's W3C trace context.
                 Requires the `RequestVerificationToken` header from `GET /api/antiforgery`.
                 """)
@@ -245,7 +246,8 @@ public static class ImageEndpoints
                     var size = new FileInfo(path).Length;
                     Stream Open() => File.OpenRead(path);
 
-                    if (ingest.Validate(fileName, null, size, Open, out var photo) is null)
+                    var (photo, problem) = await ingest.ValidateAsync(fileName, null, size, Open, cancellationToken);
+                    if (problem is null)
                     {
                         uploaded.Add(ImageDto.FromImage(await ingest.StoreAsync(fileName, size, photo, Open, "sample", cancellationToken)));
                     }
