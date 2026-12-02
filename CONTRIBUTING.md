@@ -1,6 +1,6 @@
 # Contributing to Aspire Samples
 
-Thanks for helping improve the samples. Before you start a new sample or a large change, [open an issue](https://github.com/dotnet/aspire-samples/issues/new/choose) so the team can discuss it with you.
+Thanks for helping improve the samples. Before you start a new sample or a large change, [open an issue](https://github.com/microsoft/aspire-samples/issues/new/choose) so the team can discuss it with you.
 
 ## The sample quality bar
 
