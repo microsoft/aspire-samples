@@ -1,5 +1,6 @@
 import {
     createBuilder,
+    ForwardedTransformActions,
     HttpCommandResultMode,
     OtlpProtocol,
     refExpr,
@@ -30,6 +31,7 @@ if (isRunMode)
         .withHttpCommand("/demo/seed", "Seed sample data", {
             commandName: "seed-sample-data",
             description: "POST /demo/seed: replace the board with a dozen realistic platform-team tasks.",
+            confirmationMessage: "Replace every task on the board with the sample data? Your current tasks will be lost.",
             methodName: "POST",
             iconName: "DatabaseArrowUp",
             isHighlighted: true,
@@ -49,6 +51,7 @@ if (isRunMode)
 // and proxies same-origin `/otlp/*` requests from the browser to it (see frontend/vite.config.js).
 const frontend = await builder.addViteApp("frontend", "./frontend")
     .withReference(api)
+    .waitFor(api)
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf });
 
 const app = await builder.addYarp("app")
@@ -57,7 +60,12 @@ const app = await builder.addYarp("app")
         const apiCluster = await (await yarp.addClusterWithDestination("api", "https://api"))
             .withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
-            .withTransformPathRemovePrefix("/api");
+            .withTransformPathRemovePrefix("/api")
+            // Tell FastAPI it's served under /api, so its OpenAPI document and Scalar page work at
+            // /api/scalar. YARP's default X-Forwarded-Prefix comes from its own (empty) path base and
+            // would drop this header, so turn that one off.
+            .withTransformXForwarded({ xPrefix: ForwardedTransformActions.Off })
+            .withTransformRequestHeader("X-Forwarded-Prefix", "/api", { append: false });
 
         if (isRunMode)
         {

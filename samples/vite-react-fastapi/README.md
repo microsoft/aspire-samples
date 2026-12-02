@@ -55,7 +55,7 @@ aspire do docker-compose-down-dc  # Teardown deployment
 
 ## What to explore in the Aspire dashboard
 
-- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**. Its actions include **Seed sample data** (replace the board with a dozen realistic tasks) and **Simulate traffic** (new tasks arrive, get picked up, blocked and completed, and one blocked → done move is rejected). Both return a JSON summary.
+- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**. Its actions include **Seed sample data** (after a confirmation, replace the board with a dozen realistic tasks) and **Simulate traffic** (new tasks arrive, get picked up, blocked and completed, and one blocked → done move is rejected). Both return a JSON summary.
 
   ![Aspire dashboard resources page with the api actions menu open, showing the Seed sample data and Simulate traffic commands next to the healthy api, app and frontend resources (light theme)](./images/vite-react-fastapi-dashboard-resources-light.png#gh-light-mode-only)
   ![Aspire dashboard resources page with the api actions menu open, showing the Seed sample data and Simulate traffic commands next to the healthy api, app and frontend resources (dark theme)](./images/vite-react-fastapi-dashboard-resources-dark.png#gh-dark-mode-only)
@@ -79,14 +79,14 @@ aspire do docker-compose-down-dc  # Teardown deployment
   ![Aspire dashboard structured logs for the api, with task created, moved and completed entries and a rejected-move warning open to show its taskboard attributes and trace link (light theme)](./images/vite-react-fastapi-logs-light.png#gh-light-mode-only)
   ![Aspire dashboard structured logs for the api, with task created, moved and completed entries and a rejected-move warning open to show its taskboard attributes and trace link (dark theme)](./images/vite-react-fastapi-logs-dark.png#gh-dark-mode-only)
 
-- **API reference**: open **API reference (Scalar)** on the `api` resource. Every operation has a summary, description, typed request/response schemas and `application/problem+json` examples for 404, 409 and 422.
+- **API reference**: open **API reference (Scalar)** on the `api` resource, or `/api/scalar` on the `app` (YARP) endpoint. Every operation has a summary, description, typed request/response schemas and `application/problem+json` examples for 404, 409 and 422.
 
-  ![Scalar API reference for the Contoso Task Board API open on Update or move a task, showing the TaskUpdate request schema and the 409 Conflict problem details example (light theme)](./images/vite-react-fastapi-scalar-light.png#gh-light-mode-only)
-  ![Scalar API reference for the Contoso Task Board API open on Update or move a task, showing the TaskUpdate request schema and the 409 Conflict problem details example (dark theme)](./images/vite-react-fastapi-scalar-dark.png#gh-dark-mode-only)
+  ![Scalar API reference for the Contoso Task Board API, served through YARP at /api/scalar, open on Update or move a task, showing the TaskUpdate request schema, a curl example against /api/tasks/7 and the 409 Conflict problem details example (light theme)](./images/vite-react-fastapi-scalar-light.png#gh-light-mode-only)
+  ![Scalar API reference for the Contoso Task Board API, served through YARP at /api/scalar, open on Update or move a task, showing the TaskUpdate request schema, a curl example against /api/tasks/7 and the 409 Conflict problem details example (dark theme)](./images/vite-react-fastapi-scalar-dark.png#gh-dark-mode-only)
 
 ### Browser telemetry
 
-In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp` path, which YARP forwards to the Vite dev server, which proxies to the dashboard and adds the API key server-side (see `frontend/vite.config.js`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is disabled in the published static build.
+In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp/v1/traces` path, which YARP forwards to the Vite dev server, which proxies to the dashboard and adds the API key server-side (see `frontend/vite.config.js`). The proxy forwards only `POST /otlp/v1/traces`, so the key can't be used to send other signals. Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry runs only in the Vite dev server; the published static build doesn't include the SDK.
 
 In run mode the AppHost also sets `YARP_UNSAFE_OLTP_CERT_ACCEPT_ANY_SERVER_CERTIFICATE` on the YARP container, because it doesn't trust the local dashboard's development certificate. Without it, YARP's proxy spans are dropped and the trace goes straight from the browser to the API.
 
@@ -99,6 +99,7 @@ const api = await builder.addUvicornApp("api", "./api", "main:app")
 
 const frontend = await builder.addViteApp("frontend", "./frontend")
     .withReference(api)
+    .waitFor(api)
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf });
 
 await builder.addYarp("app")
@@ -107,7 +108,9 @@ await builder.addYarp("app")
         const apiCluster = await (await yarp.addClusterWithDestination("api", "https://api"))
             .withHttpClientConfig({ dangerousAcceptAnyServerCertificate: true });
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
-            .withTransformPathRemovePrefix("/api");
+            .withTransformPathRemovePrefix("/api")
+            .withTransformXForwarded({ xPrefix: ForwardedTransformActions.Off })
+            .withTransformRequestHeader("X-Forwarded-Prefix", "/api", { append: false });
 
         if (isRunMode)
         {
@@ -123,13 +126,16 @@ await builder.addYarp("app")
 - Client: `PATCH /api/tasks/7`
 - YARP receives: `/api/tasks/7`
 - Transform strips: `/api`
-- FastAPI receives: `PATCH /tasks/7`
+- FastAPI receives: `PATCH /tasks/7`, with `X-Forwarded-Prefix: /api`
+
+FastAPI uses that header as its root path (see `api/main.py`), so the OpenAPI document lists `/api` as its server and Scalar works at `/api/scalar` too.
 
 **Dashboard commands** - Dev-only buttons on the API resource:
 ```ts
 await api
     .withEnvironment("ENABLE_DEMO_ENDPOINTS", "true")
     .withHttpCommand("/demo/seed", "Seed sample data", {
+        confirmationMessage: "Replace every task on the board with the sample data? Your current tasks will be lost.",
         methodName: "POST",
         resultMode: HttpCommandResultMode.Json,
     });

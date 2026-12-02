@@ -31,10 +31,13 @@ export default defineConfig({
         target: process.env.API_HTTPS || process.env.API_HTTP,
         changeOrigin: true,
         secure: false,
+        // Same as YARP: tell FastAPI it's served under /api (used by its OpenAPI document and Scalar).
+        headers: { 'X-Forwarded-Prefix': '/api' },
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
-      // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added
-      // here, server-side, instead of being shipped to the browser.
+      // Browser trace export -> Aspire dashboard OTLP/HTTP. The API key header is added here,
+      // server-side, instead of being shipped to the browser. Only `POST /otlp/v1/traces` is
+      // forwarded; anything else gets a 404, so the key can't be used to send other signals.
       ...(otlpEndpoint && {
         '/otlp': {
           target: otlpEndpoint,
@@ -42,7 +45,8 @@ export default defineConfig({
           // The dashboard uses the ASP.NET Core development certificate locally.
           secure: false,
           headers: otlpHeaders(),
-          rewrite: (path) => path.replace(/^\/otlp/, ''),
+          bypass: (req) => (req.method === 'POST' && req.url === '/otlp/v1/traces' ? undefined : false),
+          rewrite: () => '/v1/traces',
         },
       }),
     },

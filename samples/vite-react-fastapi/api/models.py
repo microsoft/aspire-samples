@@ -59,19 +59,21 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
-    """Partial update: only the supplied fields change."""
+    """Partial update: only the supplied fields change. Send `null` for `assignee` or `due_date` to clear it."""
 
     model_config = ConfigDict(
         json_schema_extra={"examples": [{"status": "in_progress"}, {"priority": "high", "assignee": "Marcus Chen"}]}
     )
 
     title: Optional[str] = Field(default=None, min_length=1, max_length=MAX_TITLE_LENGTH)
-    assignee: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    assignee: Optional[str] = Field(
+        default=None, min_length=1, max_length=60, description="New owner's display name, or `null` to unassign."
+    )
     priority: Optional[Priority] = None
     status: Optional[Status] = Field(
         default=None, description="Move the task to another column. `blocked` -> `done` is rejected with 409."
     )
-    due_date: Optional[date] = None
+    due_date: Optional[date] = Field(default=None, description="New target date (ISO 8601), or `null` to clear it.")
 
     @field_validator("title")
     @classmethod

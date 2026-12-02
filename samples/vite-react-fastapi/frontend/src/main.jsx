@@ -12,8 +12,9 @@ function render() {
 }
 
 // Start browser telemetry before the first render so the first fetches are traced.
-// The SDK is loaded lazily, so production builds (telemetry disabled) don't ship it.
-if (import.meta.env.VITE_OTEL_ENABLED) {
+// Only the Vite dev server (run mode) proxies `/otlp` to the dashboard, so production builds
+// never load the SDK, even if the build shell exports OTEL_EXPORTER_OTLP_ENDPOINT.
+if (import.meta.env.DEV && import.meta.env.VITE_OTEL_ENABLED) {
   import('./telemetry.js')
     .then(({ initializeTelemetry }) => initializeTelemetry())
     .catch((err) => console.warn('[telemetry] disabled:', err))

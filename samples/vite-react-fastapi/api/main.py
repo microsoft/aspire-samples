@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Annotated, Optional
 
@@ -8,11 +10,12 @@ from telemetry import configure_opentelemetry, instrument_app
 # Configure providers before anything creates loggers or the app.
 configure_opentelemetry()
 
-from fastapi import FastAPI, HTTPException, Path, Query, Request, status
+from fastapi import FastAPI, Path, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from scalar_fastapi import Layout, get_scalar_api_reference
+from starlette.exceptions import HTTPException
 
 from board import BoardConflict, TaskNotFound, board, seed_sample_tasks, simulate_traffic
 from models import (
@@ -52,6 +55,20 @@ app = FastAPI(
     ],
 )
 instrument_app(app)
+
+# YARP serves this API under /api and says so with `X-Forwarded-Prefix: /api` (see apphost.mts).
+FORWARDED_PREFIX = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+@app.middleware("http")
+async def apply_forwarded_prefix(request: Request, call_next):
+    """Use the proxy's path prefix as the ASGI root_path. FastAPI then lists it under `servers` in the
+    OpenAPI document, and Scalar loads the schema and sends requests through the proxy."""
+    prefix = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+    if FORWARDED_PREFIX.fullmatch(prefix):
+        request.scope["root_path"] = prefix
+    return await call_next(request)
+
 
 NOT_FOUND = {
     404: problem_response(
@@ -94,7 +111,9 @@ INVALID = {422: problem_response("The request failed validation.", ValidationPro
 
 # --- Problem details ---------------------------------------------------------
 
-def _problem(request: Request, status_code: int, detail: Optional[str], **extra) -> JSONResponse:
+def _problem(
+    request: Request, status_code: int, detail: Optional[str], headers: Optional[Mapping[str, str]] = None, **extra
+) -> JSONResponse:
     body = {
         "type": "about:blank",
         "title": HTTPStatus(status_code).phrase,
@@ -103,7 +122,7 @@ def _problem(request: Request, status_code: int, detail: Optional[str], **extra)
         "instance": request.url.path,
         **extra,
     }
-    return JSONResponse(body, status_code=status_code, media_type="application/problem+json")
+    return JSONResponse(body, status_code=status_code, headers=headers, media_type="application/problem+json")
 
 
 @app.exception_handler(TaskNotFound)
@@ -116,9 +135,10 @@ async def conflict_handler(request: Request, exc: BoardConflict):
     return _problem(request, 409, str(exc))
 
 
+# Starlette's HTTPException (FastAPI's is a subclass) also covers routing errors: unknown URLs and 405s.
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    return _problem(request, exc.status_code, str(exc.detail))
+    return _problem(request, exc.status_code, str(exc.detail), headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -132,18 +152,19 @@ async def validation_handler(request: Request, exc: RequestValidationError):
 # --- System ------------------------------------------------------------------
 
 @app.get("/", include_in_schema=False)
-def read_root():
+def read_root(request: Request):
+    prefix = request.scope.get("root_path", "")
     return {
         "service": app.title,
         "version": app.version,
-        "documentation": {"scalar": "/scalar", "openapi": app.openapi_url},
+        "documentation": {"scalar": f"{prefix}/scalar", "openapi": f"{prefix}{app.openapi_url}"},
     }
 
 
 @app.get("/scalar", include_in_schema=False)
-def scalar_reference():
+def scalar_reference(request: Request):
     reference = get_scalar_api_reference(
-        openapi_url=app.openapi_url,
+        openapi_url=request.scope.get("root_path", "") + app.openapi_url,
         title="Contoso Task Board API reference",
         layout=Layout.MODERN,
         default_open_all_tags=True,
@@ -268,9 +289,10 @@ if DEMO_ENDPOINTS:
         "/demo/simulate",
         tags=["Demo"],
         summary="Simulate traffic",
-        description="Runs rounds of team activity (new tasks, pick-ups, blocks, completions, and a rejected "
+        description="Runs rounds of team activity (new tasks, pick-ups, blocks, completions, and one rejected "
         "blocked → done move) so traces, metrics, and logs populate. Invoked by the **Simulate traffic** command.",
         response_model=DemoResult,
+        responses=INVALID,
     )
     def simulate(rounds: Annotated[int, Query(ge=1, le=20, description="Rounds of activity.")] = 6):
         return simulate_traffic(rounds)

@@ -1,10 +1,10 @@
 /**
  * Browser OpenTelemetry for the Aspire dashboard (run mode only).
  *
- * The Vite dev server (see vite.config.js) proxies same-origin `/otlp/*` requests to the
- * dashboard's OTLP/HTTP endpoint and adds the dashboard API key server-side, so no secret
- * reaches the browser and the dashboard needs no CORS configuration. Production builds set
- * `VITE_OTEL_ENABLED` to false and main.jsx never loads this module.
+ * The Vite dev server (see vite.config.js) proxies same-origin `POST /otlp/v1/traces` requests to
+ * the dashboard's OTLP/HTTP endpoint and adds the dashboard API key server-side, so no secret
+ * reaches the browser and the dashboard needs no CORS configuration. main.jsx loads this module
+ * only in the dev server, so production builds don't include it.
  *
  * Spans:
  *  - documentLoad / documentFetch / resourceFetch from the document-load instrumentation

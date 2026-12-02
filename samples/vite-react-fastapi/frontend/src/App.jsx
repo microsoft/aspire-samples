@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SpanStatusCode, trace } from '@opentelemetry/api';
 import {
   ArrowPathIcon,
@@ -75,15 +75,21 @@ function parseDate(value) {
   return new Date(y, m - 1, d);
 }
 
-function dueLabel(task) {
-  if (!task.due_date) return null;
+/** Whole days from today (in the browser's time zone) to the due date; negative once it has passed. */
+function daysUntil(dueDate) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const due = parseDate(task.due_date);
-  const days = Math.round((due - today) / 86_400_000);
-  const pretty = due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return Math.round((parseDate(dueDate) - today) / 86_400_000);
+}
+
+const isOverdue = (task) => task.status !== 'done' && task.due_date && daysUntil(task.due_date) < 0;
+
+function dueLabel(task) {
+  if (!task.due_date) return null;
+  const days = daysUntil(task.due_date);
+  const pretty = parseDate(task.due_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   if (task.status === 'done') return { text: pretty, tone: 'muted' };
-  if (days < 0) return { text: `Overdue · ${pretty}`, tone: 'danger' };
+  if (isOverdue(task)) return { text: `Overdue · ${pretty}`, tone: 'danger' };
   if (days === 0) return { text: 'Due today', tone: 'warn' };
   if (days === 1) return { text: 'Due tomorrow', tone: 'warn' };
   return { text: `Due ${pretty}`, tone: 'muted' };
@@ -105,17 +111,30 @@ function App() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(new Set());
+  // A refresh only applies if it's the latest one and no local change landed while it was in flight.
+  const latestLoad = useRef(0);
+  const localChanges = useRef(0);
 
   const load = useCallback(async () => {
+    const loadId = ++latestLoad.current;
+    const changesAtStart = localChanges.current;
     try {
-      setTasks(await api('GET', '/tasks'));
-      setError('');
+      const fresh = await api('GET', '/tasks');
+      if (loadId === latestLoad.current && changesAtStart === localChanges.current) {
+        setTasks(fresh);
+        setError('');
+      }
     } catch (err) {
-      setError(err.message);
+      if (loadId === latestLoad.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (loadId === latestLoad.current) setLoading(false);
     }
   }, []);
+
+  const applyChange = (update) => {
+    localChanges.current += 1;
+    setTasks(update);
+  };
 
   useEffect(() => {
     load();
@@ -141,7 +160,8 @@ function App() {
   const createTask = (draft) =>
     traced('create task', { 'taskboard.task.priority': draft.priority }, () => api('POST', '/tasks', draft)).then(
       (task) => {
-        setTasks((current) => [...current, task]);
+        // A refresh may already have brought the new task in.
+        applyChange((current) => [...current.filter((t) => t.id !== task.id), task]);
         setStatus(`Added "${task.title}".`);
         setError('');
       },
@@ -158,14 +178,14 @@ function App() {
         { 'taskboard.task.id': task.id, 'taskboard.transition.from': task.status, 'taskboard.transition.to': to },
         () => api('PATCH', `/tasks/${task.id}`, { status: to })
       );
-      setTasks((current) => current.map((t) => (t.id === task.id ? updated : t)));
+      applyChange((current) => current.map((t) => (t.id === task.id ? updated : t)));
       setStatus(`Moved "${updated.title}" to ${label(to)}.`);
     });
 
   const deleteTask = (task) =>
     withBusy(task.id, async () => {
       await traced('delete task', { 'taskboard.task.id': task.id }, () => api('DELETE', `/tasks/${task.id}`));
-      setTasks((current) => current.filter((t) => t.id !== task.id));
+      applyChange((current) => current.filter((t) => t.id !== task.id));
       setStatus(`Deleted "${task.title}".`);
     });
 
@@ -187,7 +207,7 @@ function App() {
   const open = tasks.filter((t) => t.status !== 'done');
   const stats = [
     { label: 'Open', value: open.length },
-    { label: 'Overdue', value: open.filter((t) => t.overdue).length, tone: 'danger' },
+    { label: 'Overdue', value: open.filter(isOverdue).length, tone: 'danger' },
     { label: 'Urgent', value: open.filter((t) => t.priority === 'urgent').length, tone: 'warn' },
     { label: 'Done', value: tasks.length - open.length, tone: 'ok' },
   ];
@@ -267,7 +287,8 @@ function Composer({ onCreate, onRefresh }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    const title = draft.title.trim();
+    const submittedTitle = draft.title;
+    const title = submittedTitle.trim();
     if (!title || saving) return;
     setSaving(true);
     try {
@@ -277,7 +298,8 @@ function Composer({ onCreate, onRefresh }) {
         assignee: draft.assignee || null,
         due_date: draft.due_date || null,
       });
-      setDraft((d) => ({ ...d, title: '' }));
+      // Keep anything typed while the request was in flight.
+      setDraft((d) => (d.title === submittedTitle ? { ...d, title: '' } : d));
     } catch {
       // Error already surfaced by the parent.
     } finally {
@@ -363,7 +385,14 @@ function TaskCard({ task, busy, onMove, onDelete }) {
       </div>
       <div className="card-actions">
         {MOVES[task.status].map(({ to, label: text, icon: Icon }) => (
-          <button key={to} type="button" className="btn small" disabled={busy} onClick={() => onMove(to)}>
+          <button
+            key={to}
+            type="button"
+            className="btn small"
+            disabled={busy}
+            onClick={() => onMove(to)}
+            aria-label={`${text} "${task.title}"`}
+          >
             <Icon aria-hidden="true" />
             {text}
           </button>
