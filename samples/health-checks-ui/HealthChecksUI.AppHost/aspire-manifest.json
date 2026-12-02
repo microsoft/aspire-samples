@@ -37,6 +37,7 @@
         "CACHE_PASSWORD": "{cache-password.value}",
         "CACHE_URI": "{cache.bindings.tcp.scheme}://:{cache-password-uri-encoded.value}@{cache.bindings.tcp.host}:{cache.bindings.tcp.port}",
         "HEALTHCHECKSUI_URLS": "{apiservice.bindings.healthchecks.url}/healthz",
+        "HEALTHCHECKSUI_PORT": "{apiservice.bindings.healthchecks.targetPort}",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "{compose-dashboard.bindings.otlp-grpc.url}",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
         "OTEL_SERVICE_NAME": "apiservice"
@@ -79,6 +80,7 @@
         "APISERVICE_HEALTHCHECKS": "{apiservice.bindings.healthchecks.url}",
         "services__apiservice__healthchecks__0": "{apiservice.bindings.healthchecks.url}",
         "HEALTHCHECKSUI_URLS": "{webfrontend.bindings.healthchecks.url}/healthz",
+        "HEALTHCHECKSUI_PORT": "{webfrontend.bindings.healthchecks.targetPort}",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "{compose-dashboard.bindings.otlp-grpc.url}",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
         "OTEL_SERVICE_NAME": "webfrontend"

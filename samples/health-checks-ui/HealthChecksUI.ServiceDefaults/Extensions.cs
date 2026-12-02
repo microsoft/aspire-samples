@@ -1,5 +1,6 @@
 ﻿using HealthChecks.UI.Client;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -133,20 +134,27 @@ public static class Extensions
 
         // Add the health checks endpoint for the HealthChecksUI
         var healthChecksUrls = app.Configuration["HEALTHCHECKSUI_URLS"];
-        if (!string.IsNullOrWhiteSpace(healthChecksUrls))
+        var healthChecksPort = app.Configuration.GetValue<int?>("HEALTHCHECKSUI_PORT");
+        if (!string.IsNullOrWhiteSpace(healthChecksUrls) && healthChecksPort is { } port)
         {
             var pathToHostsMap = GetPathToHostsMap(healthChecksUrls);
 
             foreach (var path in pathToHostsMap.Keys)
             {
-                // Ensure that the HealthChecksUI endpoint is only accessible from configured hosts, e.g. localhost:12345, hub.docker.internal, etc.
-                // as it contains more detailed information about the health of the app including the types of dependencies it has.
+                // The HealthChecksUI endpoint contains more detailed information about the health of the app, including the types
+                // of dependencies it has, so it's only served on the dedicated health checks port. It isn't output cached, so the
+                // port check below runs for every request.
 
-                healthChecks.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
-                    // This ensures that the HealthChecksUI endpoint is only accessible from the configured health checks URLs.
+                app.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
+                    .WithRequestTimeout(policyName: "HealthChecks")
+                    // Route only requests for the configured health checks URLs, e.g. localhost:12345, host.docker.internal:12345, etc.
                     // See this documentation to learn more about restricting access to health checks endpoints via routing:
                     // https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks?view=aspnetcore-8.0#use-health-checks-routing
-                    .RequireHost(pathToHostsMap[path]);
+                    .RequireHost(pathToHostsMap[path])
+                    // RequireHost matches the Host header, which the client sets, so also check the port the request arrived on
+                    .AddEndpointFilter((context, next) => context.HttpContext.Connection.LocalPort == port
+                        ? next(context)
+                        : ValueTask.FromResult<object?>(TypedResults.NotFound()));
             }
         }
 

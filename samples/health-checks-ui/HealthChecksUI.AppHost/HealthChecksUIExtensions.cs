@@ -8,6 +8,7 @@ namespace Aspire.Hosting;
 public static class HealthChecksUIExtensions
 {
     private const string HEALTHCHECKSUI_URLS = "HEALTHCHECKSUI_URLS";
+    private const string HEALTHCHECKSUI_PORT = "HEALTHCHECKSUI_PORT";
 
     /// <summary>
     /// Adds a HealthChecksUI container to the application model.
@@ -99,6 +100,9 @@ public static class HealthChecksUIExtensions
             var healthChecksEndpoint = project.GetEndpoint(endpointName, KnownNetworkIdentifiers.DefaultAspireContainerNetwork);
             var healthChecksEndpointsExpression = ReferenceExpression.Create($"{healthChecksEndpoint}/{probePath}");
             c.EnvironmentVariables[HEALTHCHECKSUI_URLS] = healthChecksEndpointsExpression;
+
+            // Set environment variable to the port the app listens on for that endpoint, so it only serves it there
+            c.EnvironmentVariables[HEALTHCHECKSUI_PORT] = project.GetEndpoint(endpointName).Property(EndpointProperty.TargetPort);
         });
 
         return builder;

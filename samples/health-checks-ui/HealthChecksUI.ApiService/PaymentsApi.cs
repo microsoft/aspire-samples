@@ -73,14 +73,16 @@ public static class PaymentsApi
                 [Description("The payment ID, e.g. `pay_3f9a1c7e5b2d4f60`.")] string paymentId,
                 PaymentStore store) =>
             {
+                if (!IsPaymentId(paymentId))
+                {
+                    return PaymentNotFound(paymentId);
+                }
+
                 Activity.Current?.SetTag("contoso.payment.id", paymentId);
 
                 return await store.GetAsync(paymentId) is { } payment
                     ? TypedResults.Ok(payment)
-                    : TypedResults.Problem(
-                        title: "Payment not found",
-                        detail: $"No payment with ID '{paymentId}' was processed in the last 24 hours.",
-                        statusCode: StatusCodes.Status404NotFound);
+                    : PaymentNotFound(paymentId);
             })
             .WithName("GetPayment")
             .WithSummary("Get a payment")
@@ -183,6 +185,15 @@ public static class PaymentsApi
 
         return errors.Count == 0 ? null : errors;
     }
+
+    // Payment IDs are "pay_" followed by 16 lowercase hex digits (see PaymentGateway)
+    private static bool IsPaymentId(string value) =>
+        value.Length == 20 && value.StartsWith("pay_", StringComparison.Ordinal) && !value.AsSpan(4).ContainsAnyExcept("0123456789abcdef");
+
+    private static ProblemHttpResult PaymentNotFound(string paymentId) => TypedResults.Problem(
+        title: "Payment not found",
+        detail: $"No payment with ID '{paymentId}' was processed in the last 24 hours.",
+        statusCode: StatusCodes.Status404NotFound);
 }
 
 public sealed record DependencyModeChange(string Dependency, DependencyMode Mode);

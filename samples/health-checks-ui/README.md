@@ -151,25 +151,34 @@ public static IHostApplicationBuilder AddDefaultHealthChecks(this IHostApplicati
 }
 ```
 
-In addition to the default health checks endpoints at `/health` and `/alive`, this sample configures an additional health checks endpoint that returns more detailed information regarding the individual configured health checks (rather than just a "Healthy" or "Unhealthy" status). This endpoint is consumed by the HealthChecksUI container to display a more detailed view of the health of the application. Because it contains more detailed information, it is configured to only be available when requested via a dedicated additional address that the application listens on, i.e. if the app serves regular HTTP traffic via `http://localhost:5000`, the detailed health checks endpoint will only be available via `http://localhost:5001/` (note the different port). Separating the detailed health checks endpoint onto a different port allows for it to be routed differently and, for example, only exposed to internal services. The app uses the [`RequireHost`](https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks#require-host) method to ensure the detailed health checks endpoint is only served to requests coming via the additional address:
+In addition to the default health checks endpoints at `/health` and `/alive`, this sample configures an additional health checks endpoint that returns more detailed information regarding the individual configured health checks (rather than just a "Healthy" or "Unhealthy" status). This endpoint is consumed by the HealthChecksUI container to display a more detailed view of the health of the application. Because it contains more detailed information, it's only served on a dedicated additional port that the application listens on, i.e. if the app serves regular HTTP traffic via `http://localhost:5000`, the detailed health checks endpoint will only be available via `http://localhost:5001/` (note the different port). Separating the detailed health checks endpoint onto a different port allows for it to be routed differently and, for example, only exposed to internal services.
+
+The AppHost passes the app the URLs HealthChecksUI uses for the endpoint (`HEALTHCHECKSUI_URLS`) and the port the app listens on for it (`HEALTHCHECKSUI_PORT`). The app maps the endpoint with the [`RequireHost`](https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks#require-host) method, so it's only routed for those URLs. `RequireHost` matches the request's `Host` header, which the client sets, so an endpoint filter also checks the port the request arrived on (`HttpContext.Connection.LocalPort`) and returns `404` for any other port. The endpoint isn't output cached, so that check runs for every request:
 
 ```csharp
 // Add the health checks endpoint for the HealthChecksUI
 var healthChecksUrls = app.Configuration["HEALTHCHECKSUI_URLS"];
-if (!string.IsNullOrWhiteSpace(healthChecksUrls))
+var healthChecksPort = app.Configuration.GetValue<int?>("HEALTHCHECKSUI_PORT");
+if (!string.IsNullOrWhiteSpace(healthChecksUrls) && healthChecksPort is { } port)
 {
     var pathToHostsMap = GetPathToHostsMap(healthChecksUrls);
 
     foreach (var path in pathToHostsMap.Keys)
     {
-        // Ensure that the HealthChecksUI endpoint is only accessible from configured hosts, e.g. localhost:12345, hub.docker.internal, etc.
-        // as it contains more detailed information about the health of the app including the types of dependencies it has.
+        // The HealthChecksUI endpoint contains more detailed information about the health of the app, including the types
+        // of dependencies it has, so it's only served on the dedicated health checks port. It isn't output cached, so the
+        // port check below runs for every request.
 
-        healthChecks.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
-            // This ensures that the HealthChecksUI endpoint is only accessible from the configured health checks URLs.
+        app.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
+            .WithRequestTimeout(policyName: "HealthChecks")
+            // Route only requests for the configured health checks URLs, e.g. localhost:12345, host.docker.internal:12345, etc.
             // See this documentation to learn more about restricting access to health checks endpoints via routing:
             // https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks?view=aspnetcore-8.0#use-health-checks-routing
-            .RequireHost(pathToHostsMap[path]);
+            .RequireHost(pathToHostsMap[path])
+            // RequireHost matches the Host header, which the client sets, so also check the port the request arrived on
+            .AddEndpointFilter((context, next) => context.HttpContext.Connection.LocalPort == port
+                ? next(context)
+                : ValueTask.FromResult<object?>(TypedResults.NotFound()));
     }
 }
 ```
@@ -180,7 +189,7 @@ Here's how the gateway (`apiservice`) exposes its health:
 | --- | --- | --- |
 | `/alive` | `self` (tagged `live`) | The AppHost's liveness probe and the status page's `payments-api` check |
 | `/health` | All checks; the body is `Healthy`, `Degraded`, or `Unhealthy` and the status code is `503` only when Unhealthy | The AppHost's `WithHealthReportCheck`, which shows the status on the resource in the dashboard |
-| `/healthz` | All checks, as HealthChecksUI JSON with each check's description, duration, and data | HealthChecksUI, on the dedicated health checks port only |
+| `/healthz` | All checks, as HealthChecksUI JSON with each check's description, duration, and data | HealthChecksUI. It's served only on the dedicated health checks port and isn't output cached |
 | `/api/status` | The dependency checks, run every 5 seconds by an `IHealthCheckPublisher` (`GatewayStatusMonitor`) that keeps the last 30 results and recent status changes | The status page. It's a public API, so it contains no exception details |
 
 The dependency checks are registered with a `failureStatus` that matches the dependency's role: `card-processor` and `payment-store` use `HealthStatus.Unhealthy` because payments can't complete without them, while `fraud-scoring` and `fx-rates` use `HealthStatus.Degraded` because the gateway has a fallback for each (see `HealthChecks.cs`).
@@ -198,7 +207,20 @@ The HealthChecksUI container is integrated into this sample by way of a custom h
 
 A key aspect of this sample is that the extensions demonstrate how custom overloads of the `WithReference` method can be used to configure both the source and the target resources of the reference. In this case, calling `WithReference` on a HealthChecksUI resource and passing in a project resource results in both resources being configured to enable the scenario:
 
-- The project resource is configured to expose an additional endpoint to host the detailed health checks endpoint on as well as receiving the path that endpoint should be available at (`/healthz` by default)
+- The project resource is configured to expose an additional endpoint to host the detailed health checks endpoint on as well as receiving the path that endpoint should be available at (`/healthz` by default) and the port it listens on for that endpoint
 - The HealthChecksUI resource is configured to add the project resource's detailed health check endpoint as one to include in the set it monitors for health check status, under an optional display name such as "Payments gateway (apiservice)".
 
 The AppHost also adds `WithHealthReportCheck` (in `HealthReportCheckExtensions.cs`), a resource health check that reads the status an ASP.NET Core health checks endpoint writes to its response body. Registering it with `WithHealthCheck` lets the dashboard show a resource as Degraded, which `WithHttpHealthCheck` can't, because ASP.NET Core returns `200 OK` for both Healthy and Degraded.
+
+## Security considerations
+
+This sample is built for local development and demos. Before you deploy it, address these known limitations:
+
+- **The payments API has no authentication, authorization, or rate limiting.** `POST /api/payments`, `GET /api/payments`, and `/api/status` accept any caller. `apiservice` has no external endpoints, so in Docker Compose and Azure Container Apps only other services in the environment can reach it. Add authentication, authorization, and rate limiting before you give `apiservice` public endpoints.
+- **The status page is public.** The status page and its **Payments** page have no sign-in, and the Payments page lists recent payment IDs, merchants, amounts, and decline reasons. That's fine for simulated data; add authentication before you show real transaction data.
+- **The HealthChecksUI dashboard is published without authentication.** `WithExternalHttpEndpoints()` makes it public when deployed, and it shows every check's description, data, and exception message, including Redis diagnostics with internal host names. Put it behind a reverse proxy that requires sign-in, or remove `WithExternalHttpEndpoints()`.
+- **The detailed `/healthz` endpoint has no authentication.** It's served only on the dedicated health checks port, which isn't published, but any service that can reach that port inside the Docker Compose network or Azure Container Apps environment can read it. Add `RequireAuthorization` if other workloads share that network.
+- **`/health` and `/alive` are mapped in every environment**, including on the public `webfrontend` endpoint. They only return `Healthy`, `Degraded`, or `Unhealthy`, are cached for 10 seconds, and time out after 5 seconds. Map them only in Development, or restrict them, if you don't want to publish the app's health.
+- **The dashboard commands call unauthenticated `/dev/*` endpoints** that send simulated payments and switch the gateway's dependencies into and out of simulated incidents for every caller. They're mapped only when the API runs in the Development environment, like the OpenAPI document and Scalar, so never deploy the API with `ASPNETCORE_ENVIRONMENT=Development`.
+- **Telemetry contains payment details.** Spans and logs carry the payment ID, merchant ID, amount, currency, card brand, settlement amount, risk score, decline reason, and authorization code. The sample never handles card numbers, security codes, expiry dates, or cardholder names; in a real gateway keep that data out of telemetry and treat the telemetry backend as payment-data storage.
+- **The HealthChecksUI image is old and pinned by tag only.** `xabarilcoding/healthchecksui:5.0.0` is a third-party image that was last updated in December 2020. Pin it by digest, or build and maintain your own image, before you deploy it.
