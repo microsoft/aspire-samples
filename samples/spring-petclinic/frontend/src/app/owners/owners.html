@@ -98,6 +98,7 @@
             type="date"
             name="petBirthDate"
             [(ngModel)]="registration.petBirthDate"
+            [max]="today"
             [required]="!!registration.petName.trim()"
           />
         </mat-form-field>

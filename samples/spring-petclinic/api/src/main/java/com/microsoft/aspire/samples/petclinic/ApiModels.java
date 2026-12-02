@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
@@ -69,14 +70,18 @@ public final class ApiModels {
         }
     }
 
-    @Schema(description = "A new pet owner. Owners are unique by first name, last name, and telephone.")
+    @Schema(description = """
+        A new pet owner, optionally with their first pet. Owners are unique by first name, last name (both ignoring \
+        case), and telephone.""")
     public record CreateOwnerRequest(
         @NotBlank @Size(max = 40) @Schema(example = "Maya") String firstName,
         @NotBlank @Size(max = 40) @Schema(example = "Lindqvist") String lastName,
         @NotBlank @Size(max = 80) @Schema(example = "1420 Willy St.") String address,
         @NotBlank @Size(max = 40) @Schema(example = "Madison") String city,
         @NotBlank @Pattern(regexp = "\\d{10}", message = "must be 10 digits")
-        @Schema(description = "Ten-digit telephone number.", example = "6085550147") String telephone) {
+        @Schema(description = "Ten-digit telephone number.", example = "6085550147") String telephone,
+        @Valid @Schema(description = "The owner's first pet, registered in the same transaction as the owner.")
+        CreatePetRequest pet) {
     }
 
     @Schema(description = "A new pet for an existing owner. Pet names are unique per owner.")

@@ -76,7 +76,7 @@ slot instead.
 | `GET` | `/api/stats` | Owner, pet, and vet totals, today's visits, and upcoming visits |
 | `GET` | `/api/owners?lastName=` | Owners and their pets, optionally filtered by a last-name prefix |
 | `GET` | `/api/owners/{ownerId}` | One owner and their pets |
-| `POST` | `/api/owners` | Register an owner (`409` when the same name and telephone already exist) |
+| `POST` | `/api/owners` | Register an owner, optionally with their first pet (`409` when the same name and telephone already exist) |
 | `POST` | `/api/owners/{ownerId}/pets` | Add a pet (`409` when the owner already has a pet with that name) |
 | `GET` | `/api/visits?from=&days=` | The visit schedule for 1–31 days |
 | `POST` | `/api/owners/{ownerId}/pets/{petId}/visits` | Book a visit (`409` with `nextAvailableSlot` when no matching vet is free) |
@@ -100,6 +100,10 @@ and the request's `traceId`. Validation problems list each invalid field under `
   "traceId": "d85d2430b533767112ccc5b895bebdb7"
 }
 ```
+
+The rules hold when requests race, too. Booking locks the pet's row and the candidate vets' rows
+(`@Lock(PESSIMISTIC_WRITE)`), checking out or cancelling locks the visit, and adding a pet locks its owner, so the
+second of two conflicting requests gets the `409`. Registering an owner relies on a unique key in the database instead.
 
 ## What to explore in the Aspire dashboard
 

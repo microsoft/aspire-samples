@@ -15,7 +15,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 
 import { ClinicApi, toProblem } from '../clinic-api';
-import { NewOwner, Owner, Problem, speciesGlyph } from '../models';
+import { NewOwner, Owner, Problem, isoDate, speciesGlyph } from '../models';
 
 interface Registration extends NewOwner {
   petName: string;
@@ -44,6 +44,7 @@ export class OwnersPanel {
   readonly registered = output<Owner>();
 
   protected readonly species = ['cat', 'dog', 'bird', 'hamster', 'lizard', 'snake', 'rabbit'];
+  protected readonly today = isoDate(new Date());
   protected readonly glyph = speciesGlyph;
   protected readonly query = signal('');
   protected readonly formOpen = signal(false);

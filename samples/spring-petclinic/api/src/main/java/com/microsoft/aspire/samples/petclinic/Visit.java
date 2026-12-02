@@ -2,6 +2,7 @@ package com.microsoft.aspire.samples.petclinic;
 
 import java.time.LocalDateTime;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -34,6 +35,7 @@ public class Visit {
     @Enumerated(EnumType.STRING)
     private VisitReason reason;
 
+    @Column(length = 280)
     private String notes;
 
     @Enumerated(EnumType.STRING)

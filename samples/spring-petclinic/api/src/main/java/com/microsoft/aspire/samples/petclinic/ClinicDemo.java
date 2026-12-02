@@ -127,11 +127,10 @@ public class ClinicDemo {
         var tally = new Tally();
 
         var today = scheduler.now().toLocalDate();
-        var walkIn = WalkIn.random(today, random);
+        var walkIn = walkIn(today, random);
         frontDesk("simulated walk-in", trigger, tally, () -> {
-            var owner = ownerService.register(walkIn.owner());
+            ownerService.register(walkIn);
             tally.ownersRegistered++;
-            ownerService.addPet(owner.getId(), walkIn.pet());
         });
 
         var allPets = pets.findAll(Sort.by("id"));
@@ -216,22 +215,19 @@ public class ClinicDemo {
             .atTime(VisitScheduler.FIRST_SLOT.plusMinutes((long) VisitScheduler.SLOT_MINUTES * random.nextInt(slots)));
     }
 
-    private record PlannedVisit(int day, String time, int petIndex, VisitReason reason, String notes) {
+    /** A new client with their first pet, made up from the name, street, and pet lists. */
+    private static CreateOwnerRequest walkIn(LocalDate today, ThreadLocalRandom random) {
+        var pet = NEW_PETS.get(random.nextInt(NEW_PETS.size()));
+        return new CreateOwnerRequest(
+            FIRST_NAMES.get(random.nextInt(FIRST_NAMES.size())),
+            LAST_NAMES.get(random.nextInt(LAST_NAMES.size())),
+            (100 + random.nextInt(2900)) + " " + STREETS.get(random.nextInt(STREETS.size())),
+            CITIES.get(random.nextInt(CITIES.size())),
+            "608555%04d".formatted(random.nextInt(10_000)),
+            new CreatePetRequest(pet.get(0), pet.get(1), today.minusDays(60 + random.nextInt(4000))));
     }
 
-    /** A new client with their first pet, made up from the name, street, and pet lists. */
-    private record WalkIn(CreateOwnerRequest owner, CreatePetRequest pet) {
-        static WalkIn random(LocalDate today, ThreadLocalRandom random) {
-            var pet = NEW_PETS.get(random.nextInt(NEW_PETS.size()));
-            return new WalkIn(
-                new CreateOwnerRequest(
-                    FIRST_NAMES.get(random.nextInt(FIRST_NAMES.size())),
-                    LAST_NAMES.get(random.nextInt(LAST_NAMES.size())),
-                    (100 + random.nextInt(2900)) + " " + STREETS.get(random.nextInt(STREETS.size())),
-                    CITIES.get(random.nextInt(CITIES.size())),
-                    "608555%04d".formatted(random.nextInt(10_000))),
-                new CreatePetRequest(pet.get(0), pet.get(1), today.minusDays(60 + random.nextInt(4000))));
-        }
+    private record PlannedVisit(int day, String time, int petIndex, VisitReason reason, String notes) {
     }
 
     private static final class Tally {

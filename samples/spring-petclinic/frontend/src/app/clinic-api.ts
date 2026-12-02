@@ -1,7 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { context } from '@opentelemetry/api';
-import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
+import { Observable, forkJoin } from 'rxjs';
 
 import {
   BookVisit,
@@ -15,7 +14,7 @@ import {
   VisitReason,
   isoDate,
 } from './models';
-import { resume, traced } from './tracing';
+import { traced } from './tracing';
 
 export interface FrontDesk {
   stats: Stats;
@@ -50,21 +49,11 @@ export class ClinicApi {
     );
   }
 
+  /** Registers the owner and their first pet, if any, in one request: both are saved or neither is. */
   registerOwner(owner: NewOwner, pet: Omit<Pet, 'id'> | null): Observable<Owner> {
-    return traced('register owner', { 'petclinic.owner.city': owner.city }, () => {
-      const ctx = context.active();
-      return this.http
-        .post<Owner>('/api/owners', owner)
-        .pipe(
-          switchMap((created) =>
-            pet
-              ? resume(ctx, () => this.http.post<Pet>(`/api/owners/${created.id}/pets`, pet)).pipe(
-                  map((added) => ({ ...created, pets: [added] })),
-                )
-              : of(created),
-          ),
-        );
-    });
+    return traced('register owner', { 'petclinic.owner.city': owner.city }, () =>
+      this.http.post<Owner>('/api/owners', { ...owner, pet }),
+    );
   }
 
   bookVisit(ownerId: number, petId: number, visit: BookVisit): Observable<Visit> {
@@ -95,8 +84,10 @@ export class ClinicApi {
 
 /** Reads the API's problem details from a failed request, with a fallback for network failures. */
 export function toProblem(error: unknown): Problem {
-  if (error instanceof HttpErrorResponse && error.error && typeof error.error === 'object') {
-    return error.error as Problem;
+  // With withFetch(), a network failure puts a TypeError in `error.error`; it isn't problem details.
+  const body: unknown = error instanceof HttpErrorResponse ? error.error : null;
+  if (body && typeof body === 'object' && ('title' in body || 'detail' in body)) {
+    return body as Problem;
   }
   return {
     title: 'The clinic API is unavailable',

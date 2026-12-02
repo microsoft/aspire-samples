@@ -14,7 +14,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { BookVisitPanel } from './book-visit/book-visit';
 import { ClinicApi, toProblem } from './clinic-api';
-import { Owner, Problem, Stats, Vet, Visit, VisitReason, isoDate } from './models';
+import { Owner, Problem, Stats, Vet, Visit, VisitReason, isoDate, parseLocal } from './models';
 import { OwnersPanel } from './owners/owners';
 import { SchedulePanel } from './schedule/schedule';
 
@@ -93,12 +93,19 @@ export class App implements OnInit {
   }
 
   protected onBooked(visit: Visit): void {
+    this.adjustStats(visit, 1);
+    // The schedule shows only the loaded days; the form confirms visits booked further ahead.
+    const day = visit.startsAt.slice(0, 10);
+    const lastDay = new Date();
+    lastDay.setDate(lastDay.getDate() + SCHEDULE_DAYS - 1);
+    if (day > isoDate(lastDay)) {
+      return;
+    }
     this.lastBookedId.set(visit.id);
-    this.selectedDay.set(visit.startsAt.slice(0, 10));
+    this.selectedDay.set(day);
     this.visits.update((visits) =>
       [...visits, visit].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id - b.id),
     );
-    this.adjustStats(visit, 1);
   }
 
   protected onVisitChanged(visit: Visit): void {
@@ -120,16 +127,20 @@ export class App implements OnInit {
     );
   }
 
-  private adjustStats(visit: Visit, upcoming: number): void {
+  /**
+   * Keeps the totals in step with /api/stats, which counts today's visits that aren't cancelled and
+   * scheduled visits that haven't started yet, so closing a visit that already started leaves
+   * "upcoming" unchanged.
+   */
+  private adjustStats(visit: Visit, delta: 1 | -1): void {
     const isToday = visit.startsAt.startsWith(isoDate(new Date()));
+    const isUpcoming = parseLocal(visit.startsAt) >= new Date();
     this.stats.update(
       (stats) =>
         stats && {
           ...stats,
-          upcomingVisits: stats.upcomingVisits + upcoming,
-          visitsToday:
-            stats.visitsToday +
-            (isToday && (upcoming > 0 || visit.status === 'CANCELLED') ? upcoming : 0),
+          upcomingVisits: stats.upcomingVisits + (isUpcoming ? delta : 0),
+          visitsToday: stats.visitsToday + (isToday && visit.status !== 'COMPLETED' ? delta : 0),
         },
     );
   }

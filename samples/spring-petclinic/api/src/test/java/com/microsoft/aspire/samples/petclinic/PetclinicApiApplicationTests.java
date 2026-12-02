@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasLength;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
@@ -123,13 +124,36 @@ class PetclinicApiApplicationTests {
 		mvc.perform(post("/api/owners")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
-					{"firstName":"George","lastName":"Franklin","address":"110 W. Liberty St.","city":"Madison","telephone":"6085551023"}
+					{"firstName":"george","lastName":"FRANKLIN","address":"110 W. Liberty St.","city":"Madison","telephone":"6085551023"}
 					"""))
 			.andExpect(status().isConflict())
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.type", endsWith("/duplicate-owner")))
 			.andExpect(jsonPath("$.existingOwnerId").isNumber())
 			.andExpect(jsonPath("$.instance").value("/api/owners"));
+	}
+
+	@Test
+	void anOwnerAndTheirFirstPetAreRegisteredTogether() throws Exception {
+		var owner = """
+			{"firstName":"Theo","lastName":"Okafor","address":"88 Lakeview Ave.","city":"Monona","telephone":"6085550193",
+			 "pet":{"name":"Pixel","type":"dog","birthDate":"%s"}}
+			""";
+
+		mvc.perform(post("/api/owners")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(owner.formatted(LocalDate.now().plusDays(1))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors['pet.birthDate']").exists());
+		mvc.perform(get("/api/owners").param("lastName", "Okafor"))
+			.andExpect(jsonPath("$").isEmpty());
+
+		mvc.perform(post("/api/owners")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(owner.formatted("2024-05-18")))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.pets[0].id").isNumber())
+			.andExpect(jsonPath("$.pets[0].name").value("Pixel"));
 	}
 
 	@Test
@@ -180,6 +204,34 @@ class PetclinicApiApplicationTests {
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.type", endsWith("/slot-unavailable")))
 			.andExpect(jsonPath("$.nextAvailableSlot", startsWith(tomorrow + "T08:30")));
+
+		// Once Max has another visit at 08:30, the suggestion skips it.
+		mvc.perform(post(BOOK_VISIT, max[0], max[1])
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startsAt":"%sT08:30:00","reason":"WELLNESS_EXAM"}
+					""".formatted(tomorrow)))
+			.andExpect(status().isCreated());
+		mvc.perform(post(BOOK_VISIT, max[0], max[1])
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startsAt":"%sT08:00:00","reason":"DENTAL_CLEANING"}
+					""".formatted(tomorrow)))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.nextAvailableSlot", startsWith(tomorrow + "T09:00")));
+	}
+
+	@Test
+	void bookingAcceptsNotesUpToTheDocumentedLength() throws Exception {
+		var leo = pet("Franklin", "Leo");
+
+		mvc.perform(post(BOOK_VISIT, leo[0], leo[1])
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startsAt":"%sT11:30:00","reason":"SICK_VISIT","notes":"%s"}
+					""".formatted(LocalDate.now().plusDays(2), "n".repeat(280))))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.notes", hasLength(280)));
 	}
 
 	@Test

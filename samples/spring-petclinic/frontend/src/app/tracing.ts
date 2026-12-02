@@ -1,17 +1,9 @@
-import { Attributes, Context, SpanStatusCode, context, trace } from '@opentelemetry/api';
+import { Attributes, SpanStatusCode, context, trace } from '@opentelemetry/api';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 // A no-op tracer unless src/telemetry.ts registered a provider (run mode under Aspire only).
 const tracer = trace.getTracer('petclinic-frontend');
-
-/**
- * Subscribes to `work` inside `ctx`. Use it for follow-up requests that start asynchronously (for example in a
- * switchMap after a response), which would otherwise lose the span that `traced` made active.
- */
-export function resume<T>(ctx: Context, work: () => Observable<T>): Observable<T> {
-  return new Observable<T>((subscriber) => context.with(ctx, () => work().subscribe(subscriber)));
-}
 
 /**
  * Runs a UI action in its own span. `work` is subscribed while the span is the active context, so the fetch

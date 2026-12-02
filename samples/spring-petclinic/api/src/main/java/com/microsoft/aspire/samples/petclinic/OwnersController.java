@@ -70,12 +70,17 @@ public class OwnersController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(operationId = "registerOwner", summary = "Register an owner", description = """
-        Registers a new pet owner. All fields are required and the telephone number is ten digits. Registering the \
-        same first name, last name, and telephone number twice returns `409 Conflict` with the existing owner's ID.""")
-    @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = @ExampleObject(name = "New owner",
-        value = """
-            {"firstName":"Maya","lastName":"Lindqvist","address":"1420 Williamson St.","city":"Madison","telephone":"6085550147"}""")))
-    @ApiResponse(responseCode = "201", description = "The owner was registered. `Location` points at the new owner.")
+        Registers a new pet owner, optionally with their first pet. The owner's fields are required and the telephone \
+        number is ten digits. The owner and the pet are saved together, so if the pet is invalid, neither is \
+        registered. Registering the same first name, last name, and telephone number twice returns `409 Conflict` \
+        with the existing owner's ID.""")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(examples = {
+        @ExampleObject(name = "New owner", value = """
+            {"firstName":"Maya","lastName":"Lindqvist","address":"1420 Williamson St.","city":"Madison","telephone":"6085550147"}"""),
+        @ExampleObject(name = "New owner with a pet", value = """
+            {"firstName":"Theo","lastName":"Okafor","address":"88 Lakeview Ave.","city":"Monona","telephone":"6085550193",\
+            "pet":{"name":"Pixel","type":"dog","birthDate":"2024-05-18"}}""") }))
+    @ApiResponse(responseCode = "201", description = "The owner (and pet) were registered. `Location` points at the new owner.")
     @ApiResponse(responseCode = "400", description = "A field is missing or invalid.", content = @Content(mediaType = PROBLEM_JSON,
         schema = @Schema(implementation = ProblemDetail.class), examples = @ExampleObject(value = ProblemExamples.VALIDATION)))
     @ApiResponse(responseCode = "409", description = "The owner is already registered.", content = @Content(mediaType = PROBLEM_JSON,

@@ -81,6 +81,8 @@ public class VisitScheduler {
             var outcome = "error";
             try {
                 validateSlot(startsAt);
+                // The pet's row stays locked until this booking commits (and findAvailableVet locks the candidate vets'
+                // rows), so concurrent bookings for the same pet or vet take turns instead of both seeing a free slot.
                 var pet = pets.findByIdAndOwnerId(petId, ownerId)
                     .orElseThrow(() -> ClinicProblem.petNotFound(ownerId, petId));
                 span.setAttribute(PET_NAME, pet.getName());
@@ -89,7 +91,7 @@ public class VisitScheduler {
                     throw ClinicProblem.petAlreadyBooked(pet, startsAt);
                 }
 
-                var vet = findAvailableVet(request.vetId(), reason, startsAt);
+                var vet = findAvailableVet(request.vetId(), reason, pet, startsAt);
                 var notes = request.notes() == null || request.notes().isBlank() ? null : request.notes().strip();
                 var visit = visits.save(new Visit(pet, vet, startsAt, reason, notes));
                 span.setAttribute(VISIT_ID, visit.getId());
@@ -177,6 +179,7 @@ public class VisitScheduler {
     private Visit close(long visitId, VisitStatus status, String spanName) {
         return telemetry.inSpan(spanName, span -> {
             span.setAttribute(VISIT_ID, visitId);
+            // Locks the visit's row, so of two concurrent check-outs or cancellations only the first sees SCHEDULED.
             var visit = visits.findWithDetailsById(visitId).orElseThrow(() -> ClinicProblem.visitNotFound(visitId));
             if (visit.getStatus() != VisitStatus.SCHEDULED) {
                 throw ClinicProblem.visitNotScheduled(visit);
@@ -216,15 +219,20 @@ public class VisitScheduler {
         }
     }
 
-    private Vet findAvailableVet(Long vetId, VisitReason reason, LocalDateTime startsAt) {
+    private Vet findAvailableVet(Long vetId, VisitReason reason, Pet pet, LocalDateTime startsAt) {
         return telemetry.inSpan("find available vet", span -> {
             var candidates = vetId != null
-                ? List.of(vets.findById(vetId).orElseThrow(() -> ClinicProblem.vetNotFound(vetId)))
+                ? List.of(vets.findLockedById(vetId).orElseThrow(() -> ClinicProblem.vetNotFound(vetId)))
                 : vets.findBySpecialtyOrderByLastNameAscFirstNameAsc(reason.specialty());
             span.setAttribute(VET_SPECIALTY, vetId != null ? candidates.getFirst().getSpecialty() : reason.specialty());
             span.setAttribute(VETS_CONSIDERED, candidates.size());
 
+            // Suggest only a bookable next slot: within the booking horizon and not when the pet has another visit.
             var searchUntil = startsAt.plusDays(NEXT_SLOT_SEARCH_DAYS);
+            var horizon = now().plusDays(BOOKING_HORIZON_DAYS);
+            if (searchUntil.isAfter(horizon)) {
+                searchUntil = horizon;
+            }
             Map<Long, Set<LocalDateTime>> booked = visits.findByVetIdInAndStatusAndStartsAtBetween(
                     candidates.stream().map(Vet::getId).toList(), VisitStatus.SCHEDULED, startsAt, searchUntil)
                 .stream()
@@ -239,7 +247,10 @@ public class VisitScheduler {
                 span.addEvent("vet.busy", vetAttributes);
             }
 
-            var next = nextFreeSlot(candidates, booked, startsAt, searchUntil);
+            var petBooked = visits.findByPetIdAndStatusAndStartsAtBetween(
+                    pet.getId(), VisitStatus.SCHEDULED, startsAt, searchUntil)
+                .stream().map(Visit::getStartsAt).collect(toSet());
+            var next = nextFreeSlot(candidates, booked, petBooked, startsAt, searchUntil);
             if (next != null) {
                 span.setAttribute(NEXT_AVAILABLE_SLOT, next.toString());
             }
@@ -258,8 +269,11 @@ public class VisitScheduler {
     }
 
     private static LocalDateTime nextFreeSlot(List<Vet> candidates, Map<Long, Set<LocalDateTime>> booked,
-        LocalDateTime after, LocalDateTime until) {
+        Set<LocalDateTime> petBooked, LocalDateTime after, LocalDateTime until) {
         for (var slot = nextSlot(after); slot.isBefore(until); slot = nextSlot(slot)) {
+            if (petBooked.contains(slot)) {
+                continue;
+            }
             for (var vet : candidates) {
                 if (!booked.getOrDefault(vet.getId(), Set.of()).contains(slot)) {
                     return slot;
