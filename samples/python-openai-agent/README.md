@@ -51,7 +51,7 @@ The application consists of:
 
 ## Key Code
 
-The `apphost.mts` wires the model into the agent, and in local runs only it turns on GenAI message capture:
+The `apphost.mts` wires the model into the agent. Local runs also turn on GenAI message capture and the session endpoints that the **End all conversations** command uses:
 
 ```ts
 const openai = await builder.addOpenAI("openai").withApiKey(openAiApiKey);
@@ -68,6 +68,7 @@ const agent = await builder.addUvicornApp("ai-agent", "./agent", "main:app")
 
 if (await executionContext.isRunMode()) {
     await agent.withEnvironment("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "span_only");
+    await agent.withEnvironment("AGENT_ENABLE_SESSION_ADMIN", "true");   // adds the /sessions endpoints
 }
 ```
 
@@ -96,7 +97,7 @@ Key features:
 - **GenAI observability**: [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans and metrics from `opentelemetry-instrumentation-openai-v2`, plus custom `invoke_agent` and `execute_tool` spans and a `SupportAgent` meter.
 - **OpenAPI + Scalar**: a documented API with tags, examples, and RFC 9457 `ProblemDetails` errors, browsable at `/scalar`.
 - **Health check and dashboard commands**: `/health` drives the resource's health. The dashboard can send a sample question or end all conversations.
-- **Docker Compose deployment**: `aspire deploy` generates a Dockerfile and compose file. Message capture isn't enabled in deployments.
+- **Docker Compose deployment**: `aspire deploy` generates a Dockerfile and compose file. Message capture and the `/sessions` endpoints aren't enabled in deployments.
 
 ## What to explore in the Aspire dashboard
 
@@ -150,62 +151,47 @@ Open the **Support chat UI** link for `ai-agent` in the dashboard. Pick a sugges
 
 Browse and try the API in **Scalar** at `/scalar` (raw document at `/openapi.json`):
 
-- `POST /chat`: send a message and get the agent's answer, tool calls, and token usage
+- `POST /chat`: send a message and get the agent's answer, tool calls, and token usage. Omit `session_id` to start a conversation; send the returned `session_id` with follow-up messages.
 - `GET /orders`: list the demo orders
-- `GET /sessions`: list active conversations
-- `DELETE /sessions`: end all conversations
-- `DELETE /sessions/{id}`: end one conversation
+- `GET /sessions`: count active conversations (local runs only)
+- `DELETE /sessions`: end all conversations (local runs only)
+- `DELETE /sessions/{id}`: end one conversation (local runs only)
 - `GET /health`: health check (reports whether a model is configured)
 - `GET /api`: service information
 
+The `/sessions` endpoints exist only when `AGENT_ENABLE_SESSION_ADMIN` is `true`, which the AppHost sets for `aspire run`.
+
 ![Scalar API reference for the Contoso Outdoor Support Agent API showing the POST /chat operation with its request body, ProblemDetails error responses, a curl example, and an example response with tool calls and token usage (light theme)](./images/python-openai-agent-scalar-light.png#gh-light-mode-only)
 ![Scalar API reference for the Contoso Outdoor Support Agent API showing the POST /chat operation with its request body, ProblemDetails error responses, a curl example, and an example response with tool calls and token usage (dark theme)](./images/python-openai-agent-scalar-dark.png#gh-dark-mode-only)
-
-## Security Notes
-
-This sample is instructional and is not production-ready; see the repository's
-[security disclaimer](../../README.md#security-disclaimer). By default, `/chat`
-is anonymous. If you configure `AGENT_API_KEY`, `/chat`, `GET /sessions`,
-`DELETE /sessions`, and `DELETE /sessions/{id}` require the same value in the
-`X-API-Key` header.
-
-The code includes basic OpenAI quota and cost controls: message length,
-session/history caps, response token caps, a limit of 3 tool rounds per turn,
-and per-client rate limiting. The model is fixed by the AppHost, so callers
-can't pick a more expensive one. Tool results come from trusted demo data; if
-you connect tools to real systems, validate their arguments and authorize every
-lookup for the signed-in customer. Production deployments should add real
-authentication and authorization (see [FastAPI security](https://fastapi.tiangolo.com/tutorial/security/)),
-abuse monitoring, persistent session storage if conversations must survive
-process restarts, and prompt/content safety controls aligned with
-[OpenAI production best practices](https://developers.openai.com/api/docs/guides/production-best-practices),
-[OpenAI safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices),
-and [OWASP LLM Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
-guidance.
 
 ## Example API Usage
 
 You can also interact with the agent programmatically via its REST API:
 
 ```bash
-# Ask about an order
+# Start a conversation (the response includes a new session_id)
 curl -X POST http://localhost:<port>/chat \
   -H "Content-Type: application/json" \
-  -d '{"message": "Can I still return the jacket from order 1002?", "session_id": "session-42"}'
+  -d '{"message": "Can I still return the jacket from order 1002?"}'
+
+# Follow up in the same conversation
+curl -X POST http://localhost:<port>/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Where is my order 1001?", "session_id": "<session_id from the first response>"}'
 
 # Check health
 curl http://localhost:<port>/health
 
-# List active sessions
+# Count active conversations (local runs only)
 curl http://localhost:<port>/sessions
 ```
 
-The response includes the answer, the tools the agent called, and the token usage for the turn:
+The response includes the answer, the conversation id, the tools the agent called, and the token usage for the turn:
 
 ```json
 {
   "response": "Yes! Your Summit Shell rain jacket (order 1002) was delivered 12 days ago, and apparel has a 30-day return window...",
-  "session_id": "session-42",
+  "session_id": "kV3qT8xNw2LmR7cYp0aZfg",
   "model": "gpt-4o-mini",
   "tool_calls": [
     { "name": "get_order_status", "arguments": "{\"order_id\": \"1002\"}" },
@@ -222,7 +208,7 @@ The response includes the answer, the tools the agent called, and the token usag
 3. **Agent Startup**: FastAPI configures OpenTelemetry and creates an OpenAI client from the `chat` model reference
 4. **Agent Loop**: each `POST /chat` sends the conversation and tool definitions to the model, runs any tools it asks for, and sends the results back until the model answers
 5. **Web UI**: The root endpoint (`/`) serves a static HTML chat interface
-6. **Session Management**: The agent keeps conversation history per session for context-aware responses
+6. **Session Management**: The agent issues a random `session_id` for each new conversation and keeps its history in memory for context-aware responses
 
 ## VS Code Integration
 
@@ -249,3 +235,18 @@ This will:
 - Hot reload is enabled for local development
 - Use the Aspire Dashboard to view traces, metrics, and logs for every agent turn
 - uv keeps `uv.lock` in sync for reproducible builds
+
+## Security considerations
+
+This sample is for learning and isn't production-ready (see the repository [disclaimer](../../README.md#disclaimer)). It caps message length, history, sessions, response tokens, and tool rounds, fixes the model in the AppHost, and rate-limits `/chat` per client. These known limitations remain; address them before you deploy it anywhere others can reach:
+
+- **Anonymous chat**: `POST /chat` doesn't require sign-in, so anyone who can reach a deployment spends your OpenAI quota. The per-client limit (a burst of 30 messages, then about 30 per minute, with up to 4 model calls per message) isn't an overall budget. Set a spending limit on the API key and put real authentication in front of the agent (see [FastAPI security](https://fastapi.tiangolo.com/tutorial/security/)).
+- **Shared API key only**: if you set `AGENT_API_KEY`, `/chat` (and the local `/sessions` endpoints) require that value in the `X-API-Key` header. It's one shared secret, not user authentication. The AppHost doesn't set it, and the chat UI and dashboard commands don't send it, so it only suits API-only use. Replace it with per-user authentication.
+- **Conversations aren't tied to users**: history lives in process memory and is identified only by `session_id`. The server issues random ids, but callers can also choose their own, and anyone who has an id can read and add to that conversation. Bind conversations to signed-in users and keep them in a server-side store.
+- **Local-only session endpoints**: `GET /sessions`, `DELETE /sessions`, and `DELETE /sessions/{id}` (used by the **End all conversations** command) are unauthenticated and end anyone's conversation. They exist only when the AppHost sets `AGENT_ENABLE_SESSION_ADMIN` for `aspire run`; don't set it in deployed environments.
+- **Order lookups don't check ownership**: any caller can ask about any order, and `GET /orders` lists every demo order. Real tools must confirm that the order belongs to the signed-in customer, and a list-all endpoint shouldn't ship.
+- **Conversation content in telemetry**: local runs turn on GenAI content capture, so prompts, answers, and tool arguments and results appear in the dashboard. Deployments leave it off, but conversation ids, order ids, and client IP addresses (on HTTP spans and in rate-limit warnings) are recorded either way. Keep capture off wherever conversations can contain personal data, and review what you log.
+- **Prompt injection**: users can steer the model to drop its persona or give misleading answers. The tools are read-only demo lookups. Before connecting tools to real systems, add content-safety controls and validate and authorize every tool call (see [OpenAI safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices) and [OWASP LLM01: Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)).
+- **Public API documentation**: `/scalar`, `/docs`, `/redoc`, and `/openapi.json` are served in deployments too, and the documentation pages load their scripts from the jsDelivr CDN. Turn them off (`docs_url=None`, `redoc_url=None`, `openapi_url=None`, and drop the `/scalar` route) or serve them only internally.
+- **No TLS or security headers**: the agent serves plain HTTP without a Content-Security-Policy or other security headers. Terminate TLS at a reverse proxy that adds them. Behind a proxy, every client shares one rate-limit bucket unless you set uvicorn's `--forwarded-allow-ips` to the proxy's address.
+- **Per-process state**: sessions and rate-limit counters live in memory. They reset on restart, aren't shared across replicas, and the rate-limit table isn't pruned. Use a shared store and a gateway-level rate limiter when you scale out.

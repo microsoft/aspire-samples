@@ -13,7 +13,7 @@ from time import monotonic
 from typing import Any, Literal
 
 import openai
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import APIKeyHeader
@@ -41,6 +41,9 @@ tracer = trace.get_tracer(INSTRUMENTATION_NAME)
 STATIC_DIR = FilePath(__file__).parent / "static"
 AGENT_NAME = "Ember"
 DEFAULT_MODEL = "gpt-4o-mini"
+SCALAR_JS_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"
+# The AppHost sets this only for local runs, so the /sessions endpoints don't exist in deployments.
+SESSION_ADMIN_ENABLED = os.getenv("AGENT_ENABLE_SESSION_ADMIN", "").strip().lower() == "true"
 
 # Defense-in-depth caps. These keep the sample from becoming an unbounded
 # OpenAI cost-burn or memory-growth vector when the AppHost wires the agent
@@ -95,18 +98,23 @@ class ProblemDetails(BaseModel):
     }})
 
 
+def _new_session_id() -> str:
+    return secrets.token_urlsafe(16)
+
+
 class ChatRequest(BaseModel):
     """A customer message for the support agent."""
 
     message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_LENGTH, description="The customer's message.")
     session_id: str = Field(
-        default="default", min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$",
-        description="Conversation identifier. Reuse it to keep context across turns.",
+        default_factory=_new_session_id, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$",
+        description="Conversation identifier from an earlier response. Omit it to start a new conversation, "
+                    "then send the returned `session_id` with each follow-up message to keep context.",
     )
 
     model_config = ConfigDict(json_schema_extra={"examples": [
-        {"message": "Can I still return the jacket from order 1002?", "session_id": "session-42"},
-        {"message": "Where is my order 1001?", "session_id": "session-42"},
+        {"message": "Can I still return the jacket from order 1002?"},
+        {"message": "Where is my order 1001?", "session_id": "kV3qT8xNw2LmR7cYp0aZfg"},
     ]})
 
 
@@ -128,7 +136,7 @@ class ChatResponse(BaseModel):
     """The agent's answer plus the tools it used."""
 
     response: str = Field(..., description="The assistant's reply.")
-    session_id: str
+    session_id: str = Field(..., description="Conversation identifier. Send it with follow-up messages.")
     model: str = Field(..., description="Model that produced the reply.")
     tool_calls: list[ToolCall] = Field(default_factory=list)
     usage: Usage = Field(default_factory=Usage)
@@ -137,7 +145,7 @@ class ChatResponse(BaseModel):
         "response": "Yes! Your Summit Shell rain jacket (order 1002) was delivered 12 days ago, and apparel "
                     "has a 30-day return window. Send it back unworn with the tags attached using the free "
                     "prepaid label from your order page.",
-        "session_id": "session-42", "model": "gpt-4o-mini",
+        "session_id": "kV3qT8xNw2LmR7cYp0aZfg", "model": "gpt-4o-mini",
         "tool_calls": [
             {"name": "get_order_status", "arguments": "{\"order_id\": \"1002\"}"},
             {"name": "lookup_return_policy", "arguments": "{\"category\": \"apparel\"}"},
@@ -153,8 +161,7 @@ class HealthResponse(BaseModel):
 
 
 class SessionsResponse(BaseModel):
-    active_sessions: list[str]
-    total_sessions: int
+    total_sessions: int = Field(..., description="Conversations currently held in memory.")
 
 
 class MessageResponse(BaseModel):
@@ -240,7 +247,7 @@ async def lifespan(app: FastAPI):
     _api_key_required = os.getenv("AGENT_API_KEY") or None
     if _api_key_required is None:
         logger.warning(
-            "AGENT_API_KEY not set. The /chat and /sessions endpoints are anonymous; "
+            "AGENT_API_KEY not set. The chat API is anonymous; "
             "set AGENT_API_KEY before exposing this sample on a public network."
         )
     yield
@@ -267,7 +274,8 @@ app = FastAPI(
     lifespan=lifespan,
     openapi_tags=[
         {"name": "Chat", "description": "Talk to the support agent."},
-        {"name": "Sessions", "description": "Inspect and reset in-memory conversations."},
+        *([{"name": "Sessions", "description": "Inspect and reset in-memory conversations (local runs only)."}]
+          if SESSION_ADMIN_ENABLED else []),
         {"name": "Orders", "description": "Read-only demo data the agent's tools use."},
         {"name": "Service", "description": "Health and service metadata."},
     ],
@@ -327,14 +335,15 @@ def read_root() -> FileResponse:
 
 @app.get("/scalar", include_in_schema=False)
 def scalar_html():
-    return get_scalar_api_reference(openapi_url=app.openapi_url, title=app.title, show_developer_tools="never")
+    return get_scalar_api_reference(openapi_url=app.openapi_url, title=app.title, scalar_js_url=SCALAR_JS_URL,
+                                    show_developer_tools="never", telemetry=False)
 
 
 @app.get("/api", tags=["Service"], summary="Service information", response_model=ApiInfo)
 def api_info() -> ApiInfo:
     """Lists the main endpoints. The full contract is at `/openapi.json` and `/scalar`."""
-    return ApiInfo(message=app.title, endpoints=["/chat", "/sessions", "/orders", "/health", "/scalar"],
-                   version=app.version)
+    endpoints = ["/chat", *(["/sessions"] if SESSION_ADMIN_ENABLED else []), "/orders", "/health", "/scalar"]
+    return ApiInfo(message=app.title, endpoints=endpoints, version=app.version)
 
 
 @app.get("/health", tags=["Service"], summary="Health check", response_model=HealthResponse)
@@ -392,7 +401,8 @@ def _fail_turn(span: trace.Span, history: list[dict[str, Any]], ex: Exception) -
 )
 async def chat(request: ChatRequest) -> ChatResponse:
     """Runs one agent turn: the model can call the order-status and return-policy tools (up to
-    3 rounds) before answering. Conversation history is kept in memory per `session_id`."""
+    3 rounds) before answering. Conversation history is kept in memory per `session_id`; omit it to
+    start a new conversation and send the returned id with follow-up messages."""
     if _openai_client is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "OpenAI is not configured. Check the AppHost `openai-api-key` parameter.")
@@ -500,15 +510,17 @@ async def _run_turn(session: Session, request: ChatRequest) -> ChatResponse:
                         tool_calls=tool_calls, usage=usage)
 
 
-@app.get("/sessions", tags=["Sessions"], summary="List active conversations", response_model=SessionsResponse,
-         responses=PROTECTED_ERRORS, dependencies=[Depends(_require_api_key)])
-def list_sessions() -> SessionsResponse:
-    """Conversation ids currently held in memory (most recently used last)."""
-    return SessionsResponse(active_sessions=list(_sessions), total_sessions=len(_sessions))
+sessions = APIRouter(prefix="/sessions", tags=["Sessions"], dependencies=[Depends(_require_api_key)])
 
 
-@app.delete("/sessions", tags=["Sessions"], summary="End all conversations", response_model=MessageResponse,
-            responses=PROTECTED_ERRORS, dependencies=[Depends(_require_api_key)])
+@sessions.get("", summary="Count active conversations", response_model=SessionsResponse,
+              responses=PROTECTED_ERRORS)
+def count_sessions() -> SessionsResponse:
+    """How many conversations are currently held in memory."""
+    return SessionsResponse(total_sessions=len(_sessions))
+
+
+@sessions.delete("", summary="End all conversations", response_model=MessageResponse, responses=PROTECTED_ERRORS)
 async def clear_sessions() -> MessageResponse:
     """Ends every conversation, recording `support_agent.conversation.turns` for each one."""
     async with _sessions_lock:
@@ -520,11 +532,11 @@ async def clear_sessions() -> MessageResponse:
     return MessageResponse(message=f"Cleared {count} conversation(s)")
 
 
-@app.delete("/sessions/{session_id}", tags=["Sessions"], summary="End one conversation",
-            response_model=MessageResponse,
-            responses={**PROTECTED_ERRORS, 404: _problem("No conversation with that id.")},
-            dependencies=[Depends(_require_api_key)])
-async def clear_session(session_id: str = Path(..., examples=["session-42"])) -> MessageResponse:
+@sessions.delete("/{session_id}", summary="End one conversation", response_model=MessageResponse,
+                 responses={**PROTECTED_ERRORS, 404: _problem("No conversation with that id.")})
+async def clear_session(
+    session_id: str = Path(..., max_length=128, pattern=r"^[A-Za-z0-9._:-]+$", examples=["kV3qT8xNw2LmR7cYp0aZfg"]),
+) -> MessageResponse:
     """Ends a single conversation and discards its history."""
     async with _sessions_lock:
         session = _sessions.pop(session_id, None)
@@ -532,3 +544,7 @@ async def clear_session(session_id: str = Path(..., examples=["session-42"])) ->
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
         _end_conversation(session, "cleared")
     return MessageResponse(message=f"Session {session_id} cleared")
+
+
+if SESSION_ADMIN_ENABLED:
+    app.include_router(sessions)

@@ -159,6 +159,9 @@ _DESCRIPTIONS = {t["function"]["name"]: t["function"]["description"] for t in TO
 
 def _get_order_status(span: Span, order_id: str) -> tuple[dict[str, Any], str]:
     order_id = str(order_id).strip().lstrip("#")
+    # The model supplies this value, so accept only order-number shapes before recording it.
+    if not (order_id.isascii() and order_id.isdigit() and len(order_id) <= 12):
+        return {"error": "invalid_order_id", "detail": "Order numbers contain only digits, for example 1001."}, "error"
     span.set_attribute("order.id", order_id)
     order = ORDERS.get(order_id)
     if order is None:
@@ -174,10 +177,10 @@ def _get_order_status(span: Span, order_id: str) -> tuple[dict[str, Any], str]:
 
 def _lookup_return_policy(span: Span, category: str) -> tuple[dict[str, Any], str]:
     category = str(category).strip().lower()
-    span.set_attribute("product.category", category)
     policy = RETURN_POLICIES.get(category)
     if policy is None:
         return {"error": "unknown_category", "categories": sorted(RETURN_POLICIES)}, "not_found"
+    span.set_attribute("product.category", category)
     return {"category": category, **policy}, "success"
 
 
@@ -187,12 +190,12 @@ _HANDLERS = {"get_order_status": _get_order_status, "lookup_return_policy": _loo
 def execute_tool(name: str, call_id: str, arguments: str) -> str:
     """Run one model-requested tool inside a GenAI `execute_tool` span and return its JSON result."""
     handler = _HANDLERS.get(name)
-    # The model chooses the name, so keep metric tags to known tools.
-    tool_tag = name if handler else "unknown"
-    with tracer.start_as_current_span(f"execute_tool {name}") as span:
+    # The model chooses the name, so record only known tool names in spans, metrics, and logs.
+    tool_name = name if handler else "unknown"
+    with tracer.start_as_current_span(f"execute_tool {tool_name}") as span:
         span.set_attributes({
             "gen_ai.operation.name": "execute_tool",
-            "gen_ai.tool.name": name,
+            "gen_ai.tool.name": tool_name,
             "gen_ai.tool.call.id": call_id,
             "gen_ai.tool.type": "function",
             "gen_ai.tool.description": _DESCRIPTIONS.get(name, ""),
@@ -203,7 +206,7 @@ def execute_tool(name: str, call_id: str, arguments: str) -> str:
         start = perf_counter()
         try:
             if handler is None:
-                raise ValueError(f"Unknown tool '{name}'")
+                raise ValueError("Unknown tool")
             result, outcome = handler(span, **json.loads(arguments or "{}"))
         except (ValueError, TypeError) as ex:  # bad JSON, unknown tool, or unexpected arguments
             span.record_exception(ex)
@@ -217,12 +220,12 @@ def execute_tool(name: str, call_id: str, arguments: str) -> str:
         if capture_message_content():
             span.set_attribute("gen_ai.tool.call.result", payload)
 
-        tool_invocations.add(1, {"gen_ai.tool.name": tool_tag, "support.tool.outcome": outcome})
-        tool_duration.record(elapsed, {"gen_ai.tool.name": tool_tag})
+        tool_invocations.add(1, {"gen_ai.tool.name": tool_name, "support.tool.outcome": outcome})
+        tool_duration.record(elapsed, {"gen_ai.tool.name": tool_name})
         logger.info(
-            "Tool %s completed: %s", name, outcome,
+            "Tool %s completed: %s", tool_name, outcome,
             extra={
-                "gen_ai.tool.name": name,
+                "gen_ai.tool.name": tool_name,
                 "gen_ai.tool.call.id": call_id,
                 "support.tool.outcome": outcome,
                 "support.tool.duration_ms": round(elapsed * 1000, 3),

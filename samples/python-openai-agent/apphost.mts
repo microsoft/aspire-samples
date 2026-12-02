@@ -44,7 +44,7 @@ const agent = await builder.addUvicornApp("ai-agent", "./agent", "main:app")
         prepareRequest: async () => ({
             methodName: "POST",
             contentType: "application/json",
-            content: JSON.stringify({ message: sampleQuestion, session_id: "dashboard-demo" }),
+            content: JSON.stringify({ message: sampleQuestion }),
         }),
     })
     .withHttpCommand("/sessions", "End all conversations", {
@@ -60,6 +60,8 @@ if (await executionContext.isRunMode()) {
     // Local dev only: record prompts, completions, and tool arguments on gen_ai spans
     // so the dashboard's GenAI visualizer can show them. Keep this off in production.
     await agent.withEnvironment("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "span_only");
+    // Local dev only: adds the /sessions endpoints that the "End all conversations" command calls.
+    await agent.withEnvironment("AGENT_ENABLE_SESSION_ADMIN", "true");
 }
 
 await builder.build().run();
