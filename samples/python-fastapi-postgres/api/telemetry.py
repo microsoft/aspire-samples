@@ -7,6 +7,7 @@ and OTLP exporters read them directly, so this module only wires providers toget
 
 import logging
 import os
+from urllib.parse import unquote_plus
 
 from fastapi import FastAPI
 from opentelemetry import _logs, metrics, trace
@@ -60,17 +61,28 @@ def configure_opentelemetry() -> None:
     console.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
     root.addHandler(console)
     root.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
-    # The pool's connection churn is noise next to the domain logs.
+    # The pool's connection churn is noise next to the domain logs, and FastAPI server spans already
+    # record every request, so skip uvicorn's per-request access log as well.
     logging.getLogger("psycopg.pool").setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
     # One CLIENT span per SQL statement (db.system=postgresql, db.statement with placeholders only).
     PsycopgInstrumentor().instrument()
 
 
+def _mask_search_term(span: trace.Span, scope: dict) -> None:
+    """`q` matches names, companies and emails, so server spans record it as `q=***` in url.query."""
+    parts = scope.get("query_string", b"").decode("utf-8", "replace").split("&")
+    masked = ["q=***" if unquote_plus(part.split("=", 1)[0]) == "q" else part for part in parts]
+    if masked != parts and span.is_recording():
+        span.set_attribute("url.query", "&".join(masked))
+
+
 def instrument_app(app: FastAPI) -> None:
     """Add server spans and http.server.* metrics for incoming requests."""
     # Skip the per-message ASGI receive/send spans so traces show only the request, domain and SQL spans.
-    FastAPIInstrumentor.instrument_app(app, excluded_urls="health", exclude_spans=["receive", "send"])
+    FastAPIInstrumentor.instrument_app(app, excluded_urls="health", exclude_spans=["receive", "send"],
+                                       server_request_hook=_mask_search_term)
 
 
 class CustomerMetrics:

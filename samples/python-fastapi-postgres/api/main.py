@@ -44,6 +44,9 @@ logger = logging.getLogger("contoso.customers")
 # Demo-only endpoints (seed, simulate) are enabled by the AppHost in run mode.
 DEMO_ENDPOINTS = os.getenv("ENABLE_DEMO_ENDPOINTS", "").strip().lower() in {"1", "true", "yes", "on"}
 
+# A fixed Scalar release, so the API reference page doesn't change underneath the sample.
+SCALAR_JS_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -177,12 +180,14 @@ def scalar_reference():
     reference = get_scalar_api_reference(
         openapi_url=app.openapi_url,
         title=SCALAR_TITLE,
+        scalar_js_url=SCALAR_JS_URL,
         theme=Theme.NONE,
         custom_css=SCALAR_CUSTOM_CSS,
         scalar_favicon_url=SCALAR_FAVICON_URL,
         layout=Layout.MODERN,
         default_open_all_tags=True,
         show_developer_tools="never",
+        telemetry=False,
     )
     # scalar-fastapi emits a bare <html> tag; add a language for accessibility.
     return HTMLResponse(reference.body.decode("utf-8").replace("<html>", '<html lang="en">', 1))
