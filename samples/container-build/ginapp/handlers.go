@@ -110,6 +110,12 @@ func (api *flagAPI) updateFlag(c *gin.Context) {
 		span.SetStatus(codes.Error, "invalid request body")
 		return
 	}
+	if patch == (FlagPatch{}) {
+		span.SetStatus(codes.Error, "empty patch")
+		writeProblem(c, http.StatusBadRequest,
+			"The patch doesn't change anything. Send at least one of description, enabled, defaultVariant, offVariant, rules, or rollout.", nil)
+		return
+	}
 	before, after, problems, err := api.store.Update(key, patch)
 	switch {
 	case errors.Is(err, ErrFlagNotFound):
@@ -216,7 +222,7 @@ func (api *flagAPI) evaluateFlags(c *gin.Context) {
 	setContextAttributes(span, request.Context)
 
 	start := time.Now()
-	var evaluations []Evaluation
+	evaluations := []Evaluation{}
 	if len(request.Flags) == 0 {
 		for _, flag := range api.store.List(nil) {
 			evaluations = append(evaluations, flag.Evaluate(request.Context))

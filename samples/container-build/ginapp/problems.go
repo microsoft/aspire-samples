@@ -15,6 +15,8 @@ import (
 
 const maxBodyBytes = 64 << 10
 
+var errTrailingData = errors.New("trailing data after the JSON value")
+
 // Problem is an RFC 9457 problem details response.
 type Problem struct {
 	Type     string              `json:"type"`
@@ -56,7 +58,7 @@ func writeProblem(c *gin.Context, status int, detail string, errs map[string][]s
 	c.AbortWithStatusJSON(status, problem)
 }
 
-// bindJSON strictly decodes a JSON body (unknown fields rejected) and writes a problem response on failure.
+// bindJSON strictly decodes a JSON body (a single value, unknown fields rejected) and writes a problem response on failure.
 func bindJSON(c *gin.Context, target any) bool {
 	if mediaType := c.ContentType(); mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
 		writeProblem(c, http.StatusUnsupportedMediaType, "Send the request body as application/json.", nil)
@@ -64,12 +66,18 @@ func bindJSON(c *gin.Context, target any) bool {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	err := decoder.Decode(target)
+	if err == nil {
+		err = expectEnd(decoder)
+	}
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		var typeErr *json.UnmarshalTypeError
 		switch {
 		case errors.As(err, &tooLarge):
 			writeProblem(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("The request body must be at most %d KB.", maxBodyBytes>>10), nil)
+		case errors.Is(err, errTrailingData):
+			writeProblem(c, http.StatusBadRequest, "The request body must contain a single JSON value, with nothing after it.", nil)
 		case errors.As(err, &typeErr):
 			writeProblem(c, http.StatusBadRequest, "The request body has a field of the wrong type.",
 				map[string][]string{typeErr.Field: {"Expected " + jsonTypeName(typeErr.Type.Kind()) + "."}})
@@ -85,6 +93,20 @@ func bindJSON(c *gin.Context, target any) bool {
 		return false
 	}
 	return true
+}
+
+// expectEnd reads the rest of the body: only whitespace may follow the JSON value, and the size limit covers all of it.
+func expectEnd(decoder *json.Decoder) error {
+	_, err := decoder.Token()
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.Is(err, io.EOF):
+		return nil
+	case errors.As(err, &tooLarge):
+		return err
+	default:
+		return errTrailingData
+	}
 }
 
 func jsonTypeName(kind reflect.Kind) string {
