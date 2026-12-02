@@ -8,11 +8,15 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
 
 namespace Api.Extensions;
 
 public static class ImageEndpoints
 {
+    // Sent by the AppHost's dashboard commands; see MapOperations.
+    public const string OperationHeader = "X-Lumina-Operation";
+
     private const string ThumbnailContentType = "image/jpeg";
 
     // Multipart framing adds a little overhead on top of the 10 MB photo limit.
@@ -208,7 +212,23 @@ public static class ImageEndpoints
     // Development-only operations behind the AppHost's dashboard commands.
     public static WebApplication MapOperations(this WebApplication app)
     {
-        var operations = app.MapGroup("/api/operations").WithTags("Operations");
+        var operations = app.MapGroup("/api/operations")
+            .WithTags("Operations")
+            .AddEndpointFilter(RequireOperationHeader)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                operation.Parameters ??= [];
+                operation.Parameters.Add(new OpenApiParameter
+                {
+                    Name = OperationHeader,
+                    In = ParameterLocation.Header,
+                    Required = true,
+                    Description = "Any value, for example `dashboard`. The Aspire dashboard commands send it.",
+                    Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                });
+                return Task.CompletedTask;
+            });
 
         operations.MapPost("/sample-photos", async (
                 PhotoIngestService ingest,
@@ -236,7 +256,7 @@ public static class ImageEndpoints
             })
             .WithName("UploadSamplePhotos")
             .WithSummary("Upload sample product photos")
-            .WithDescription("Development only. Runs the bundled studio product photos through the same upload pipeline as `POST /api/images`.");
+            .WithDescription($"Development only. Runs the bundled studio product photos through the same upload pipeline as `POST /api/images`. Requires the `{OperationHeader}` header.");
 
         operations.MapPost("/reprocess-thumbnails", async (
                 ImageDbContext db,
@@ -257,7 +277,7 @@ public static class ImageEndpoints
             })
             .WithName("ReprocessThumbnails")
             .WithSummary("Reprocess all thumbnails")
-            .WithDescription("Development only. Marks every photo as processing and re-publishes a thumbnail request for each, for example after changing the thumbnail size.");
+            .WithDescription($"Development only. Marks every photo as processing and re-publishes a thumbnail request for each, for example after changing the thumbnail size. Requires the `{OperationHeader}` header.");
 
         return app;
     }
@@ -266,6 +286,21 @@ public static class ImageEndpoints
         title: "Photo not found",
         detail: $"No photo exists with ID {id}.",
         statusCode: StatusCodes.Status404NotFound);
+
+    // HTML forms can't set custom headers, and browsers only send one cross-origin after a CORS preflight,
+    // which this API doesn't allow. Requiring the header keeps other web pages from triggering these operations.
+    private static async ValueTask<object?> RequireOperationHeader(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        if (string.IsNullOrWhiteSpace(context.HttpContext.Request.Headers[OperationHeader]))
+        {
+            return TypedResults.Problem(
+                title: "Missing operation header",
+                detail: $"Send the `{OperationHeader}` header. The Aspire dashboard commands send it for you.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        return await next(context);
+    }
 
     private static async Task<ProblemHttpResult?> ValidateAntiforgeryAsync(IAntiforgery antiforgery, HttpContext context)
     {

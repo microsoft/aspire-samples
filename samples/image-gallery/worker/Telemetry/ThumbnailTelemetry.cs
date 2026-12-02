@@ -12,8 +12,7 @@ public sealed class ThumbnailTelemetry
     private readonly Counter<long> _generated;
     private readonly Histogram<double> _duration;
     private readonly Counter<long> _failed;
-    private readonly UpDownCounter<long> _backlog;
-    private long _lastObservedDepth;
+    private readonly Gauge<long> _backlog;
 
     public ThumbnailTelemetry(IMeterFactory meterFactory)
     {
@@ -32,7 +31,8 @@ public sealed class ThumbnailTelemetry
             "lumina.thumbnails.failed", unit: "{thumbnail}",
             description: "Thumbnail attempts that failed (the message is retried up to 3 times).");
 
-        _backlog = meter.CreateUpDownCounter<long>(
+        // A gauge reports the last observed depth instead of a running sum, so concurrent workers don't inflate it.
+        _backlog = meter.CreateGauge<long>(
             "lumina.thumbnails.backlog", unit: "{message}",
             description: "Thumbnail requests waiting in the 'thumbnails' queue, as last observed by the worker.");
     }
@@ -46,13 +46,5 @@ public sealed class ThumbnailTelemetry
 
     public void Failed(string errorType) => _failed.Add(1, new KeyValuePair<string, object?>("error.type", errorType));
 
-    // Track queue depth as deltas so the up-down counter's running sum equals the latest observation.
-    public void QueueDepthObserved(long depth)
-    {
-        var delta = depth - Interlocked.Exchange(ref _lastObservedDepth, depth);
-        if (delta != 0)
-        {
-            _backlog.Add(delta);
-        }
-    }
+    public void QueueDepthObserved(long depth) => _backlog.Record(depth);
 }

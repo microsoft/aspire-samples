@@ -84,6 +84,7 @@ No Azure resources required - uses Azurite emulator and SQL Server container. Op
 - **frontend** links to the **Catalog photo studio**. **api** links to **API reference (Scalar)** and **OpenAPI JSON**. **storage** (Azurite) and **sql** (SQL Server) run as local containers.
 - **Upload sample photos** (highlighted on the `api` row) calls the development-only `POST /api/operations/sample-photos`. It runs eight bundled product photos through the same pipeline as a browser upload and returns `{"uploaded":8,"photos":[...]}`.
 - **Reprocess all thumbnails** asks for confirmation, then calls `POST /api/operations/reprocess-thumbnails`. It marks every photo as processing, re-queues a thumbnail request for each one, and returns `{"queued":8}`. Run it a few times to populate the worker's metrics.
+- Both commands add an `X-Lumina-Operation` header in `PrepareRequest`. The operations return `400` without it, so another web page can't trigger them with a plain form post. To call them from Scalar or curl, set the header to any value.
 
 ### Traces
 
@@ -111,7 +112,7 @@ Open the `api: POST /api/images/` trace to follow a single upload end to end:
 | `Lumina.ThumbnailWorker` | `lumina.thumbnails.generated` | Thumbnails generated, by `lumina.photo.format` |
 | `Lumina.ThumbnailWorker` | `lumina.thumbnail.duration` | Histogram of the time to download, resize, encode and save a thumbnail and update SQL, in seconds |
 | `Lumina.ThumbnailWorker` | `lumina.thumbnails.failed` | Failed thumbnail attempts, by `error.type` |
-| `Lumina.ThumbnailWorker` | `lumina.thumbnails.backlog` | Up-down counter of messages waiting in the `thumbnails` queue, as last observed by the worker |
+| `Lumina.ThumbnailWorker` | `lumina.thumbnails.backlog` | Gauge of messages waiting in the `thumbnails` queue, as last observed by the worker |
 
 Metric tags are bounded (formats, sources, triggers, reasons and error types). Photo IDs and file names only appear on spans and logs.
 
@@ -135,8 +136,8 @@ Open **API reference (Scalar)** on the `api` resource (served at `/scalar` in De
 | `GET` | `/api/images/{id}/thumbnail` | Download the 300×300 catalog thumbnail (`404` until it's ready) |
 | `DELETE` | `/api/images/{id}` | Delete the photo, its thumbnail and its record |
 | `GET` | `/api/antiforgery` | Get the antiforgery token required by uploads and deletes |
-| `POST` | `/api/operations/sample-photos` | Development only: upload the bundled sample photos |
-| `POST` | `/api/operations/reprocess-thumbnails` | Development only: re-queue every thumbnail |
+| `POST` | `/api/operations/sample-photos` | Development only: upload the bundled sample photos (requires the `X-Lumina-Operation` header) |
+| `POST` | `/api/operations/reprocess-thumbnails` | Development only: re-queue every thumbnail (requires the `X-Lumina-Operation` header) |
 
 ## Deploying to Azure
 
@@ -159,7 +160,7 @@ aspire deploy   # Deploy to Azure Container Apps
 - ✅ **Input Validation**: 10 MB file size limit (larger requests get a `413` problem details response), extension allowlist (.jpg, .jpeg, .png, .gif, .webp), and server-side image byte validation before saving or queueing uploads ([file upload security](https://learn.microsoft.com/aspnet/core/mvc/models/file-uploads))
 - ✅ **Filename Sanitization**: Path traversal prevention, 255 char limit
 - ✅ **Resource Limits**: Pagination (max 100 items), retry limits (3 attempts), size checks (20 MB max)
-- ✅ **Development-only Operations**: Scalar, the OpenAPI document, and the dashboard command endpoints under `/api/operations` are only mapped in Development
+- ✅ **Development-only Operations**: Scalar, the OpenAPI document, and the dashboard command endpoints under `/api/operations` are only mapped in Development; the operations also require an `X-Lumina-Operation` header, which the dashboard commands send and a cross-site form post can't
 
 **Not Implemented (Required for Production):**
 - ❌ **Authentication & Authorization**: Endpoints are public - anyone can upload/delete
@@ -288,6 +289,7 @@ api.WithHttpCommand("/api/operations/sample-photos", "Upload sample photos", com
 {
     IconName = "ImageAdd",
     IsHighlighted = true,
+    PrepareRequest = SendOperationHeader, // adds the X-Lumina-Operation header the API requires
     ResultMode = HttpCommandResultMode.Json
 });
 ```

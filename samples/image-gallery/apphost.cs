@@ -53,6 +53,7 @@ var api = builder.AddDotnetProject("api", "./api/api.csproj")
         Description = "Uploads eight studio product photos through the full pipeline: Blob Storage, SQL, the thumbnails queue and the worker.",
         IconName = "ImageAdd",
         IsHighlighted = true,
+        PrepareRequest = SendOperationHeader,
         ResultMode = HttpCommandResultMode.Json
     })
     .WithHttpCommand("/api/operations/reprocess-thumbnails", "Reprocess all thumbnails", commandName: "reprocess-thumbnails", commandOptions: new()
@@ -60,6 +61,7 @@ var api = builder.AddDotnetProject("api", "./api/api.csproj")
         Description = "Marks every photo as processing and re-queues a thumbnail request for each one.",
         ConfirmationMessage = "Regenerate thumbnails for every photo in the catalog?",
         IconName = "ArrowSync",
+        PrepareRequest = SendOperationHeader,
         ResultMode = HttpCommandResultMode.Json
     })
     .PublishAsAzureContainerApp((infra, app) =>
@@ -121,3 +123,10 @@ var frontend = builder.AddViteApp("frontend", "./frontend")
 api.PublishWithContainerFiles(frontend, "wwwroot");
 
 builder.Build().Run();
+
+// The API only runs /api/operations requests that carry this header, which a cross-site form post can't send.
+static Task SendOperationHeader(HttpCommandRequestContext context)
+{
+    context.Request.Headers.Add("X-Lumina-Operation", "dashboard");
+    return Task.CompletedTask;
+}

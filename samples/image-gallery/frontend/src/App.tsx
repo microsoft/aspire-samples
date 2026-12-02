@@ -108,6 +108,7 @@ function App() {
   const fetchAntiforgeryToken = async () => {
     try {
       const response = await fetch('/api/antiforgery')
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const data = await response.json()
       setAntiforgeryToken(data.token)
     } catch (error) {
@@ -123,11 +124,15 @@ function App() {
     return () => clearInterval(interval)
   }, [images])
 
+  // Keep the last good list when a request fails (for example a problem details response
+  // while SQL is unavailable); the next poll retries.
   const fetchImages = async () => {
     try {
       const response = await fetch('/api/images')
-      const data = await response.json()
-      setImages(data)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const data: unknown = await response.json()
+      if (!Array.isArray(data)) throw new Error('Expected an array of photos')
+      setImages(data as Image[])
     } catch (error) {
       console.error('Failed to fetch images:', error)
     }
@@ -233,12 +238,16 @@ function App() {
     }
 
     try {
-      await fetch(`/api/images/${id}`, {
+      const response = await fetch(`/api/images/${id}`, {
         method: 'DELETE',
         headers: {
           'RequestVerificationToken': antiforgeryToken
         }
       })
+      if (!response.ok && response.status !== 404) {
+        setErrorMessage(await problemMessage(await response.text(), 'Delete failed. Please try again.'))
+        return
+      }
       if (selectedImage?.id === id) {
         setSelectedImage(null)
       }
