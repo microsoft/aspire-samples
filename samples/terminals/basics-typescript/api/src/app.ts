@@ -16,11 +16,16 @@ export interface NotesDatabase {
 }
 
 export interface AppOptions {
-    /** Maps POST /dev/notes/seed, the endpoint behind the "Seed sample notes" dashboard command. */
+    /**
+     * Maps the API reference (`/scalar`, `/openapi.json`) and POST /dev/notes/seed, the endpoint behind the
+     * "Seed sample notes" dashboard command.
+     */
     demoEndpoints?: boolean;
     /** Defaults to the shared pino logger, which the OpenTelemetry pino instrumentation bridges to OTLP. */
     logger?: Logger;
 }
+
+const SCALAR_BUNDLE = 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/esm.js';
 
 const PROBLEM_TYPES: Record<number, string> = {
     400: 'https://tools.ietf.org/html/rfc9110#section-15.5.1',
@@ -88,22 +93,27 @@ const sortedNotes = (notes: Record<string, string>) => Object.keys(notes).sort()
 
 export function createApp(redis: NotesDatabase, { demoEndpoints = false, logger = defaultLogger }: AppOptions = {}) {
     const app = express();
-    const openApiDocument = createOpenApiDocument({ demoEndpoints });
     app.disable('x-powered-by');
     app.use(express.json({ limit: '10kb' }));
     app.get('/health', async (_request, response) => {
         await query(redis.ping());
         response.json({ status: 'healthy' });
     });
-    app.get('/openapi.json', (_request, response) => {
-        response.json(openApiDocument);
-    });
-    app.use('/scalar', apiReference({
-        content: openApiDocument,
-        theme: 'purple',
-        _integration: 'express',
-        metaData: { title: 'Terminal Notes API reference' },
-    }));
+    if (demoEndpoints) {
+        const openApiDocument = createOpenApiDocument();
+        app.get('/openapi.json', (_request, response) => {
+            response.json(openApiDocument);
+        });
+        app.use('/scalar', apiReference({
+            content: openApiDocument,
+            theme: 'purple',
+            _integration: 'express',
+            metaData: { title: 'Terminal Notes API reference' },
+            // Load a fixed Scalar release from jsDelivr rather than whatever is newest.
+            bundle: SCALAR_BUNDLE,
+            telemetry: false,
+        }));
+    }
     app.param('id', (request, response, next, id: string) => {
         if (!ID_PATTERN.test(id)) {
             const operation = request.method === 'PUT' ? 'write' : request.method === 'DELETE' ? 'delete' : 'read';

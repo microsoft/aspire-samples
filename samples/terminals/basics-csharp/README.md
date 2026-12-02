@@ -157,4 +157,13 @@ The focused tests cover the API contract, the seed endpoint, and the generated O
 
 If **REPL** is missing, check `aspire --version` and restart with the matching CLI. If Slumber is waiting, inspect `api` and `redis` health first. If requests cannot connect, verify that `BASE_URL` is populated by the AppHost; do not replace it with `localhost` (which means the Slumber container itself). Changes to the Dockerfile or saved collection require rebuilding/restarting the sample.
 
-Keep the dashboard private to trusted users: its Redis REPL grants authenticated datastore access. The unauthenticated HTTP notes API allows anyone who can reach it to read, replace, and delete every demo note. Use only disposable, non-sensitive data; this is a local demonstration, not production.
+## Security considerations
+
+This is a local demonstration, not a production deployment. Known limitations:
+
+- **No authentication on the notes API.** Anyone who can reach its port can list, replace, and delete every note. Before deploying, add authentication and authorization, serve it over HTTPS, and keep Redis on a private network.
+- **Development-only endpoints are unauthenticated.** Scalar, the OpenAPI document, and `POST /dev/notes/seed` (behind **Seed sample notes**) are mapped only in the Development environment, which is how the AppHost runs the API. The seed endpoint takes no body, so any web page open in the same browser could trigger it with a plain cross-site `POST`; it only rewrites the five fixed sample notes. Don't run the API in Development outside local development.
+- **Dashboard access is powerful.** The Redis **REPL** is an authenticated `redis-cli`, and Slumber's terminal (including its Vim editor) can run shell commands inside the Slumber container as a non-root user. Keep the dashboard private to trusted users.
+- **The optional `http` profile is unencrypted.** [`apphost.run.json`](./apphost.run.json)'s `http` profile serves the dashboard, telemetry, and resource-service endpoints without TLS. Use it only on loopback; don't expose or forward those ports.
+- **Note IDs appear in telemetry.** IDs are recorded on spans and in log messages; note text is not. Don't use sensitive values as note IDs.
+- **Plain HTTP and disposable data.** Slumber calls the API over HTTP on the local container connection, and Redis has no persistent volume. Use only disposable, non-sensitive notes, and use HTTPS before sending real data.

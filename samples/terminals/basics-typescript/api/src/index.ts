@@ -16,7 +16,7 @@ const redis = createClient({
 });
 redis.on('error', error => logger.error({ err: error }, 'Redis connection error'));
 await redis.connect();
-// The AppHost enables the seed endpoint (and its dashboard command) in run mode only.
+// The AppHost enables the API reference and the seed endpoint (with its dashboard command) in run mode only.
 const demoEndpoints = process.env.ENABLE_DEMO_ENDPOINTS === 'true';
 const server = createApp(redis, { demoEndpoints }).listen(port, '0.0.0.0', () => {
     logger.info({ port, demoEndpoints }, `Notes API listening on port ${port}`);

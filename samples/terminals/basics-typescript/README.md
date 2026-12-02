@@ -40,7 +40,7 @@ const api = await builder.addNodeApp('api', './api', 'src/index.ts')
     .withReference(redis)
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
     .waitFor(redis);
-// Plus "API reference (Scalar)" / "OpenAPI JSON" links and, in run mode, a "Seed sample notes" command.
+// Plus, in run mode, "API reference (Scalar)" / "OpenAPI JSON" links and a "Seed sample notes" command.
 
 await builder.addDockerfile('slumber', './slumber')
     .withEnvironment('BASE_URL', api.getEndpoint('http'))
@@ -82,7 +82,7 @@ Vim is configured as the default editor. In Vim, press **i** to edit, then **Esc
 
 - **slumber** runs the REST client as an interactive terminal; **redis** has the **REPL** action.
 - On **api**, run **Seed sample notes**. It writes five team notes (`standup`, `release-checklist`, `oncall-handoff`, `design-review` and `retro-actions`) and returns a JSON summary such as `{"created":5,"replaced":0,"notes":[...]}`, so **02 - List notes** in Slumber has something to show. The `welcome` note used by the walkthrough is left alone. The AppHost adds the command, and sets `ENABLE_DEMO_ENDPOINTS` to map `POST /dev/notes/seed`, in run mode only.
-- **api** also links **API reference (Scalar)** and **OpenAPI JSON**.
+- In run mode, **api** also links **API reference (Scalar)** and **OpenAPI JSON**; the same `ENABLE_DEMO_ENDPOINTS` setting maps `/scalar` and `/openapi.json`.
 
 ### Traces
 
@@ -123,7 +123,7 @@ Note IDs never become metric tags. Because REPL edits bypass the API, `notes.sto
 ![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/413/415/503 responses and a 400 validation problem example (light theme)](./images/basics-typescript-scalar-light.png#gh-light-mode-only)
 ![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/413/415/503 responses and a 400 validation problem example (dark theme)](./images/basics-typescript-scalar-dark.png#gh-dark-mode-only)
 
-[`api/src/openapi.ts`](./api/src/openapi.ts) is a hand-written OpenAPI 3.1 document, served at `/openapi.json` and rendered by `@scalar/express-api-reference` at `/scalar`.
+[`api/src/openapi.ts`](./api/src/openapi.ts) is a hand-written OpenAPI 3.1 document, served at `/openapi.json` and rendered by `@scalar/express-api-reference` at `/scalar` in run mode. The page loads a fixed `@scalar/api-reference` release from jsDelivr.
 
 | Method | Route | Description |
 | --- | --- | --- |
@@ -161,4 +161,14 @@ The focused tests cover the API contract, the seed endpoint, and the OpenAPI doc
 
 If **REPL** is missing, check `aspire --version` and restart with the matching CLI. If Slumber is waiting, inspect `api` and `redis` health first. If requests cannot connect, verify that `BASE_URL` is populated by the AppHost; do not replace it with `localhost` (which means the Slumber container itself). Changes to the Dockerfile or saved collection require rebuilding/restarting the sample.
 
-Keep the dashboard private to trusted users: its Redis REPL grants authenticated datastore access. The unauthenticated HTTP notes API allows anyone who can reach it to read, replace, and delete every demo note. Use only disposable, non-sensitive data; this is a local demonstration, not production.
+## Security considerations
+
+This is a local demonstration, not a production deployment. Known limitations:
+
+- **No authentication on the notes API.** Anyone who can reach its port can list, replace, and delete every note. Before deploying, add authentication and authorization, serve it over HTTPS, and keep Redis on a private network.
+- **The API listens on all interfaces.** `index.ts` binds `0.0.0.0` so it also works inside a container; on a developer machine, other hosts on the network can reach it unless a firewall blocks the port. Bind to `127.0.0.1` or firewall the port when you run it on a shared network.
+- **Seed sample notes is unauthenticated.** `POST /dev/notes/seed` exists only when `ENABLE_DEMO_ENDPOINTS` is `true`, which the AppHost sets in run mode. It takes no body, so any web page open in the same browser could trigger it with a plain cross-site `POST`; it only rewrites the five fixed sample notes. Don't set `ENABLE_DEMO_ENDPOINTS` outside local development.
+- **The API reference depends on a CDN.** `/scalar` and `/openapi.json` also exist only in run mode. The Scalar page loads a version-pinned script from jsDelivr, so it needs internet access and trusts that CDN; self-host the script if you need the page elsewhere.
+- **Dashboard access is powerful.** The Redis **REPL** is an authenticated `redis-cli`, and Slumber's terminal (including its Vim editor) can run shell commands inside the Slumber container as a non-root user. Keep the dashboard private to trusted users.
+- **Note IDs appear in telemetry.** IDs are recorded on spans, in log messages, and in the Redis span text (`HSET notes <id>`); note text is not. Don't use sensitive values as note IDs.
+- **Plain HTTP and disposable data.** Slumber calls the API over HTTP on the local container connection, and Redis has no persistent volume. Use only disposable, non-sensitive notes, and use HTTPS before sending real data.

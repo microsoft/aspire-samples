@@ -82,4 +82,14 @@ dotnet test ../basics-csharp/tests/Notes.Tests.csproj
 aspire stop --apphost apphost.cs
 ```
 
-This sample uses an unauthenticated HTTP API and disposable Redis data. Keep its endpoints and dashboard private to trusted users; the Redis REPL grants authenticated database access. Use only non-sensitive demo notes. Stopping this AppHost does not stop a separately running basic sample.
+Stopping this AppHost does not stop a separately running basic sample.
+
+## Security considerations
+
+This is a local demonstration, not a production deployment. Known limitations:
+
+- **No authentication on the reused notes API.** Anyone who can reach its port can list, replace, and delete every note. Before deploying, add authentication and authorization, serve it over HTTPS, and keep Redis on a private network.
+- **Development-only endpoints are unauthenticated.** The reused API maps Scalar, the OpenAPI document, and `POST /dev/notes/seed` in the Development environment, which is how this AppHost runs it (this AppHost adds no seed command, but the endpoint still exists). The seed endpoint takes no body, so any web page open in the same browser could trigger it with a plain cross-site `POST`; it only rewrites five fixed sample notes. Don't run the API in Development outside local development.
+- **Dashboard access is powerful.** Anyone with dashboard access can run **Run terminal walkthrough**, which restarts Slumber and resets the reserved `automation` note; the non-interactive CLI invocation skips the confirmation. The Redis **REPL** is an authenticated `redis-cli`, and Slumber's terminal can run shell commands inside its container as a non-root user. Keep the dashboard private to trusted users.
+- **Note IDs appear in telemetry.** IDs such as `automation` are recorded on spans and in log messages; note text is not. Don't use sensitive values as note IDs.
+- **Plain HTTP and disposable data.** Slumber calls the API over HTTP on the local container connection, and Redis has no persistent volume. Use only disposable, non-sensitive notes, and use HTTPS before sending real data.

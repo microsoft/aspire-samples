@@ -27,14 +27,14 @@ const api = await builder.addNodeApp('api', './api', 'src/index.ts')
     });
 
 const apiEndpoint = await api.getEndpoint('http');
-await api
-    .withUrl(refExpr`${apiEndpoint}/scalar`, { displayText: 'API reference (Scalar)' })
-    .withUrl(refExpr`${apiEndpoint}/openapi.json`, { displayText: 'OpenAPI JSON' });
 
 if (isRunMode) {
-    // A run-mode-only endpoint plus a dashboard button that writes realistic notes for Slumber's List notes request.
+    // Run-mode-only API reference links, plus an endpoint and dashboard button that write realistic notes for
+    // Slumber's List notes request. ENABLE_DEMO_ENDPOINTS maps /scalar, /openapi.json and /dev/notes/seed.
     await api
         .withEnvironment('ENABLE_DEMO_ENDPOINTS', 'true')
+        .withUrl(refExpr`${apiEndpoint}/scalar`, { displayText: 'API reference (Scalar)' })
+        .withUrl(refExpr`${apiEndpoint}/openapi.json`, { displayText: 'OpenAPI JSON' })
         .withHttpCommand('/dev/notes/seed', 'Seed sample notes', {
             commandName: 'seed-notes',
             description: 'POST /dev/notes/seed: writes five team notes for Slumber\'s List notes request. The welcome note is left alone.',

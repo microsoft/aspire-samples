@@ -126,16 +126,24 @@ test('seed writes sample notes and leaves the welcome note alone', async () => {
     }
 });
 
-test('the seed endpoint and its OpenAPI operation exist only when enabled', async () => {
+test('the API reference and seed endpoint exist only when demo endpoints are enabled', async () => {
     for (const demoEndpoints of [false, true]) {
         const app = await fixture({ demoEndpoints });
         try {
-            const document = await (await app.request('/openapi.json')).json();
-            assert.deepEqual(Object.keys(document.paths['/notes/{id}']), ['parameters', 'get', 'put', 'delete']);
-            assert.equal('/dev/notes/seed' in document.paths, demoEndpoints);
-            const seed = await app.request('/dev/notes/seed', { method: 'POST' });
-            assert.equal(seed.status, demoEndpoints ? 200 : 404);
-            if (!demoEndpoints) {
+            const [document, reference, seed] = [
+                await app.request('/openapi.json'),
+                await app.request('/scalar'),
+                await app.request('/dev/notes/seed', { method: 'POST' }),
+            ];
+            for (const response of [document, reference, seed]) {
+                assert.equal(response.status, demoEndpoints ? 200 : 404);
+            }
+            if (demoEndpoints) {
+                const { paths } = await document.json();
+                assert.deepEqual(Object.keys(paths['/notes/{id}']), ['parameters', 'get', 'put', 'delete']);
+                assert.ok('/dev/notes/seed' in paths);
+                assert.match(await reference.text(), /@scalar\/api-reference@\d+\.\d+\.\d+\/esm\.js/);
+            } else {
                 assert.match(seed.headers.get('content-type')!, /application\/problem\+json/);
                 assert.equal((await seed.json()).instance, '/dev/notes/seed');
             }

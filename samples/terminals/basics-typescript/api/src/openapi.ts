@@ -1,6 +1,6 @@
 /**
  * OpenAPI 3.1 description of the notes API, served raw at `/openapi.json` and rendered by Scalar
- * at `/scalar`. Keep it in sync with the routes in app.ts.
+ * at `/scalar` when demo endpoints are on (run mode). Keep it in sync with the routes in app.ts.
  */
 import { ID_RULE, SAMPLE_NOTES, TEXT_RULE } from './rules.ts';
 
@@ -58,7 +58,7 @@ const unavailable = {
 
 const welcome = { id: 'welcome', text: 'Edited from Redis' };
 
-export function createOpenApiDocument({ demoEndpoints }: { demoEndpoints: boolean }) {
+export function createOpenApiDocument() {
     return {
         openapi: '3.1.0',
         info: {
@@ -74,7 +74,7 @@ export function createOpenApiDocument({ demoEndpoints }: { demoEndpoints: boolea
         servers: [{ url: '/', description: 'This API instance' }],
         tags: [
             { name: 'Notes', description: 'Create, read, replace and delete notes stored in Redis.' },
-            ...(demoEndpoints ? [{ name: 'Demo', description: 'Run-mode operations behind the Aspire dashboard commands.' }] : []),
+            { name: 'Demo', description: 'Run-mode operations behind the Aspire dashboard commands.' },
         ],
         paths: {
             '/notes': {
@@ -146,23 +146,21 @@ export function createOpenApiDocument({ demoEndpoints }: { demoEndpoints: boolea
                     },
                 },
             },
-            ...(demoEndpoints && {
-                '/dev/notes/seed': {
-                    post: {
-                        operationId: 'seedNotes',
-                        tags: ['Demo'],
-                        summary: 'Seed sample notes',
-                        description: `Run mode only. Writes ${SAMPLE_NOTES.length} realistic team notes (or restores their text) and returns every stored note. The \`welcome\` note used by the walkthrough is left alone. Backs the **Seed sample notes** dashboard command.`,
-                        responses: {
-                            200: {
-                                description: 'The sample notes were written.',
-                                content: json(ref('SeedResult'), { created: 4, replaced: 1, notes: [SAMPLE_NOTES[3], welcome] }),
-                            },
-                            503: unavailable,
+            '/dev/notes/seed': {
+                post: {
+                    operationId: 'seedNotes',
+                    tags: ['Demo'],
+                    summary: 'Seed sample notes',
+                    description: `Run mode only. Writes ${SAMPLE_NOTES.length} realistic team notes (or restores their text) and returns every stored note. The \`welcome\` note used by the walkthrough is left alone. Backs the **Seed sample notes** dashboard command.`,
+                    responses: {
+                        200: {
+                            description: 'The sample notes were written.',
+                            content: json(ref('SeedResult'), { created: 4, replaced: 1, notes: [SAMPLE_NOTES[3], welcome] }),
                         },
+                        503: unavailable,
                     },
                 },
-            }),
+            },
         },
         components: {
             schemas: {

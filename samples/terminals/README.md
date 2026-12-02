@@ -31,4 +31,12 @@ Packages restore from NuGet.org once published, without staging feeds or sample-
 The terminal APIs remain experimental in Aspire 17.0.0, but terminal CLI commands no longer require a feature flag.
 When updating, align the CLI and package versions across the repository and repeat the interactive walkthroughs.
 
-These are local-development examples, not deployment samples. Only give trusted users dashboard access: the Redis and SQL REPLs grant database access. Data is disposable, and the HTTP APIs deliberately have no application authentication.
+## Security considerations
+
+These are local-development examples, not deployment samples. Each sample's README lists its own limitations; across the collection:
+
+- **The HTTP APIs have no authentication.** Anyone who can reach the notes APIs or rqlite's HTTP API can read, change, or delete the data. Before deploying anything like them, add authentication and authorization, use HTTPS, and keep the databases on a private network.
+- **Dashboard access is powerful.** The Redis and SQL REPLs grant database access, Slumber's terminal can run shell commands inside its container, and the automation command restarts Slumber and resets its reserved note. Keep the dashboard private to trusted users.
+- **Demo endpoints are unauthenticated and local only.** The **Seed sample notes** endpoint, Scalar, and the OpenAPI documents exist only in run mode (Development for the C# API). The seed endpoint takes no body, so a web page open in the same browser could trigger it with a cross-site `POST`. The TypeScript API reference loads a version-pinned Scalar script from jsDelivr. Don't enable these outside local development.
+- **The TypeScript API listens on all interfaces,** so other hosts on the network can reach it unless a firewall blocks its port.
+- **Telemetry and data.** Note IDs appear on spans and in logs (note text doesn't), Slumber reaches the APIs over plain HTTP on the local container connection, and no sample uses a persistent volume. Use only disposable, non-sensitive data.
