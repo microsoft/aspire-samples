@@ -122,7 +122,7 @@ public static class CheckoutApi
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        routes.MapPost("/carts/{cartId:guid}/checkout", async Task<Results<Created<OrderConfirmation>, ProblemHttpResult>> (
+        routes.MapPost("/carts/{cartId:guid}/checkout", async Task<Results<Created<OrderConfirmation>, ProblemHttpResult, ValidationProblem>> (
                 [Description("The cart ID.")] Guid cartId,
                 CheckoutRequest request,
                 ClaimsPrincipal user,
@@ -130,6 +130,21 @@ public static class CheckoutApi
                 CheckoutService checkout,
                 CancellationToken cancellationToken) =>
             {
+                // Enum binding also accepts numbers and comma-separated names, which can produce values outside the enum
+                var errors = new Dictionary<string, string[]>();
+                if (!Enum.IsDefined(request.PaymentMethod))
+                {
+                    errors["paymentMethod"] = ["'paymentMethod' must be 'card', 'paypal', or 'apple_pay'."];
+                }
+                if (!Enum.IsDefined(request.ShippingMethod))
+                {
+                    errors["shippingMethod"] = ["'shippingMethod' must be 'standard' or 'express'."];
+                }
+                if (errors.Count > 0)
+                {
+                    return TypedResults.ValidationProblem(errors, title: "Invalid checkout options");
+                }
+
                 if (!store.TryGet(cartId, out var cart))
                 {
                     return CartNotFound(cartId);
@@ -162,7 +177,7 @@ public static class CheckoutApi
                 While a cart is being checked out, another checkout, change, or abandon of the same cart returns `409`.
                 """)
             .RequireAuthorization()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status404NotFound)

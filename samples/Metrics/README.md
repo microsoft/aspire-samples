@@ -71,7 +71,7 @@ For more information about using Grafana dashboards, see the [Grafana documentat
 | `POST` | `/api/carts/{cartId}/checkout` | Place an order (requires a bearer token from `POST /api/login`) |
 | `GET` | `/api/orders/overview` | Totals since the service started and the latest checkouts |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for an invalid quantity, `402` for a declined payment, `404` for an unknown cart or product, and `409` for checking out an empty cart or touching a cart while it's being checked out. The ASP.NET Core Identity endpoints (`/api/login` and others) are listed under **Account**.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for an invalid quantity or an unknown payment or shipping method, `402` for a declined payment, `404` for an unknown cart or product, and `409` for checking out an empty cart or touching a cart while it's being checked out. The ASP.NET Core Identity endpoints (`/api/login` and others) are listed under **Account**.
 
 ### Traces
 

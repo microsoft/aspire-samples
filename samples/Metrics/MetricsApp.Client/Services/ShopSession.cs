@@ -5,6 +5,9 @@ public sealed class ShopSession(CheckoutClient client)
 {
     public const int MaxQuantity = 10;
 
+    // Cart changes and checkout run one at a time, so fast clicks can't create a second cart or apply a stale quantity
+    private readonly SemaphoreSlim _cartLock = new(1, 1);
+
     public List<Product>? Products { get; private set; }
 
     public Cart? Cart { get; private set; }
@@ -37,15 +40,24 @@ public sealed class ShopSession(CheckoutClient client)
 
     public int QuantityOf(string sku) => Cart?.Items.FirstOrDefault(i => i.Sku == sku)?.Quantity ?? 0;
 
-    public Task AddAsync(Product product) => SetQuantityAsync(product.Sku, Math.Min(QuantityOf(product.Sku) + 1, MaxQuantity));
+    public Task AddAsync(Product product) => ChangeQuantityAsync(product.Sku, 1);
 
-    public async Task SetQuantityAsync(string sku, int quantity)
+    /// <summary>Changes a product's quantity by <paramref name="delta"/> units, starting from the cart's latest quantity.</summary>
+    public async Task ChangeQuantityAsync(string sku, int delta)
     {
-        Error = null;
-        LastOrder = null;
-
+        await _cartLock.WaitAsync();
         try
         {
+            var current = QuantityOf(sku);
+            var quantity = Math.Clamp(current + delta, 0, MaxQuantity);
+            if (quantity == current)
+            {
+                return;
+            }
+
+            Error = null;
+            LastOrder = null;
+
             Cart ??= await client.CreateCartAsync();
 
             // The cart is gone if the service restarted; start a new one
@@ -62,24 +74,30 @@ public sealed class ShopSession(CheckoutClient client)
         {
             Error = $"Couldn't update the cart: {ex.Message}";
         }
+        finally
+        {
+            _cartLock.Release();
+        }
 
         Changed?.Invoke();
     }
 
     public async Task PlaceOrderAsync()
     {
-        if (Cart is not { ItemCount: > 0 })
-        {
-            return;
-        }
-
         IsPlacingOrder = true;
         Error = null;
         Changed?.Invoke();
 
+        // Waits for pending cart changes, so the order includes them
+        await _cartLock.WaitAsync();
         try
         {
-            var (order, error) = await client.CheckoutAsync(Cart.Id, PaymentMethod, ShippingMethod);
+            if (Cart is not { ItemCount: > 0 } cart)
+            {
+                return;
+            }
+
+            var (order, error) = await client.CheckoutAsync(cart.Id, PaymentMethod, ShippingMethod);
             if (order is not null)
             {
                 LastOrder = order;
@@ -96,6 +114,7 @@ public sealed class ShopSession(CheckoutClient client)
         }
         finally
         {
+            _cartLock.Release();
             IsPlacingOrder = false;
             Changed?.Invoke();
         }

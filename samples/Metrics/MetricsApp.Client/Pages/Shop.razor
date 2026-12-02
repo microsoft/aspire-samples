@@ -111,10 +111,10 @@
                                 <span class="line__unit">@Labels.Money(line.UnitPrice) each</span>
                             </span>
                             <span class="stepper" role="group" aria-label="@($"Quantity of {line.Name}")">
-                                <button class="stepper__btn" @onclick="() => Session.SetQuantityAsync(line.Sku, line.Quantity - 1)"
+                                <button class="stepper__btn" @onclick="() => Session.ChangeQuantityAsync(line.Sku, -1)"
                                         disabled="@Session.IsPlacingOrder" aria-label="@($"Remove one {line.Name}")">−</button>
                                 <span class="stepper__value">@line.Quantity</span>
-                                <button class="stepper__btn" @onclick="() => Session.SetQuantityAsync(line.Sku, line.Quantity + 1)"
+                                <button class="stepper__btn" @onclick="() => Session.ChangeQuantityAsync(line.Sku, 1)"
                                         disabled="@(line.Quantity >= ShopSession.MaxQuantity || Session.IsPlacingOrder)" aria-label="@($"Add one {line.Name}")">+</button>
                             </span>
                             <span class="line__total">@Labels.Money(line.LineTotal)</span>
