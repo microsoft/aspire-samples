@@ -96,6 +96,8 @@ async def seed_sample_customers() -> DemoResult:
 
     with tracer.start_as_current_span("customers.seed") as span:
         async with connection() as conn, conn.transaction():
+            # Lock first so concurrent writes (and a second seed) wait, and the replaced counts stay exact.
+            await conn.execute("LOCK TABLE customers IN ACCESS EXCLUSIVE MODE")
             cur = await conn.execute("SELECT status, count(*) AS customers FROM customers GROUP BY status")
             replaced = await cur.fetchall()
             await conn.execute("TRUNCATE customers RESTART IDENTITY")

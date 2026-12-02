@@ -10,12 +10,13 @@ from telemetry import configure_opentelemetry, instrument_app, tracer
 configure_opentelemetry()
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response, status
+from fastapi import FastAPI, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from psycopg_pool import PoolTimeout
 from scalar_fastapi import Layout, Theme, get_scalar_api_reference
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import customers
 import database
@@ -115,7 +116,8 @@ UNAVAILABLE = {
 
 # --- Problem details ---------------------------------------------------------------
 
-def _problem(request: Request, status_code: int, detail: Optional[str], **extra) -> JSONResponse:
+def _problem(request: Request, status_code: int, detail: Optional[str], headers: Optional[dict] = None,
+             **extra) -> JSONResponse:
     body = {
         "type": "about:blank",
         "title": HTTPStatus(status_code).phrase,
@@ -124,7 +126,7 @@ def _problem(request: Request, status_code: int, detail: Optional[str], **extra)
         "instance": request.url.path,
         **extra,
     }
-    return JSONResponse(body, status_code=status_code, media_type="application/problem+json")
+    return JSONResponse(body, status_code=status_code, headers=headers, media_type="application/problem+json")
 
 
 @app.exception_handler(CustomerNotFound)
@@ -137,9 +139,10 @@ async def conflict_handler(request: Request, exc: DuplicateEmail):
     return _problem(request, 409, str(exc))
 
 
-@app.exception_handler(HTTPException)
-async def http_exception_handler(request: Request, exc: HTTPException):
-    return _problem(request, exc.status_code, str(exc.detail))
+# Starlette's base class also covers the router's own 404 and 405 (with its Allow header).
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return _problem(request, exc.status_code, str(exc.detail), headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)

@@ -28,6 +28,8 @@ FIELDS = ("id", "name", "email", "company", "segment", "status", "country", "lif
           "updated_at")
 COLUMNS = sql.SQL(", ".join(FIELDS))
 UPDATED_COLUMNS = sql.SQL(", ".join(f"c.{field}" for field in FIELDS))
+EMAIL_TAKEN = ("SELECT 1 FROM customers WHERE email = %(email)s AND id <> %(id)s "
+               "AND EXISTS (SELECT 1 FROM customers WHERE id = %(id)s)")
 
 
 class CustomerNotFound(Exception):
@@ -168,25 +170,26 @@ async def create_customer(request: CustomerCreate) -> Customer:
         values = request.model_dump(mode="json")
         span.set_attributes({"customer.segment": values["segment"], "customer.status": values["status"],
                              "customer.country": values["country"]})
-        try:
-            async with connection() as conn:
-                cur = await conn.execute(
-                    sql.SQL(
-                        "INSERT INTO customers (name, email, company, segment, status, country, lifetime_value) "
-                        "VALUES (%(name)s, %(email)s, %(company)s, %(segment)s, %(status)s, %(country)s, "
-                        "%(lifetime_value)s) RETURNING {}"
-                    ).format(COLUMNS),
-                    values,
-                )
-                row = await cur.fetchone()
-        except errors.UniqueViolation:
+        # ON CONFLICT turns a duplicate email into "no row returned" instead of a failed INSERT, so the
+        # SQL span never carries PostgreSQL's error text (which quotes the full address).
+        async with connection() as conn:
+            cur = await conn.execute(
+                sql.SQL(
+                    "INSERT INTO customers (name, email, company, segment, status, country, lifetime_value) "
+                    "VALUES (%(name)s, %(email)s, %(company)s, %(segment)s, %(status)s, %(country)s, "
+                    "%(lifetime_value)s) ON CONFLICT (email) DO NOTHING RETURNING {}"
+                ).format(COLUMNS),
+                values,
+            )
+            row = await cur.fetchone()
+        if row is None:
             span.add_event("customer.duplicate_email", {"customer.segment": values["segment"]})
             logger.warning(
                 "Rejected duplicate email %s (%s)", mask_email(values["email"]), values["company"],
                 extra={"customer.email_masked": mask_email(values["email"]), "customer.segment": values["segment"],
                        "customer.country": values["country"]},
             )
-            raise DuplicateEmail(values["email"]) from None
+            raise DuplicateEmail(values["email"])
 
         span.set_attributes(_attributes(row))
         customer_metrics.created.add(1, {"customer.segment": row["segment"]})
@@ -213,17 +216,25 @@ async def update_customer(customer_id: int, changes: CustomerUpdate) -> Customer
             "WHERE c.id = previous.id "
             "RETURNING {}, previous.status AS previous_status, previous.lifetime_value AS previous_value"
         ).format(assignments, UPDATED_COLUMNS)
+        taken, row = False, None
         try:
             async with connection() as conn:
-                cur = await conn.execute(query, [*fields.values(), customer_id])
-                row = await cur.fetchone()
+                if "email" in fields:
+                    # Check first so a taken email doesn't fail the UPDATE (an unknown id still returns 404).
+                    cur = await conn.execute(EMAIL_TAKEN, {"email": fields["email"], "id": customer_id})
+                    taken = await cur.fetchone() is not None
+                if not taken:
+                    cur = await conn.execute(query, [*fields.values(), customer_id])
+                    row = await cur.fetchone()
         except errors.UniqueViolation:
+            taken = True  # Another request claimed the email between the check and the UPDATE.
+        if taken:
             span.add_event("customer.duplicate_email", {"customer.id": customer_id})
             logger.warning(
                 "Rejected email change for customer %d: %s is already in use", customer_id,
                 mask_email(fields["email"]), extra={"customer.id": customer_id},
             )
-            raise DuplicateEmail(fields["email"]) from None
+            raise DuplicateEmail(fields["email"])
         if row is None:
             raise CustomerNotFound(customer_id)
 
