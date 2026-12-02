@@ -23,11 +23,10 @@ public sealed class PhotoIngestService(
     public const string QueueName = "thumbnails";
     public const long MaxFileSizeBytes = 10 * 1024 * 1024;
 
-    // Cap decoded pixel count to guard against decompression bombs:
-    // a heavily compressed image well under MaxFileSizeBytes can declare
-    // dimensions that decode to multi-gigabyte SKBitmap allocations.
-    // 100 MP allows ~10000x10000 images while bounding peak memory at ~400 MB (RGBA).
-    private const long MaxPixelCount = 100_000_000;
+    // A small, highly compressed file can declare dimensions that need far more memory to decode,
+    // so photos are also limited by pixel count. 40 MP (for example 8000×5000) is about 160 MB as RGBA.
+    // The API only reads the header; the worker decodes the full image.
+    private const long MaxPixelCount = 40_000_000;
 
     public static readonly IReadOnlyDictionary<string, SKEncodedImageFormat> AllowedFormatsByExtension =
         new Dictionary<string, SKEncodedImageFormat>(StringComparer.OrdinalIgnoreCase)
@@ -77,33 +76,29 @@ public sealed class PhotoIngestService(
                 $"Allowed file types: {string.Join(", ", AllowedFormatsByExtension.Keys)}.");
         }
 
-        using (var detectionStream = openRead())
-        using (var codec = SKCodec.Create(detectionStream))
+        // Reads only the header: enough to confirm the format and dimensions without decoding the pixels.
+        using var stream = openRead();
+        using var codec = SKCodec.Create(stream);
+        if (codec is null ||
+            codec.EncodedFormat != expectedFormat ||
+            codec.Info.Width <= 0 ||
+            codec.Info.Height <= 0 ||
+            !ContentTypesByFormat.TryGetValue(codec.EncodedFormat, out var contentType))
         {
-            if (codec is null ||
-                codec.EncodedFormat != expectedFormat ||
-                codec.Info.Width <= 0 ||
-                codec.Info.Height <= 0 ||
-                (long)codec.Info.Width * codec.Info.Height > MaxPixelCount ||
-                !ContentTypesByFormat.TryGetValue(codec.EncodedFormat, out var contentType))
-            {
-                return Reject(fileName, "invalid_image", StatusCodes.Status400BadRequest, "Unreadable image",
-                    "The file contents must be a valid JPEG, PNG, GIF or WebP image that matches its extension.");
-            }
-
-            using var decodeStream = openRead();
-            using var bitmap = SKBitmap.Decode(decodeStream);
-            if (bitmap is null || bitmap.IsNull || !bitmap.ReadyToDraw)
-            {
-                return Reject(fileName, "invalid_image", StatusCodes.Status400BadRequest, "Unreadable image",
-                    "The file contents must be a valid JPEG, PNG, GIF or WebP image that matches its extension.");
-            }
-
-            photo = new ValidatedPhoto(contentType, codec.EncodedFormat.ToString().ToLowerInvariant());
-            Activity.Current?.SetTag("lumina.photo.width", codec.Info.Width);
-            Activity.Current?.SetTag("lumina.photo.height", codec.Info.Height);
-            return null;
+            return Reject(fileName, "invalid_image", StatusCodes.Status400BadRequest, "Unreadable image",
+                "The file contents must be a valid JPEG, PNG, GIF or WebP image that matches its extension.");
         }
+
+        if ((long)codec.Info.Width * codec.Info.Height > MaxPixelCount)
+        {
+            return Reject(fileName, "too_large", StatusCodes.Status413PayloadTooLarge, "Photo too large",
+                $"Product photos can be at most {MaxPixelCount / 1_000_000} megapixels; this image is {codec.Info.Width}×{codec.Info.Height}.");
+        }
+
+        photo = new ValidatedPhoto(contentType, codec.EncodedFormat.ToString().ToLowerInvariant());
+        Activity.Current?.SetTag("lumina.photo.width", codec.Info.Width);
+        Activity.Current?.SetTag("lumina.photo.height", codec.Info.Height);
+        return null;
     }
 
     public async Task<Image> StoreAsync(string fileName, long size, ValidatedPhoto photo, Func<Stream> openRead, string source, CancellationToken cancellationToken)

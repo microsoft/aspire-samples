@@ -26,10 +26,8 @@ public class ThumbnailWorker(
     private const int ThumbnailWidth = 300;
     private const int ThumbnailHeight = 300;
     private const long MaxImageSizeBytes = 20 * 1024 * 1024; // 20 MB - slightly larger than upload limit
-    // Cap decoded pixel count to guard against decompression bombs that
-    // pass the byte-size check but declare extreme dimensions.
-    // 100 MP allows ~10000x10000 images while bounding peak SKBitmap memory.
-    private const long MaxPixelCount = 100_000_000;
+    // Matches the API's upload limit: 40 MP (for example 8000x5000) decodes to about 160 MB as RGBA.
+    private const long MaxPixelCount = 40_000_000;
     private const int MaxRetryCount = 3;
     private const int MaxEmptyPolls = 2;        // Poll up to 2 times (event-triggered)
     private const int EmptyPollWaitSeconds = 5; // Wait 5 seconds between polls (total: ~5 seconds)

@@ -116,7 +116,7 @@ public static class ImageEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         photos.MapPost("", async Task<Results<Created<ImageDto>, ProblemHttpResult>> (
-                [Description("The product photo (JPEG, PNG, GIF or WebP, up to 10 MB).")] IFormFile file,
+                [Description("The product photo (JPEG, PNG, GIF or WebP, up to 10 MB and 40 megapixels).")] IFormFile file,
                 IAntiforgery antiforgery,
                 HttpContext context,
                 PhotoIngestService ingest,
@@ -149,8 +149,8 @@ public static class ImageEndpoints
             .WithName("UploadPhoto")
             .WithSummary("Upload a product photo")
             .WithDescription("""
-                Accepts a `multipart/form-data` upload with a single `file` field (max 10 MB; JPEG, PNG, GIF or WebP).
-                The image bytes are validated, the original is stored in Blob Storage, metadata is written to SQL,
+                Accepts a `multipart/form-data` upload with a single `file` field (max 10 MB and 40 megapixels; JPEG, PNG, GIF or WebP).
+                The image format and dimensions are checked, the original is stored in Blob Storage, metadata is written to SQL,
                 and a thumbnail request is published to the `thumbnails` queue with the caller's W3C trace context.
                 Requires the `RequestVerificationToken` header from `GET /api/antiforgery`.
                 """)

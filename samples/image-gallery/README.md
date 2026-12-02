@@ -39,7 +39,7 @@ flowchart LR
 
 ### Event-Driven Thumbnail Processing
 
-1. **Upload**: A merchandiser uploads a product photo → the API validates the image bytes, saves the original to Azure Blob Storage and its metadata to Azure SQL
+1. **Upload**: A merchandiser uploads a product photo → the API checks its format and dimensions (JPEG, PNG, GIF or WebP, up to 10 MB and 40 megapixels), saves the original to Azure Blob Storage and its metadata to Azure SQL
 2. **Queue**: The API enqueues a thumbnail request to Azure Storage Queue, carrying the upload's W3C `traceparent` in the message body
 3. **Trigger**: Azure monitors queue depth and automatically starts a Container Apps Job instance
 4. **Process**: Job processes messages in batches (up to 10), continues the upload's trace, generates thumbnails using SkiaSharp, and marks the photo ready in SQL
@@ -130,7 +130,7 @@ Open **API reference (Scalar)** on the `api` resource (served at `/scalar` in De
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/images` | List catalog photos, newest first (`skip`, `take` up to 100) |
-| `POST` | `/api/images` | Upload a product photo (multipart, max 10 MB); `400` for invalid images, `413` when too large |
+| `POST` | `/api/images` | Upload a product photo (multipart, max 10 MB and 40 megapixels); `400` for invalid images, `413` when too large |
 | `GET` | `/api/images/{id}` | Get a photo's metadata and thumbnail status |
 | `GET` | `/api/images/{id}/blob` | Download the original photo |
 | `GET` | `/api/images/{id}/thumbnail` | Download the 300×300 catalog thumbnail (`404` until it's ready) |
@@ -151,21 +151,6 @@ aspire run      # Run locally with Azurite
 aspire publish  # Generate Bicep files to explore deployment artifacts (output in ./aspire-output)
 aspire deploy   # Deploy to Azure Container Apps
 ```
-
-## Security Notes
-
-**Implemented:**
-- ✅ **Managed Identity**: Password-less authentication to all Azure resources (no connection strings or secrets)
-- ✅ **XSRF Protection**: Antiforgery tokens protect upload/delete endpoints from cross-site request forgery attacks ([docs](https://learn.microsoft.com/aspnet/core/security/anti-request-forgery))
-- ✅ **Input Validation**: 10 MB file size limit (larger requests get a `413` problem details response), extension allowlist (.jpg, .jpeg, .png, .gif, .webp), and server-side image byte validation before saving or queueing uploads ([file upload security](https://learn.microsoft.com/aspnet/core/mvc/models/file-uploads))
-- ✅ **Filename Sanitization**: Path traversal prevention, 255 char limit
-- ✅ **Resource Limits**: Pagination (max 100 items), retry limits (3 attempts), size checks (20 MB max)
-- ✅ **Development-only Operations**: Scalar, the OpenAPI document, and the dashboard command endpoints under `/api/operations` are only mapped in Development; the operations also require an `X-Lumina-Operation` header, which the dashboard commands send and a cross-site form post can't
-
-**Not Implemented (Required for Production):**
-- ❌ **Authentication & Authorization**: Endpoints are public - anyone can upload/delete
-- ❌ **Rate Limiting**: No protection against abuse or DoS ([docs](https://learn.microsoft.com/aspnet/core/performance/rate-limit))
-- ❌ **Malware Scanning**: Image byte validation rejects unsupported or malformed images, but production upload workflows should consider malware scanning and the broader [ASP.NET Core security guidance](https://learn.microsoft.com/aspnet/core/security/)
 
 ## Key Aspire Patterns
 
@@ -317,3 +302,15 @@ api.PublishWithContainerFiles(frontend, "wwwroot");
 - Parallel job instances spawn automatically for high queue depth
 - Batch processing (up to 10 messages per poll)
 - Managed identity eliminates secrets management overhead
+
+## Security considerations
+
+This sample is built to run and inspect locally. These are its known limitations and what to change before you deploy it:
+
+- **No authentication or authorization.** `WithExternalHttpEndpoints()` makes the API public once deployed, and anyone who can reach it can list, download, upload or delete photos; photo IDs are sequential. Antiforgery tokens only stop cross-site browser requests, and any client can get one from `GET /api/antiforgery`. Before deploying, add Microsoft Entra ID (Container Apps built-in authentication or JWT bearer tokens) and require authorization for uploads and deletes.
+- **No rate or concurrency limits.** Each upload is limited to 10 MB and 40 megapixels, and the worker decodes every photo in memory (up to about 160 MB) to render its thumbnail, but nothing limits how often a client uploads. Before deploying, add [ASP.NET Core rate limiting](https://learn.microsoft.com/aspnet/core/performance/rate-limit) or a concurrency limiter, and size the API and job containers for the largest photos you accept.
+- **Development-only operations aren't authenticated.** `POST /api/operations/sample-photos` and `POST /api/operations/reprocess-thumbnails`, Scalar, `/openapi/v1.json` and `/health` are mapped only when the API runs in Development. The operations require an `X-Lumina-Operation` header, so other web pages can't trigger them, but any local process can call them while the sample runs. Never deploy the API with `ASPNETCORE_ENVIRONMENT=Development`.
+- **Originals keep their metadata.** Photos are stored and served byte for byte, including EXIF data such as the camera model and GPS location. Strip metadata on upload if photos may come from phones.
+- **No malware scanning.** The API checks each photo's format and dimensions, not its full contents. Before accepting uploads from untrusted users, add malware scanning (for example Microsoft Defender for Storage) and follow the [file upload guidance](https://learn.microsoft.com/aspnet/core/mvc/models/file-uploads).
+- **File names are user-supplied.** Path characters are removed and names are limited to 255 characters, but otherwise they're stored, shown in the gallery and written to logs and spans as uploaded; rejected uploads log the name as received. Before deploying, normalize file names or generate display names on the server.
+- **Telemetry includes photo details.** File names, photo IDs, blob names and exception messages are sent to the Aspire dashboard over OTLP. Review them before exporting telemetry to a shared backend, and set retention and access accordingly.

@@ -34,7 +34,7 @@ builder.Services.AddOpenApi(options =>
             Version = "v1",
             Description = """
                 Upload product photos for an e-commerce catalog. Originals are stored in Azure Blob Storage, metadata in Azure SQL,
-                and a queue-triggered worker generates 300×300 catalog thumbnails. Uploads are limited to 10 MB (JPEG, PNG, GIF or WebP).
+                and a queue-triggered worker generates 300×300 catalog thumbnails. Uploads are limited to 10 MB and 40 megapixels (JPEG, PNG, GIF or WebP).
                 Errors are returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details.
                 """
         };
