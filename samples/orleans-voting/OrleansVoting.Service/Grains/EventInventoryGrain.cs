@@ -18,6 +18,9 @@ public sealed class EventInventoryGrain(
     private EventDefinition _event = null!;
     private DateTimeOffset _updatedAt = DateTimeOffset.UtcNow;
 
+    // Changes whenever a cancellation or reset releases seats, so pages that show a fan's reservations know to reload them
+    private Guid _releaseVersion = Guid.NewGuid();
+
     public override Task OnActivateAsync(CancellationToken cancellationToken)
     {
         var eventId = this.GetPrimaryKeyString();
@@ -65,8 +68,9 @@ public sealed class EventInventoryGrain(
 
         if (outcome != ReservationOutcome.Confirmed)
         {
-            // Rejections only change the turned-away count, which is saved with the next sale
+            // Save the turned-away count right away: once an event sells out, there may never be another sale to save it with
             state.State.TurnedAway++;
+            await WriteStateAsync();
             Publish(new(DateTimeOffset.UtcNow, fanId, section.Id, quantity, ToActivityKind(outcome)));
             return new(outcome, null, available, heldByFan);
         }
@@ -106,6 +110,12 @@ public sealed class EventInventoryGrain(
     public Task<Reservation?> GetReservation(string reservationId) =>
         Task.FromResult(state.State.Reservations.GetValueOrDefault(reservationId));
 
+    public Task<Reservation[]> GetFanReservations(string fanId) =>
+        Task.FromResult(state.State.Reservations.Values
+            .Where(r => r.FanId == fanId)
+            .OrderByDescending(r => r.ReservedAt)
+            .ToArray());
+
     public async Task<Reservation?> CancelReservation(string reservationId)
     {
         if (!state.State.Reservations.Remove(reservationId, out var reservation))
@@ -123,6 +133,7 @@ public sealed class EventInventoryGrain(
         state.State.SeatsByFan[reservation.FanId] -= reservation.Quantity;
         state.State.Revenue -= reservation.Total;
         await WriteStateAsync();
+        _releaseVersion = Guid.NewGuid();
 
         var section = _event.FindSection(reservation.SectionId)!;
         logger.ReservationCancelled(reservation.Id, reservation.Quantity, section.Name, _event.Name);
@@ -138,6 +149,7 @@ public sealed class EventInventoryGrain(
         await state.ClearStateAsync();
         state.State = new();
         _recentActivity.Clear();
+        _releaseVersion = Guid.NewGuid();
 
         logger.InventoryReset(_event.Name, seatsReleased, reservationCount);
         Publish(change: null);
@@ -199,7 +211,8 @@ public sealed class EventInventoryGrain(
         state.State.Revenue,
         [.. _recentActivity],
         siloDetails.SiloAddress.ToString(),
-        _updatedAt);
+        _updatedAt,
+        _releaseVersion);
 
     private static SaleActivityKind ToActivityKind(ReservationOutcome outcome) => outcome switch
     {

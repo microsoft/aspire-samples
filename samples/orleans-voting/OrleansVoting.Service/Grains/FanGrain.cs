@@ -37,8 +37,9 @@ public sealed class FanGrain : Grain, IFanGrain
 
         _throttleScore = Math.Max(0, _throttleScore - elapsedSeconds * DecayPerSecond) + 1;
 
+        // The retry adds its own point, so wait until the score has decayed enough to absorb it too
         return _throttleScore > ThrottleThreshold
-            ? TimeSpan.FromSeconds(Math.Ceiling((_throttleScore - ThrottleThreshold) / DecayPerSecond))
+            ? TimeSpan.FromSeconds(Math.Ceiling((_throttleScore + 1 - ThrottleThreshold) / DecayPerSecond))
             : null;
     }
 }

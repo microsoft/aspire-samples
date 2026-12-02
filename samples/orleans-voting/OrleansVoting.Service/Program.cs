@@ -33,6 +33,9 @@ builder.Services.AddBoxOfficeOpenApi();
 
 var app = builder.Build();
 
+// Turns empty error responses, such as a request body that isn't valid JSON, into problem details
+app.UseStatusCodePages();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();

@@ -37,9 +37,11 @@ If using the .NET CLI, run `dotnet run` from the `OrleansVoting.AppHost` directo
 1. On the **Resources** page, click the **Box office** link of any `boxoffice` replica.
 2. In the box office:
     1. Pick an event. Each card shows the event's live availability, read from its inventory grain.
-    2. Select a section, choose the number of seats, and click **Reserve**. A fan can hold at most 8 seats per event.
+    2. Select a section, choose the number of seats, and click **Reserve**. A fan can hold at most 8 seats per event. Each reservation appears as a ticket with its own **Cancel** button, and the tickets are still there when you go back to **All events** and return, because the page reads them from the event's inventory grain.
     3. Click **Simulate on-sale rush** to send 400 simulated fans at the event and watch sections sell out in real time. Open the same event in a second browser window to see both windows update together.
-    4. Click **Reset event** to cancel every reservation and put the seats back on sale.
+    4. Click **Reset event** to cancel every reservation and put the seats back on sale. Every open window drops its tickets for the event.
+
+    The **Simulate on-sale rush** and **Reset event** buttons only appear when the app runs in the Development environment, like the dashboard commands below.
 
 ![Grain Tickets events page listing four events, each with a live availability bar: The Midnight Arcade selling fast, Priya Raman sold out, and the other two partly sold (light theme)](./images/orleans-voting-events-light.png#gh-light-mode-only)
 ![Grain Tickets events page listing four events, each with a live availability bar: The Midnight Arcade selling fast, Priya Raman sold out, and the other two partly sold (dark theme)](./images/orleans-voting-events-dark.png#gh-dark-mode-only)
@@ -75,12 +77,12 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `
 
 ### Traces
 
-![Aspire dashboard trace of a simulated fan whose first choice sold out: the retry crosses from one boxoffice replica to the replica hosting the event's inventory grain, waits behind other fans, and persists the sale to Redis, with the allocate seats span selected to show its attributes and events (light theme)](./images/orleans-voting-trace-light.png#gh-light-mode-only)
-![Aspire dashboard trace of a simulated fan whose first choice sold out: the retry crosses from one boxoffice replica to the replica hosting the event's inventory grain, waits behind other fans, and persists the sale to Redis, with the allocate seats span selected to show its attributes and events (dark theme)](./images/orleans-voting-trace-dark.png#gh-dark-mode-only)
+![Aspire dashboard trace of a simulated fan whose first choice sold out: both attempts cross from one boxoffice replica to the replica hosting the event's inventory grain, wait behind other fans, and persist to Redis (the turned-away count, then the sale), with the allocate seats span selected to show its attributes and events (light theme)](./images/orleans-voting-trace-light.png#gh-light-mode-only)
+![Aspire dashboard trace of a simulated fan whose first choice sold out: both attempts cross from one boxoffice replica to the replica hosting the event's inventory grain, wait behind other fans, and persist to Redis (the turned-away count, then the sale), with the allocate seats span selected to show its attributes and events (dark theme)](./images/orleans-voting-trace-dark.png#gh-dark-mode-only)
 
 - **simulated fan**: each simulated fan gets its own trace, linked to the request that started the rush. Orleans traces every grain call, so the trace follows the reservation from the replica that received it, through the fan's grain (`IFanGrain/Reserve`, which throttles bursts), to the event's grain (`IEventInventoryGrain/Reserve`) on whichever silo hosts it. A fan whose section sold out reads the event's availability (`IEventInventoryGrain/GetSnapshot`) and tries another section.
 - **Contention**: during a rush, compare the client and server `IEventInventoryGrain/Reserve` spans. The gap between them is the time the call waited behind other fans, because the grain handles one reservation at a time.
-- **allocate seats**: the inventory grain's span carries `orleansticketing.event.id`, `orleansticketing.section.id`, `orleansticketing.seat.tier`, `orleansticketing.fan.id`, `orleansticketing.reservation.quantity`, `orleansticketing.reservation.outcome`, and, when it succeeds, `orleansticketing.reservation.id`. It records `inventory.checked` (seats available and seats the fan already holds), `seats.allocated`, and `section.sold_out` events, and its children are the Orleans `write storage` span and the Redis `EVAL` that persists the sale.
+- **allocate seats**: the inventory grain's span carries `orleansticketing.event.id`, `orleansticketing.section.id`, `orleansticketing.seat.tier`, `orleansticketing.fan.id`, `orleansticketing.reservation.quantity`, `orleansticketing.reservation.outcome`, and, when it succeeds, `orleansticketing.reservation.id`. It records `inventory.checked` (seats available and seats the fan already holds), `seats.allocated`, and `section.sold_out` events, and its children are the Orleans `write storage` span and the Redis `EVAL` that persist the sale, or the turned-away count when the fan is turned away.
 - **Live updates**: `IEventWatcher/OnInventoryChanged` spans show the grain pushing the new availability to every open box office page, on any silo.
 - **reserve seats**: the span around each reservation in the app, with the outcome, the seats remaining, and the total.
 

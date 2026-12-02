@@ -15,6 +15,9 @@ public sealed partial class BoxOfficeService(IGrainFactory grains, BoxOfficeTele
     public Task<Reservation?> GetReservationAsync(string eventId, string reservationId) =>
         grains.GetGrain<IEventInventoryGrain>(eventId).GetReservation(reservationId);
 
+    public Task<Reservation[]> GetFanReservationsAsync(string eventId, string fanId) =>
+        grains.GetGrain<IEventInventoryGrain>(eventId).GetFanReservations(fanId);
+
     public Task<Reservation?> CancelReservationAsync(string eventId, string reservationId) =>
         grains.GetGrain<IEventInventoryGrain>(eventId).CancelReservation(reservationId);
 

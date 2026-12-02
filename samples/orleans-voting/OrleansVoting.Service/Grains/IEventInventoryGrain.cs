@@ -10,6 +10,8 @@ public interface IEventInventoryGrain : IGrainWithStringKey
     Task<EventInventorySnapshot> GetSnapshot();
     Task<ReservationResult> Reserve(string fanId, string sectionId, int quantity);
     Task<Reservation?> GetReservation(string reservationId);
+    /// <summary>Returns the reservations a fan holds for the event, newest first.</summary>
+    Task<Reservation[]> GetFanReservations(string fanId);
     Task<Reservation?> CancelReservation(string reservationId);
     Task Reset();
     /// <summary>Subscribes (or renews) a watcher and returns the current snapshot, so the watcher starts from up-to-date state.</summary>
@@ -70,7 +72,8 @@ public sealed record EventInventorySnapshot(
     decimal Revenue,
     SaleActivity[] RecentActivity,
     string SiloAddress,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    Guid ReleaseVersion)
 {
     public int Capacity => Sections.Sum(s => s.Capacity);
 
