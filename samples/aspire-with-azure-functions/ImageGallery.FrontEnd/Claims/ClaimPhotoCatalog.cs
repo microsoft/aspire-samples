@@ -5,6 +5,9 @@ namespace ImageGallery.FrontEnd.Claims;
 // In-memory view of every claim photo and its review status. Uploads add photos as "processing"; the function's
 // results (read from the queue by PhotoResultsWorker) move them to "ready", "retake requested" or "unreadable".
 // Open pages subscribe to Changed so they refresh as soon as a result arrives.
+//
+// Each entry belongs to one upload. Updates name the upload they're for and are dropped once a newer upload of the
+// same photo has taken its place, so a late result or a failed replacement can't overwrite the current one.
 public sealed class ClaimPhotoCatalog(ClaimIntakeTelemetry telemetry)
 {
     private readonly Lock _lock = new();
@@ -31,6 +34,14 @@ public sealed class ClaimPhotoCatalog(ClaimIntakeTelemetry telemetry)
         }
     }
 
+    public bool ContainsUpload(string uploadId)
+    {
+        lock (_lock)
+        {
+            return _photos.Values.Any(p => p.UploadId == uploadId);
+        }
+    }
+
     public void Load(IEnumerable<ClaimPhoto> photos)
     {
         lock (_lock)
@@ -48,68 +59,98 @@ public sealed class ClaimPhotoCatalog(ClaimIntakeTelemetry telemetry)
         Changed?.Invoke();
     }
 
-    public void Upsert(ClaimPhoto photo)
+    // Tracks a new upload and returns the photo it replaces, if any.
+    public ClaimPhoto? Add(ClaimPhoto photo)
     {
+        ClaimPhoto? previous;
         lock (_lock)
         {
-            _photos.TryGetValue(photo.BlobName, out var previous);
-            _photos[photo.BlobName] = photo;
-            telemetry.BacklogChanged(BacklogDelta(previous, photo));
+            previous = _photos.GetValueOrDefault(photo.BlobName);
+            Replace(photo.BlobName, previous, photo);
         }
 
         Changed?.Invoke();
+        return previous;
     }
 
-    public void Remove(ClaimPhoto photo)
+    // Undoes Add for an upload that didn't reach storage, unless a newer upload has taken its place since.
+    public void Restore(ClaimPhoto failed, ClaimPhoto? previous) => Update(failed.BlobName, failed.UploadId, _ => previous);
+
+    public void Remove(ClaimPhoto photo) => Update(photo.BlobName, photo.UploadId, _ => null);
+
+    public int Remove(IEnumerable<(string BlobName, string UploadId)> uploads)
     {
+        var removed = 0;
         lock (_lock)
         {
-            if (_photos.Remove(photo.BlobName, out var previous))
+            foreach (var (blobName, uploadId) in uploads)
             {
-                telemetry.BacklogChanged(BacklogDelta(previous, null));
-            }
-        }
-
-        Changed?.Invoke();
-    }
-
-    // Returns the updated photo, or null when the result is for a photo this catalog doesn't know about.
-    public ClaimPhoto? ApplyResult(PhotoProcessed result)
-    {
-        ClaimPhoto? updated = null;
-        lock (_lock)
-        {
-            var key = $"{result.ClaimNumber}/{result.FileName}";
-            if (_photos.TryGetValue(key, out var previous))
-            {
-                updated = previous with
+                if (_photos.GetValueOrDefault(blobName) is { } current && current.UploadId == uploadId)
                 {
-                    Status = ClaimPhoto.StatusFor(result.Quality),
-                    Width = result.Width,
-                    Height = result.Height,
-                    ProcessedAt = result.ProcessedAt
-                };
-                _photos[key] = updated;
-                telemetry.BacklogChanged(BacklogDelta(previous, updated));
+                    Replace(blobName, current, null);
+                    removed++;
+                }
             }
+        }
+
+        Changed?.Invoke();
+        return removed;
+    }
+
+    // Applies the function's result to the upload it was produced for, once. Returns null when that upload is no
+    // longer in the catalog (deleted or replaced) or already has a result, e.g. a repeat after a retrigger.
+    public ClaimPhoto? ApplyResult(PhotoProcessed result) =>
+        Update($"{result.ClaimNumber}/{result.FileName}", result.UploadId, photo => photo.Status is PhotoStatus.Processing or PhotoStatus.TimedOut
+            ? photo with
+            {
+                Status = ClaimPhoto.StatusFor(result.Quality),
+                Width = result.Width,
+                Height = result.Height,
+                ProcessedAt = result.ProcessedAt
+            }
+            : photo);
+
+    // Stops waiting for a result. A late result still applies, but the photo no longer counts as backlog.
+    public ClaimPhoto? MarkTimedOut(ClaimPhoto photo) =>
+        Update(photo.BlobName, photo.UploadId, current => current.Status is PhotoStatus.Processing ? current with { Status = PhotoStatus.TimedOut } : current);
+
+    // Replaces the photo with update(photo) (null removes it) while it still belongs to uploadId.
+    // Returns the replacement, or null when nothing changed.
+    private ClaimPhoto? Update(string blobName, string uploadId, Func<ClaimPhoto, ClaimPhoto?> update)
+    {
+        ClaimPhoto? updated;
+        lock (_lock)
+        {
+            if (_photos.GetValueOrDefault(blobName) is not { } current || current.UploadId != uploadId)
+            {
+                return null;
+            }
+
+            updated = update(current);
+            if (ReferenceEquals(updated, current))
+            {
+                return null;
+            }
+
+            Replace(blobName, current, updated);
         }
 
         Changed?.Invoke();
         return updated;
     }
 
-    public int Clear()
+    private void Replace(string blobName, ClaimPhoto? previous, ClaimPhoto? current)
     {
-        int count;
-        lock (_lock)
+        if (current is null)
         {
-            count = _photos.Count;
-            telemetry.BacklogChanged(-CountProcessing());
-            _photos.Clear();
+            _photos.Remove(blobName);
+        }
+        else
+        {
+            _photos[blobName] = current;
         }
 
-        Changed?.Invoke();
-        return count;
+        telemetry.BacklogChanged(BacklogDelta(previous, current));
     }
 
     private int CountProcessing() => _photos.Values.Count(p => p.Status is PhotoStatus.Processing);

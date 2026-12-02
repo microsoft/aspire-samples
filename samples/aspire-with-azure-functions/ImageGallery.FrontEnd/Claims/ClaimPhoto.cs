@@ -8,13 +8,17 @@ public enum PhotoStatus
     Processing,
     Ready,
     RetakeRequested,
-    Unreadable
+    Unreadable,
+    // The blob trigger never picked the photo up, even after PhotoResultsWorker retriggered it
+    TimedOut
 }
 
-// A claim photo as the intake page sees it. FileName is the blob-safe name under "{ClaimNumber}/".
+// One upload of a claim photo as the intake page sees it. FileName is the blob-safe name under "{ClaimNumber}/";
+// UploadId tells this upload apart from earlier ones of the same photo.
 public sealed record ClaimPhoto(
     string ClaimNumber,
     string FileName,
+    string UploadId,
     string OriginalFileName,
     long SizeBytes,
     DateTimeOffset UploadedAt,

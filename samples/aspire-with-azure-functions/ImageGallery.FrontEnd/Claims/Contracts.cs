@@ -24,7 +24,7 @@ public sealed record ClaimPhotoDto(
     [property: Description("Claim number the photo is attached to.")] string ClaimNumber,
     [property: Description("Blob-safe file name, unique within the claim.")] string FileName,
     [property: Description("Readable name derived from the uploaded file name.")] string DisplayName,
-    [property: Description("Review status: `processing` until the function's result arrives, then `ready`, `retake_requested` (below the 720p minimum) or `unreadable`.")] PhotoStatus Status,
+    [property: Description("Review status: `processing` until the function's result arrives, then `ready`, `retake_requested` (below the 720p minimum) or `unreadable`. `timed_out` means the blob trigger never picked the photo up; upload it again.")] PhotoStatus Status,
     [property: Description("Size of the uploaded file, in bytes.")] long SizeBytes,
     [property: Description("Width in pixels, once processed.")] int? Width,
     [property: Description("Height in pixels, once processed.")] int? Height,

@@ -18,8 +18,9 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
 
     protected override void OnInitialized()
     {
-        _photos = catalog.GetPhotos();
+        // Subscribe before taking the snapshot, so a change that lands in between still refreshes the page.
         catalog.Changed += OnCatalogChanged;
+        _photos = catalog.GetPhotos();
     }
 
     public void Dispose() => catalog.Changed -= OnCatalogChanged;
@@ -51,7 +52,7 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
                 try
                 {
                     var result = await intake.UploadAsync(
-                        _selectedClaim, file.Name, file.Size, () => file.OpenReadStream(ClaimPhotoIntake.MaxPhotoBytes), "browser", CancellationToken.None);
+                        _selectedClaim, file.Name, file.Size, () => file.OpenReadStream(ClaimPhotoIntake.MaxPhotoBytes), PhotoSource.Browser, CancellationToken.None);
 
                     if (result.Problem is { } problem)
                     {
@@ -80,7 +81,7 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
     private static string StatusClass(PhotoStatus status) => status switch
     {
         PhotoStatus.Ready => "ready",
-        PhotoStatus.RetakeRequested => "retake",
+        PhotoStatus.RetakeRequested or PhotoStatus.TimedOut => "retake",
         PhotoStatus.Unreadable => "unreadable",
         _ => "processing"
     };
@@ -90,7 +91,15 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
         PhotoStatus.Ready => "Ready for review",
         PhotoStatus.RetakeRequested => "Retake requested",
         PhotoStatus.Unreadable => "Unreadable",
+        PhotoStatus.TimedOut => "Timed out",
         _ => "Processing"
+    };
+
+    private static string Placeholder(PhotoStatus status) => status switch
+    {
+        PhotoStatus.Processing => "Checking in Azure Functions…",
+        PhotoStatus.TimedOut => "The function didn't pick this up",
+        _ => "Couldn't read this file"
     };
 
     private static string Describe(ClaimPhoto photo) => photo is { Width: { } width, Height: { } height }
@@ -101,6 +110,7 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
     {
         { Status: PhotoStatus.RetakeRequested } => "Below the 720p minimum",
         { Status: PhotoStatus.Unreadable } => "Not a valid image",
+        { Status: PhotoStatus.TimedOut } => "Upload it again",
         { Status: PhotoStatus.Processing } => "Waiting for the function",
         { Turnaround: { } turnaround } when turnaround > TimeSpan.Zero => $"Checked in {turnaround.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s",
         _ => "Checked"

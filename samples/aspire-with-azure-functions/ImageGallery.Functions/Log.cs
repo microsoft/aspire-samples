@@ -21,4 +21,7 @@ internal static partial class Log
 
     [LoggerMessage(6, LogLevel.Debug, "Claim {ClaimNumber} photo {FileName} has no trace context in its metadata; starting a new trace")]
     public static partial void TraceContextMissing(this ILogger logger, string claimNumber, string fileName);
+
+    [LoggerMessage(7, LogLevel.Information, "Claim {ClaimNumber} photo {FileName} was replaced or deleted after upload {UploadId} fired the trigger; skipped it")]
+    public static partial void UploadSuperseded(this ILogger logger, string claimNumber, string fileName, string uploadId);
 }

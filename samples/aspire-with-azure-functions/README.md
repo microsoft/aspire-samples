@@ -8,7 +8,7 @@
 The app consists of two services:
 
 - **ImageGallery.FrontEnd**: A Blazor app and minimal API for claim photo intake. It uploads photos to the `claim-photos` blob container, reads the function's results from the `thumbnail-queue` queue, and serves photos and thumbnails. It ships light and dark themes that follow `prefers-color-scheme`.
-- **ImageGallery.Functions**: An Azure Functions (isolated worker) app. Its `ProcessClaimPhoto` function is triggered by every new blob in `claim-photos` using a Functions Blob Trigger. It checks the photo's resolution, writes a 480 px thumbnail to the `thumbnails` container, and sends the result to `thumbnail-queue`.
+- **ImageGallery.Functions**: An Azure Functions (isolated worker) app. Its `ProcessClaimPhoto` function is triggered by every new blob in `claim-photos` using a Functions Blob Trigger. It checks the photo's resolution, saves a 480 px thumbnail and its verdict to the `thumbnails` container, and sends the result to `thumbnail-queue`.
 
 The app also includes a class library project, **ImageGallery.Shared**, with the storage layout and result message both services use, a class library project, **ImageGallery.ServiceDefaults**, that contains the service defaults used by the service projects, and the **ImageGallery.AppHost** Aspire App Host project. Locally, Aspire runs Azure Storage in the Azurite emulator and the function in the Azure Functions Core Tools; the App Host also targets Azure Container Apps for deployment.
 
@@ -46,14 +46,14 @@ Open **Claim photo intake** from the dashboard, then run **Upload sample photos*
 
 ### Traces
 
-![Aspire dashboard trace of one claim photo upload spanning frontend, storage and functions, with the function's ProcessClaimPhoto span selected and its faas and claims attributes shown (light theme)](./images/aspire-with-azure-functions-trace-light.png#gh-light-mode-only)
-![Aspire dashboard trace of one claim photo upload spanning frontend, storage and functions, with the function's ProcessClaimPhoto span selected and its faas and claims attributes shown (dark theme)](./images/aspire-with-azure-functions-trace-dark.png#gh-dark-mode-only)
+![Aspire dashboard trace of one claim photo upload spanning frontend, storage and functions, with the function's ProcessClaimPhoto span selected and its faas and claims attributes, including the upload ID, shown (light theme)](./images/aspire-with-azure-functions-trace-light.png#gh-light-mode-only)
+![Aspire dashboard trace of one claim photo upload spanning frontend, storage and functions, with the function's ProcessClaimPhoto span selected and its faas and claims attributes, including the upload ID, shown (dark theme)](./images/aspire-with-azure-functions-trace-dark.png#gh-dark-mode-only)
 
 Upload a photo (or call `POST /api/claims/{claimNumber}/photos`) and open its trace to follow it end to end:
 
-- **frontend**: `POST /api/claims/{claimNumber}/photos` → `upload claim photo` (producer span with `claims.claim.number`, `claims.photo.name`, `claims.photo.size`, `claims.photo.format` and a `photo.stored` event) → `BlobClient.Upload`. Browser uploads start at `upload claim photo`.
-- **functions**: `ProcessClaimPhoto` (consumer span parented on the upload through the `traceparent` blob metadata, with the [FaaS semantic conventions](https://opentelemetry.io/docs/specs/semconv/faas/) `faas.trigger`, `faas.invocation_id`, `faas.document.collection` and `faas.document.name`) → `BlobBaseClient.DownloadContent` → `render thumbnail` (source and thumbnail dimensions plus `image.decoded` and `thumbnail.encoded` events) → `BlobClient.Upload` of the thumbnail → `QueueClient.SendMessage`. Low-resolution photos get a `photo.retake_requested` event.
-- **frontend**: `process thumbnail-queue` (consumer span parented on the function's span through the result message, with `messaging.*` attributes and the photo's `claims.photo.turnaround_ms`) → `QueueClient.DeleteMessage`.
+- **frontend**: `POST /api/claims/{claimNumber}/photos` → `upload claim photo` (producer span with `claims.claim.number`, `claims.photo.name`, `claims.photo.upload_id`, `claims.photo.size`, `claims.photo.format` and a `photo.stored` event) → `BlobClient.Upload`. Browser uploads start at `upload claim photo`.
+- **functions**: `ProcessClaimPhoto` (consumer span parented on the upload through the `traceparent` blob metadata, with the [FaaS semantic conventions](https://opentelemetry.io/docs/specs/semconv/faas/) `faas.trigger`, `faas.invocation_id`, `faas.document.collection` and `faas.document.name`) → `BlobBaseClient.DownloadContent` → `render thumbnail` (source and thumbnail dimensions plus `image.decoded` and `thumbnail.encoded` events) → `BlobClient.Upload` of the thumbnail → `BlobBaseClient.GetProperties` (checks the photo still belongs to this upload) → `QueueClient.SendMessage`. Low-resolution photos get a `photo.retake_requested` event; an invocation for a photo that was replaced or deleted meanwhile records `upload.superseded` and stops.
+- **frontend**: `process thumbnail-queue` (consumer span parented on the function's span through the result message, with `messaging.*` attributes and the photo's `claims.photo.turnaround_ms`, or a `result.ignored` event when the upload was replaced or deleted meanwhile) → `QueueClient.DeleteMessage`.
 - The gap between `BlobClient.Upload` and `ProcessClaimPhoto` is the blob trigger's pickup time. The Functions host records its own `ProcessClaimPhoto` invocation span in a separate trace; the consumer span links to it.
 - The front end polls the results queue every second; a custom sampler drops those idle root polling spans so the trace list only shows real work.
 
@@ -103,6 +103,8 @@ Open **API reference (Scalar)** on the `frontend` resource (served at `/scalar` 
 
 ## Notes
 
+- Browser and API uploads get a unique blob name (for example `img-2041-3f9a1c2b.jpg`), so photos whose names look alike never overwrite each other; the page shows the original name. The bundled sample photos keep fixed names, so running **Upload sample photos** again replaces them.
+- Every upload stores an `uploadid` in its blob metadata. The function names the thumbnail (and, for an unreadable photo, an empty blob carrying just the verdict) after it and returns it in the result message, so the front end applies each result only to the upload it belongs to, never serves a replaced photo's old thumbnail, and restores every verdict after a restart.
 - The Functions Blob Trigger polls the container, so a photo usually takes a second or two to be picked up; in Azure, use the [Event Grid-based blob trigger](https://learn.microsoft.com/azure/azure-functions/functions-event-grid-blob-trigger) for lower latency at scale.
-- The container scan in the current blob extension can skip a blob that's uploaded while a scan is running ([Azure/azure-sdk-for-net#62763](https://github.com/Azure/azure-sdk-for-net/issues/62763)). As a safety net, the front end rewrites the metadata of any photo still waiting after 30 seconds, which gives it a new ETag so the next scan picks it up, and counts it in `claims.photos.retriggered`.
+- The container scan in the current blob extension can skip a blob that's uploaded while a scan is running ([Azure/azure-sdk-for-net#62763](https://github.com/Azure/azure-sdk-for-net/issues/62763)). As a safety net, the front end rewrites the metadata of any photo still waiting after 30 seconds, which gives it a new ETag so the next scan picks it up, and counts it in `claims.photos.retriggered`. After three tries it marks the photo **Timed out** so it can be uploaded again; a result that arrives later still applies.
 - The upload API has no authentication; add it before exposing the app.

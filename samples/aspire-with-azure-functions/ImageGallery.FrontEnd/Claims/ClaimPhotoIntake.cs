@@ -9,6 +9,14 @@ public sealed record IntakeProblem(int StatusCode, string Reason, string Title, 
 
 public sealed record IntakeResult(ClaimPhoto? Photo, IntakeProblem? Problem);
 
+// Values of the claims.photo.source tag.
+public static class PhotoSource
+{
+    public const string Browser = "browser";
+    public const string Api = "api";
+    public const string Sample = "sample";
+}
+
 // The upload pipeline shared by the intake page, the upload API and the "Upload sample photos" command:
 // validate -> store the photo in the claim-photos container (which fires the function's blob trigger) -> track it.
 public sealed class ClaimPhotoIntake(
@@ -59,15 +67,22 @@ public sealed class ClaimPhotoIntake(
             return Reject(claimNumber, fileName, new(StatusCodes.Status400BadRequest, "unsupported_type", "Unsupported file type", "Upload a JPEG, PNG or WebP photo."));
         }
 
-        var photo = new ClaimPhoto(claim.Number, ClaimPhotoFileNames.Create(fileName), Path.GetFileName(fileName), length, timeProvider.GetUtcNow());
+        var uploadId = Guid.NewGuid().ToString("N");
+
+        // Bundled sample photos keep fixed names, so running the command again replaces them. Every other upload gets
+        // a unique name, so photos whose names normalize alike (IMG_2041.jpg, IMG-2041.jpg) never overwrite each other.
+        var blobFileName = source == PhotoSource.Sample ? ClaimPhotoFileNames.Create(fileName) : ClaimPhotoFileNames.Create(fileName, uploadId[..8]);
+        var photo = new ClaimPhoto(claim.Number, blobFileName, uploadId, Path.GetFileName(fileName), length, timeProvider.GetUtcNow());
         activity?.SetTag("claims.photo.name", photo.FileName);
+        activity?.SetTag("claims.photo.upload_id", uploadId);
         activity?.SetTag("claims.photo.format", type.Format);
 
         var metadata = new Dictionary<string, string>
         {
             [ClaimPhotoStorage.Metadata.ClaimNumber] = claim.Number,
             [ClaimPhotoStorage.Metadata.OriginalFileName] = Uri.EscapeDataString(photo.OriginalFileName),
-            [ClaimPhotoStorage.Metadata.Source] = source
+            [ClaimPhotoStorage.Metadata.Source] = source,
+            [ClaimPhotoStorage.Metadata.UploadId] = uploadId
         };
 
         // Blob triggers have no message headers, so the W3C trace context rides along in the blob's metadata.
@@ -82,7 +97,7 @@ public sealed class ClaimPhotoIntake(
         }
 
         // Track the photo before the upload so a fast result can't arrive for a photo the catalog doesn't know yet.
-        catalog.Upsert(photo);
+        var replaced = catalog.Add(photo);
 
         try
         {
@@ -95,7 +110,8 @@ public sealed class ClaimPhotoIntake(
         }
         catch (Exception ex)
         {
-            catalog.Remove(photo);
+            // Show the photo this upload would have replaced again, unless a newer upload has taken its place since.
+            catalog.Restore(photo, replaced);
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             activity?.AddException(ex);
             logger.UploadFailed(ex, claim.Number, photo.FileName);

@@ -74,7 +74,7 @@
         <span class="stat__label">In the function</span>
     </div>
     <div class="stat stat--retake">
-        <span class="stat__value">@(Count(PhotoStatus.RetakeRequested) + Count(PhotoStatus.Unreadable))</span>
+        <span class="stat__value">@(Count(PhotoStatus.RetakeRequested) + Count(PhotoStatus.Unreadable) + Count(PhotoStatus.TimedOut))</span>
         <span class="stat__label">Need a retake</span>
     </div>
 </section>
@@ -128,7 +128,7 @@
                                 }
                                 else
                                 {
-                                    <span class="photo__placeholder">@(photo.Status is PhotoStatus.Processing ? "Checking in Azure Functions…" : "Couldn't read this file")</span>
+                                    <span class="photo__placeholder">@Placeholder(photo.Status)</span>
                                 }
                                 <span class="badge badge--@StatusClass(photo.Status)">@StatusLabel(photo.Status)</span>
                             </a>

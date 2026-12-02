@@ -23,11 +23,12 @@ public sealed class PhotoResultsWorker(
     private static readonly TimeSpan s_pollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan s_stalledCheckInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan s_stalledAfter = TimeSpan.FromSeconds(30);
+    private const int MaxRetriggers = 3;
 
     private readonly BlobContainerClient _photos = blobServiceClient.GetBlobContainerClient(ClaimPhotoStorage.PhotosContainer);
     private readonly BlobContainerClient _thumbnails = blobServiceClient.GetBlobContainerClient(ClaimPhotoStorage.ThumbnailsContainer);
     private readonly QueueClient _results = queueServiceClient.GetQueueClient(ClaimPhotoStorage.ResultsQueue);
-    private readonly Dictionary<string, DateTimeOffset> _retriggeredAt = [];
+    private readonly Dictionary<string, (int Count, DateTimeOffset LastAt)> _retriggers = [];
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -104,6 +105,7 @@ public sealed class PhotoResultsWorker(
         activity?.SetTag("messaging.message.id", message.MessageId);
         activity?.SetTag("claims.claim.number", result.ClaimNumber);
         activity?.SetTag("claims.photo.name", result.FileName);
+        activity?.SetTag("claims.photo.upload_id", result.UploadId);
         activity?.SetTag("claims.photo.quality", result.Quality.ToTagValue());
 
         if (catalog.ApplyResult(result) is { } photo)
@@ -114,25 +116,31 @@ public sealed class PhotoResultsWorker(
             activity?.AddEvent(new ActivityEvent("catalog.updated", tags: new ActivityTagsCollection { ["claims.photo.status"] = photo.Status.ToString() }));
             logger.PhotoReviewed(result.ClaimNumber, result.FileName, photo.Status.ToString(), turnaround.TotalMilliseconds);
         }
+        else
+        {
+            // The upload was deleted or replaced since, or this is a repeat result after a retrigger.
+            activity?.AddEvent(new ActivityEvent("result.ignored"));
+        }
 
         await _results.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
     }
 
     // The blob trigger's container scan can miss a blob that's uploaded while a scan is running
     // (Azure/azure-sdk-for-net#62763). Rewriting the photo's metadata gives it a new ETag and Last-Modified time,
-    // so the next scan picks it up; the metadata still carries the upload's trace context.
+    // so the next scan picks it up; the metadata still carries the upload's trace context and upload ID.
+    // After MaxRetriggers touches without a result the photo is marked timed out, so it can be uploaded again.
     private async Task RetriggerStalledPhotosAsync(CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
         var processing = catalog.GetPhotos().Where(p => p.Status is PhotoStatus.Processing).ToList();
 
-        foreach (var key in _retriggeredAt.Keys.Except(processing.Select(p => p.BlobName)).ToList())
+        foreach (var uploadId in _retriggers.Keys.Except(processing.Select(p => p.UploadId)).ToList())
         {
-            _retriggeredAt.Remove(key);
+            _retriggers.Remove(uploadId);
         }
 
         var stalled = processing
-            .Where(p => now - (_retriggeredAt.TryGetValue(p.BlobName, out var at) ? at : p.UploadedAt) > s_stalledAfter)
+            .Where(p => now - (_retriggers.TryGetValue(p.UploadId, out var retriggers) ? retriggers.LastAt : p.UploadedAt) > s_stalledAfter)
             .ToList();
 
         if (stalled.Count == 0)
@@ -145,12 +153,30 @@ public sealed class PhotoResultsWorker(
 
         foreach (var photo in stalled)
         {
-            _retriggeredAt[photo.BlobName] = now;
+            var count = _retriggers.GetValueOrDefault(photo.UploadId).Count;
+            if (count >= MaxRetriggers)
+            {
+                if (catalog.MarkTimedOut(photo) is not null)
+                {
+                    logger.PhotoTimedOut(photo.ClaimNumber, photo.FileName, count);
+                }
+
+                continue;
+            }
+
+            _retriggers[photo.UploadId] = (count + 1, now);
             var blob = _photos.GetBlobClient(photo.BlobName);
             try
             {
+                // Touch only this upload, and only the version just read: IfMatch fails if a replacement lands in
+                // between, so its metadata (trace context, upload ID) is never overwritten with this one's.
                 var properties = (await blob.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
-                await blob.SetMetadataAsync(properties.Metadata, cancellationToken: cancellationToken);
+                if (ClaimPhotoStorage.UploadIdOf(properties.Metadata, photo.FileName) != photo.UploadId)
+                {
+                    continue;
+                }
+
+                await blob.SetMetadataAsync(properties.Metadata, new BlobRequestConditions { IfMatch = properties.ETag }, cancellationToken);
 
                 telemetry.PhotoRetriggered();
                 logger.PhotoRetriggered(photo.ClaimNumber, photo.FileName, (now - photo.UploadedAt).TotalSeconds);
@@ -159,10 +185,16 @@ public sealed class PhotoResultsWorker(
             {
                 catalog.Remove(photo);
             }
+            catch (RequestFailedException ex) when (ex.Status == StatusCodes.Status412PreconditionFailed)
+            {
+                // Changed since it was read; that change fires the trigger by itself.
+            }
         }
     }
 
-    // Rebuilds the catalog from storage: a photo is processed when its thumbnail is at least as new as the photo.
+    // Rebuilds the catalog from storage. The function saves its verdict with the thumbnail, named after the upload, so
+    // every processed photo gets its result back (including unreadable ones), and a replaced photo never gets the
+    // previous upload's.
     private async Task LoadCatalogAsync(CancellationToken cancellationToken)
     {
         using var activity = ClaimIntakeTelemetry.ActivitySource.StartActivity("load photo catalog");
@@ -181,14 +213,14 @@ public sealed class PhotoResultsWorker(
                 continue;
             }
 
-            var uploadedAt = blob.Properties.LastModified ?? timeProvider.GetUtcNow();
+            var uploadId = ClaimPhotoStorage.UploadIdOf(blob.Metadata, fileName);
             var originalFileName = blob.Metadata.TryGetValue(ClaimPhotoStorage.Metadata.OriginalFileName, out var original)
                 ? Uri.UnescapeDataString(original)
                 : fileName;
-            var photo = new ClaimPhoto(claimNumber, fileName, originalFileName, blob.Properties.ContentLength ?? 0, uploadedAt);
+            var photo = new ClaimPhoto(claimNumber, fileName, uploadId, originalFileName, blob.Properties.ContentLength ?? 0,
+                blob.Properties.LastModified ?? timeProvider.GetUtcNow());
 
-            if (thumbnails.TryGetValue(blob.Name, out var thumbnail) &&
-                thumbnail.Properties.LastModified >= uploadedAt &&
+            if (thumbnails.TryGetValue(ClaimPhotoStorage.ThumbnailName(claimNumber, uploadId), out var thumbnail) &&
                 PhotoQualityNames.FromTagValue(Read(thumbnail.Metadata, ClaimPhotoStorage.Metadata.Quality)) is { } quality)
             {
                 photo = photo with

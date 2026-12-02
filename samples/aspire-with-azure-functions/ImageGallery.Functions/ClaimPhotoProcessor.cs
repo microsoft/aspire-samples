@@ -37,6 +37,7 @@ public sealed class ClaimPhotoProcessor(
     {
         var cancellationToken = context.CancellationToken;
         var metadata = ReadBlobMetadata(context);
+        var uploadId = ClaimPhotoStorage.UploadIdOf(metadata, name);
 
         // Blob triggers have no message headers, so the front end wrote its W3C trace context into the blob's
         // metadata. Parenting on it makes this invocation part of the upload's trace; the link keeps the
@@ -65,19 +66,40 @@ public sealed class ClaimPhotoProcessor(
         activity?.SetTag("faas.document.name", $"{claim}/{name}");
         activity?.SetTag("claims.claim.number", claim);
         activity?.SetTag("claims.photo.name", name);
+        activity?.SetTag("claims.photo.upload_id", uploadId);
 
         telemetry.Started();
         var startTime = Stopwatch.GetTimestamp();
 
         try
         {
-            var download = (await photo.DownloadContentAsync(cancellationToken)).Value;
+            BlobDownloadResult download;
+            try
+            {
+                download = (await photo.DownloadContentAsync(cancellationToken)).Value;
+            }
+            catch (RequestFailedException ex) when (ex.Status == 404)
+            {
+                SkipStaleUpload(activity, claim, name, uploadId);
+                return;
+            }
+
+            // The trace context and upload ID above come from the blob version that fired this trigger. If the photo
+            // was replaced since, these bytes belong to the newer upload, which fires its own invocation.
+            if (ClaimPhotoStorage.UploadIdOf(download.Details.Metadata, name) != uploadId)
+            {
+                SkipStaleUpload(activity, claim, name, uploadId);
+                return;
+            }
+
             activity?.SetTag("claims.photo.size", download.Details.ContentLength);
 
-            RenderedThumbnail rendered;
+            RenderedThumbnail? rendered = null;
+            PhotoQuality quality;
             try
             {
                 rendered = RenderThumbnail(download.Content, cancellationToken);
+                quality = Math.Min(rendered.Width, rendered.Height) < MinimumShortEdge ? PhotoQuality.LowResolution : PhotoQuality.Ok;
             }
             catch (InvalidDataException ex)
             {
@@ -86,38 +108,52 @@ public sealed class ClaimPhotoProcessor(
                 activity?.AddException(ex);
                 telemetry.Failed("unreadable_image");
                 logger.PhotoUnreadable(ex, claim, name);
-
-                await SendResultAsync(new PhotoProcessed(claim, name, PhotoQuality.Unreadable, null, null, null, null, DateTimeOffset.UtcNow, null, null), cancellationToken);
-                return;
+                quality = PhotoQuality.Unreadable;
             }
 
-            var quality = Math.Min(rendered.Width, rendered.Height) < MinimumShortEdge ? PhotoQuality.LowResolution : PhotoQuality.Ok;
             activity?.SetTag("claims.photo.quality", quality.ToTagValue());
 
             if (quality is PhotoQuality.LowResolution)
             {
                 activity?.AddEvent(new ActivityEvent("photo.retake_requested", tags: new ActivityTagsCollection { ["claims.photo.minimum_short_edge"] = MinimumShortEdge }));
-                logger.RetakeRequested(claim, name, rendered.Width, rendered.Height, MinimumShortEdge);
+                logger.RetakeRequested(claim, name, rendered!.Width, rendered.Height, MinimumShortEdge);
             }
 
-            await _thumbnails.GetBlobClient($"{claim}/{name}").UploadAsync(rendered.Thumbnail, new BlobUploadOptions
+            // One blob per upload holds the thumbnail and the verdict (just the verdict for an unreadable photo),
+            // so the front end can restore every result after a restart.
+            var thumbnail = _thumbnails.GetBlobClient(ClaimPhotoStorage.ThumbnailName(claim, uploadId));
+            var verdict = new Dictionary<string, string> { [ClaimPhotoStorage.Metadata.Quality] = quality.ToTagValue() };
+            if (rendered is not null)
             {
-                HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg" },
-                Metadata = new Dictionary<string, string>
-                {
-                    [ClaimPhotoStorage.Metadata.Width] = rendered.Width.ToString(),
-                    [ClaimPhotoStorage.Metadata.Height] = rendered.Height.ToString(),
-                    [ClaimPhotoStorage.Metadata.Quality] = quality.ToTagValue()
-                }
+                verdict[ClaimPhotoStorage.Metadata.Width] = rendered.Width.ToString();
+                verdict[ClaimPhotoStorage.Metadata.Height] = rendered.Height.ToString();
+            }
+
+            await thumbnail.UploadAsync(rendered?.Thumbnail ?? BinaryData.Empty, new BlobUploadOptions
+            {
+                HttpHeaders = rendered is null ? null : new BlobHttpHeaders { ContentType = "image/jpeg" },
+                Metadata = verdict
             }, cancellationToken);
-            activity?.AddEvent(new ActivityEvent("thumbnail.saved"));
+            activity?.AddEvent(new ActivityEvent(rendered is null ? "verdict.saved" : "thumbnail.saved"));
+
+            // The photo may have been deleted or replaced while this ran. Don't leave a thumbnail or send a result
+            // for an upload that's gone.
+            if (!await IsCurrentUploadAsync(photo, name, uploadId, cancellationToken))
+            {
+                await thumbnail.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+                SkipStaleUpload(activity, claim, name, uploadId);
+                return;
+            }
 
             await SendResultAsync(new PhotoProcessed(
-                claim, name, quality, rendered.Width, rendered.Height, rendered.ThumbnailWidth, rendered.ThumbnailHeight, DateTimeOffset.UtcNow, null, null), cancellationToken);
+                claim, name, uploadId, quality, rendered?.Width, rendered?.Height, rendered?.ThumbnailWidth, rendered?.ThumbnailHeight, DateTimeOffset.UtcNow, null, null), cancellationToken);
 
-            var elapsed = Stopwatch.GetElapsedTime(startTime);
-            telemetry.Processed(quality.ToTagValue(), rendered.Format, elapsed);
-            logger.PhotoProcessed(claim, name, rendered.Width, rendered.Height, quality.ToTagValue(), rendered.ThumbnailWidth, rendered.ThumbnailHeight, elapsed.TotalMilliseconds);
+            if (rendered is not null)
+            {
+                var elapsed = Stopwatch.GetElapsedTime(startTime);
+                telemetry.Processed(quality.ToTagValue(), rendered.Format, elapsed);
+                logger.PhotoProcessed(claim, name, rendered.Width, rendered.Height, quality.ToTagValue(), rendered.ThumbnailWidth, rendered.ThumbnailHeight, elapsed.TotalMilliseconds);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -131,6 +167,25 @@ public sealed class ClaimPhotoProcessor(
         finally
         {
             telemetry.Stopped();
+        }
+    }
+
+    private void SkipStaleUpload(Activity? activity, string claim, string name, string uploadId)
+    {
+        activity?.AddEvent(new ActivityEvent("upload.superseded"));
+        logger.UploadSuperseded(claim, name, uploadId);
+    }
+
+    private static async Task<bool> IsCurrentUploadAsync(BlobClient photo, string name, string uploadId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var properties = (await photo.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
+            return ClaimPhotoStorage.UploadIdOf(properties.Metadata, name) == uploadId;
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return false;
         }
     }
 

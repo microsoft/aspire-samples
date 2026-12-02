@@ -31,4 +31,7 @@ internal static partial class Log
 
     [LoggerMessage(10, LogLevel.Warning, "Claim {ClaimNumber} photo {FileName} is still waiting for the blob trigger after {WaitSeconds:F0} s; touched its metadata so the next container scan picks it up")]
     public static partial void PhotoRetriggered(this ILogger logger, string claimNumber, string fileName, double waitSeconds);
+
+    [LoggerMessage(11, LogLevel.Warning, "Claim {ClaimNumber} photo {FileName} still has no result after {RetriggerCount} retriggers; marked it timed out so it can be uploaded again")]
+    public static partial void PhotoTimedOut(this ILogger logger, string claimNumber, string fileName, int retriggerCount);
 }
