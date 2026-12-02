@@ -43,6 +43,19 @@ Content-Type: application/json
 
 { "email": "not-an-email", "customerName": "", "expiresInMinutes": 600 }
 
+### 400 problem details: carrier must be ups, fedex, usps, or dhl
+POST {{NotificationService_HostAddress}}/api/emails/shipping-notifications
+Content-Type: application/json
+
+{
+  "email": "maya.chen@example.com",
+  "customerName": "Maya Chen",
+  "orderNumber": "CO-104582",
+  "carrier": 99,
+  "trackingNumber": "1Z999AA10123456784",
+  "estimatedDelivery": "2026-11-27"
+}
+
 ### Preview a template (HTML)
 GET {{NotificationService_HostAddress}}/api/emails/templates/shipping-notification/preview
 

@@ -16,7 +16,8 @@ builder.Services.AddProblemDetails();
 builder.Services.AddValidation();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.KebabCaseLower));
+    // Carriers and templates are names in the API; reject numbers so undefined values can't slip through.
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
     options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
 });
 
@@ -67,7 +68,12 @@ builder.Services.AddOpenApi(options =>
 
 var app = builder.Build();
 
-app.UseExceptionHandler();
+// In Development the developer exception page reports malformed request bodies as 400 with details.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler();
+}
+
 app.UseStatusCodePages();
 
 app.MapOpenApi();

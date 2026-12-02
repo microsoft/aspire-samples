@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MailKit.Client;
+using MailKit.Net.Smtp;
 using MimeKit;
 
 namespace NotificationService;
@@ -74,13 +75,22 @@ public sealed class EmailSender(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            // SMTP error replies can echo the full recipient address, so record the error type and
+            // SMTP status code instead of the exception message.
             var errorType = exception.GetType().Name;
             telemetry.Failed(email.Template, timeProvider.GetElapsedTime(start), errorType);
-            activity?.AddException(exception);
-            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            activity?.SetStatus(ActivityStatusCode.Error, errorType);
             activity?.SetTag("error.type", errorType);
-            logger.EmailSendFailed(exception, template, recipient, errorType);
+            if (exception is SmtpCommandException smtp)
+            {
+                activity?.SetTag("smtp.status_code", (int)smtp.StatusCode);
+            }
+            logger.EmailSendFailed(template, recipient, errorType);
             throw new EmailDeliveryException(errorType, exception);
+        }
+        finally
+        {
+            telemetry.SendFinished();
         }
     }
 

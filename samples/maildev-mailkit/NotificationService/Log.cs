@@ -8,7 +8,7 @@ internal static partial class Log
 
     [LoggerMessage(EventId = 1001, Level = LogLevel.Error,
         Message = "Failed to send {Template} email to {Recipient}: {ErrorType}")]
-    public static partial void EmailSendFailed(this ILogger logger, Exception exception, string template, string recipient, string errorType);
+    public static partial void EmailSendFailed(this ILogger logger, string template, string recipient, string errorType);
 
     [LoggerMessage(EventId = 1002, Level = LogLevel.Information,
         Message = "Issued password reset link for {Recipient}, valid until {ExpiresAt:u}")]

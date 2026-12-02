@@ -107,7 +107,7 @@ In the Aspire dashboard, run **Send sample emails** on the **notifications** res
 | `GET` | `/api/emails/templates/{template}/preview` | Renders a template with sample data, without sending it |
 | `POST` | `/dev/sample-emails` | Development only: sends six emails across every template (used by the dashboard command) |
 
-Successful sends return `202 Accepted` with a receipt that holds the `Message-ID` and the masked recipient (for example `m***@example.com`). Invalid requests return `400` validation `ProblemDetails`, an unknown template preview returns `404`, and an unreachable SMTP server returns `503`. `NotificationService/NotificationService.http` has a request for each case.
+Successful sends return `202 Accepted` with a receipt that holds the `Message-ID` and the masked recipient (for example `m***@example.com`). Invalid requests return `400` `ProblemDetails`: validation failures list each field under `errors`, and bodies that can't be read (a missing required property or an unknown `carrier`) are rejected before validation. An unknown template preview returns `404`, and an unreachable SMTP server returns `503`. `NotificationService/NotificationService.http` has a request for each case.
 
 ```http
 POST /api/emails/shipping-notifications
@@ -145,7 +145,7 @@ Content-Type: application/json
 
 - Each email is a `send <template> email` span from the `Contoso.Notifications` activity source. It carries `email.template`, `email.recipient` (masked), `email.subject`, `email.message_id`, `email.size`, and `contoso.order.number`, plus `email.rendered` and `smtp.accepted` events (with the SMTP server response).
 - MailKit's own `Connect`, `Authenticate`, and `Send` client spans (from `MailKit.Net.SmtpClient`) nest under the domain span. A batch reuses one SMTP connection, so only the first email connects and authenticates.
-- Failed sends set the span status to error, record the exception, and add `error.type`.
+- Failed sends set the span status to error and add `error.type`, plus `smtp.status_code` when the server rejects a command. SMTP error replies can echo the full recipient address, so the exception message isn't recorded on the span or in the log.
 
 ### Metrics
 

@@ -53,10 +53,12 @@ public sealed class NotificationTelemetry
 
     public void SendStarted() => _sendsInFlight.Add(1);
 
+    /// <summary>Call once per <see cref="SendStarted"/>, whether the send succeeded, failed, or was canceled.</summary>
+    public void SendFinished() => _sendsInFlight.Add(-1);
+
     public void Sent(EmailTemplate template, TimeSpan elapsed, long sizeBytes)
     {
         var tag = TemplateTag(template);
-        _sendsInFlight.Add(-1);
         _emailsSent.Add(1, tag);
         _messageSize.Record(sizeBytes, tag);
         _sendDuration.Record(elapsed.TotalSeconds, tag, new("outcome", "sent"));
@@ -65,7 +67,6 @@ public sealed class NotificationTelemetry
     public void Failed(EmailTemplate template, TimeSpan elapsed, string errorType)
     {
         var tag = TemplateTag(template);
-        _sendsInFlight.Add(-1);
         _emailsFailed.Add(1, tag, new("error.type", errorType));
         _sendDuration.Record(elapsed.TotalSeconds, tag, new("outcome", "failed"));
     }

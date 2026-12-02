@@ -22,7 +22,7 @@ public enum Carrier
 }
 
 [Description("Sends an order confirmation after checkout completes.")]
-public sealed class OrderConfirmationRequest
+public sealed class OrderConfirmationRequest : IValidatableObject
 {
     [Description("The customer's email address.")]
     [Required, EmailAddress, StringLength(254)]
@@ -51,6 +51,15 @@ public sealed class OrderConfirmationRequest
     [Description("Where the order ships.")]
     [Required]
     public required ShippingAddress ShipTo { get; init; }
+
+    // Validation checks each line item but skips null elements, so reject them here.
+    IEnumerable<ValidationResult> IValidatableObject.Validate(ValidationContext validationContext)
+    {
+        if (Items is not null && Items.Any(item => item is null))
+        {
+            yield return new ValidationResult("Every line item must be an object.", [nameof(Items)]);
+        }
+    }
 }
 
 [Description("A purchased product.")]
@@ -125,14 +134,14 @@ public sealed class ShippingNotificationRequest
     public required string OrderNumber { get; init; }
 
     [Description("The carrier delivering the parcel.")]
-    public Carrier Carrier { get; init; }
+    public required Carrier Carrier { get; init; }
 
     [Description("The carrier's tracking number.")]
     [Required, StringLength(40, MinimumLength = 6)]
     public required string TrackingNumber { get; init; }
 
     [Description("The carrier's estimated delivery date.")]
-    public DateOnly EstimatedDelivery { get; init; }
+    public required DateOnly EstimatedDelivery { get; init; }
 
     [Description("Number of items in the parcel.")]
     [Range(1, 999)]

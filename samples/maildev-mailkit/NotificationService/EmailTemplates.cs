@@ -35,7 +35,7 @@ public static class EmailTemplates
                 <tr>
                   <td style="padding:14px 0;border-bottom:1px solid #ece6dc;">
                     <div style="font-weight:600;color:#1f2a24;">{E(item.Name)}</div>
-                    <div style="font-size:12px;color:#7a8079;margin-top:2px;">SKU {E(item.Sku)} &middot; Qty {item.Quantity}</div>
+                    <div style="font-size:12px;color:#646b64;margin-top:2px;">SKU {E(item.Sku)} &middot; Qty {item.Quantity}</div>
                   </td>
                   <td align="right" style="padding:14px 0;border-bottom:1px solid #ece6dc;font-weight:600;color:#1f2a24;white-space:nowrap;">{Money(item.UnitPrice * item.Quantity)}</td>
                 </tr>
@@ -47,11 +47,11 @@ public static class EmailTemplates
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f4ee;border-radius:10px;margin:0 0 24px;">
               <tr>
                 <td style="padding:16px 20px;">
-                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7a8079;">Order number</div>
+                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#646b64;">Order number</div>
                   <div style="font-size:18px;font-weight:700;color:#1f3d2b;">{E(request.OrderNumber)}</div>
                 </td>
                 <td align="right" style="padding:16px 20px;">
-                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7a8079;">Order total</div>
+                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#646b64;">Order total</div>
                   <div style="font-size:18px;font-weight:700;color:#1f3d2b;">{Money(total)}</div>
                 </td>
               </tr>
@@ -66,7 +66,7 @@ public static class EmailTemplates
                 <td align="right" style="padding:12px 0 0;font-size:16px;font-weight:700;color:#1f2a24;border-top:2px solid #1f3d2b;">{Money(total)}</td>
               </tr>
             </table>
-            <div style="margin:28px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7a8079;">Shipping to</div>
+            <div style="margin:28px 0 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#646b64;">Shipping to</div>
             <div style="margin:6px 0 0;color:#1f2a24;">{E(request.CustomerName)}<br>{E(request.ShipTo.Line1)}<br>{E(request.ShipTo.City)}, {E(request.ShipTo.Region)} {E(request.ShipTo.PostalCode)}</div>
             """;
 
@@ -106,10 +106,10 @@ public static class EmailTemplates
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0 0;background:#fff7ec;border-left:4px solid #e07a2f;border-radius:6px;">
               <tr><td style="padding:14px 18px;font-size:14px;color:#5b4a36;">
                 <strong>Didn't ask for this?</strong> You can safely ignore this email &mdash; your password won't change. If you keep getting these, contact
-                <a href="{StoreUrl}/help" style="color:#b85a17;">Contoso Outfitters support</a>.
+                <a href="{StoreUrl}/help" style="color:#b05316;">Contoso Outfitters support</a>.
               </td></tr>
             </table>
-            <p style="margin:20px 0 0;font-size:12px;color:#7a8079;">Link expires {expiresAt.ToString("MMMM d 'at' h:mm tt 'UTC'", Usd)}.</p>
+            <p style="margin:20px 0 0;font-size:12px;color:#646b64;">Link expires {expiresAt.ToString("MMMM d 'at' h:mm tt 'UTC'", Usd)}.</p>
             """;
 
         var html = Layout(
@@ -140,7 +140,8 @@ public static class EmailTemplates
             Carrier.Ups => ("UPS", $"https://www.ups.com/track?tracknum={Uri.EscapeDataString(request.TrackingNumber)}"),
             Carrier.FedEx => ("FedEx", $"https://www.fedex.com/fedextrack/?trknbr={Uri.EscapeDataString(request.TrackingNumber)}"),
             Carrier.Usps => ("USPS", $"https://tools.usps.com/go/TrackConfirmAction?tLabels={Uri.EscapeDataString(request.TrackingNumber)}"),
-            _ => ("DHL", $"https://www.dhl.com/us-en/home/tracking.html?tracking-id={Uri.EscapeDataString(request.TrackingNumber)}")
+            Carrier.Dhl => ("DHL", $"https://www.dhl.com/us-en/home/tracking.html?tracking-id={Uri.EscapeDataString(request.TrackingNumber)}"),
+            _ => throw new ArgumentOutOfRangeException(nameof(request), request.Carrier, "Unsupported carrier.")
         };
         var eta = request.EstimatedDelivery.ToString("dddd, MMMM d", Usd);
         var items = request.ItemCount == 1 ? "1 item" : $"{request.ItemCount} items";
@@ -158,11 +159,11 @@ public static class EmailTemplates
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f4ee;border-radius:10px;">
               <tr>
                 <td style="padding:18px 20px;">
-                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7a8079;">Estimated delivery</div>
+                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#646b64;">Estimated delivery</div>
                   <div style="font-size:20px;font-weight:700;color:#1f3d2b;margin-top:2px;">{E(eta)}</div>
                 </td>
                 <td align="right" style="padding:18px 20px;">
-                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7a8079;">{E(carrierName)} tracking</div>
+                  <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#646b64;">{E(carrierName)} tracking</div>
                   <div style="font-family:Consolas,Menlo,monospace;font-size:15px;color:#1f2a24;margin-top:4px;">{E(request.TrackingNumber)}</div>
                 </td>
               </tr>
@@ -217,11 +218,11 @@ public static class EmailTemplates
                   </tr>
                   <tr>
                     <td style="background:#ffffff;padding:36px 32px 32px;">
-                      <div style="font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#e07a2f;">{E(eyebrow)}</div>
+                      <div style="font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#b05316;">{E(eyebrow)}</div>
                       <h1 style="margin:6px 0 20px;font-size:26px;line-height:1.25;color:#1f2a24;">{E(title)}</h1>
                       {body}
                       <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0 0;">
-                        <tr><td style="background:#e07a2f;border-radius:8px;">
+                        <tr><td style="background:#b05316;border-radius:8px;">
                           <a href="{E(ctaUrl)}" style="display:inline-block;padding:13px 26px;color:#ffffff;font-weight:700;text-decoration:none;">{E(ctaLabel)} &rarr;</a>
                         </td></tr>
                       </table>
@@ -229,7 +230,7 @@ public static class EmailTemplates
                     </td>
                   </tr>
                   <tr>
-                    <td style="background:#f7f4ee;border-radius:0 0 14px 14px;padding:22px 32px;font-size:12px;color:#7a8079;">
+                    <td style="background:#f7f4ee;border-radius:0 0 14px 14px;padding:22px 32px;font-size:12px;color:#646b64;">
                       Contoso Outfitters &middot; 1200 NW Naito Pkwy, Portland, OR 97209<br>
                       Questions? Reply to this email or visit <a href="{StoreUrl}/help" style="color:#1f3d2b;">contoso-outfitters.example/help</a>.
                     </td>
@@ -252,7 +253,7 @@ public static class EmailTemplates
     private static string Step(string label, bool done) => $"""
         <td align="center" width="25%" style="padding:0 4px;">
           <div style="height:6px;border-radius:3px;background:{(done ? "#2f7a4f" : "#e2ddd3")};"></div>
-          <div style="margin-top:8px;font-size:12px;font-weight:{(done ? "700" : "400")};color:{(done ? "#1f3d2b" : "#9aa09a")};">{(done ? "&#10003; " : "")}{label}</div>
+          <div style="margin-top:8px;font-size:12px;font-weight:{(done ? "700" : "400")};color:{(done ? "#1f3d2b" : "#646b64")};">{(done ? "&#10003; " : "")}{label}</div>
         </td>
         """;
 
