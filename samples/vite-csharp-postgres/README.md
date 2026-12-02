@@ -28,7 +28,7 @@ flowchart LR
 
 ## What This Demonstrates
 
-- **addDotnetProject**: ASP.NET Core Minimal API with EF Core, `TypedResults`, and RFC 9457 problem details for 400, 404 and 409
+- **addDotnetProject**: ASP.NET Core Minimal API with EF Core, `TypedResults`, optimistic concurrency on PostgreSQL's `xmin` row version, and RFC 9457 problem details for 400, 404 and 409
 - **addViteApp + withOtlpExporter(HttpProtobuf)**: React + TypeScript frontend with browser telemetry (document load, fetch, and UI action spans)
 - **addPostgres**: PostgreSQL database with pgAdmin and a persistent data volume
 - **AddNpgsqlDbContext**: Connection string injection, health check, retries, and Npgsql traces and metrics

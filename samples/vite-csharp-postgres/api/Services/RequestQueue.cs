@@ -100,6 +100,7 @@ public sealed class RequestQueue(
 
     /// <summary>Applies the changes, including at most one status transition.</summary>
     /// <returns><see langword="null"/> when the changes were saved; otherwise why the status change conflicts with the request's state.</returns>
+    /// <exception cref="DbUpdateConcurrencyException">Someone else changed or deleted the request after it was loaded; nothing was saved.</exception>
     public async Task<string?> UpdateAsync(ServiceRequest request, UpdateServiceRequest changes, CancellationToken cancellationToken)
     {
         using var activity = ServiceDeskTelemetry.ActivitySource.StartActivity("servicedesk.update_request");
@@ -112,6 +113,9 @@ public sealed class RequestQueue(
             RecordRejectedTransition(request, rejectedTarget, reason);
             return reason;
         }
+
+        var fromStatus = request.Status;
+        var wasOpen = request.IsOpen;
 
         if (changes.Title is { } title)
         {
@@ -129,18 +133,34 @@ public sealed class RequestQueue(
             request.Priority = changes.Priority!.Value;
         }
 
-        if (target is { } to)
+        try
         {
-            await TransitionAsync(request, to, cancellationToken);
+            if (target is { } to)
+            {
+                await TransitionAsync(request, to, cancellationToken);
+            }
+            else
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
         }
-        else
+        catch (DbUpdateConcurrencyException)
         {
-            await db.SaveChangesAsync(cancellationToken);
+            // Someone else saved this request after it was loaded, so nothing was saved: count the lost move as rejected.
+            if (target is { } lostTarget)
+            {
+                telemetry.Transition(fromStatus, lostTarget, accepted: false);
+            }
+
+            OnConcurrentChange(activity, request, "update");
+            throw;
         }
 
         if (previousPriority is { } from)
         {
-            if (request.IsOpen)
+            // Move the request's existing open count to the new priority. A resolve or reopen in the same update has
+            // already counted it out of, or into, the new priority.
+            if (wasOpen)
             {
                 telemetry.OpenRequestsChanged(from, -1);
                 telemetry.OpenRequestsChanged(request.Priority, 1);
@@ -158,13 +178,22 @@ public sealed class RequestQueue(
         return null;
     }
 
+    /// <exception cref="DbUpdateConcurrencyException">Someone else changed or deleted the request after it was loaded; nothing was deleted.</exception>
     public async Task DeleteAsync(ServiceRequest request, CancellationToken cancellationToken)
     {
         using var activity = ServiceDeskTelemetry.ActivitySource.StartActivity("servicedesk.delete_request");
         activity.SetRequestTags(request);
 
         db.Requests.Remove(request);
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            OnConcurrentChange(activity, request, "delete");
+            throw;
+        }
 
         if (request.IsOpen)
         {
@@ -179,16 +208,29 @@ public sealed class RequestQueue(
     {
         using var activity = ServiceDeskTelemetry.ActivitySource.StartActivity("servicedesk.seed");
 
-        var openBefore = await db.Requests
-            .Where(r => r.Status != RequestStatus.Resolved)
-            .GroupBy(r => r.Priority)
-            .Select(g => new { Priority = g.Key, Count = g.Count() })
-            .ToListAsync(cancellationToken);
+        // Delete and insert in one transaction so a failure keeps the existing queue. Aspire's EF Core integration retries
+        // transient errors, so the transaction runs inside the execution strategy, which replays the whole block on retry
+        // (and keeps the new entities pending until it commits).
+        var openBefore = await db.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
-        await db.Requests.ExecuteDeleteAsync(cancellationToken);
-        db.Requests.AddRange(requests);
-        await db.SaveChangesAsync(cancellationToken);
+            var open = await db.Requests
+                .Where(r => r.Status != RequestStatus.Resolved)
+                .GroupBy(r => r.Priority)
+                .Select(g => new { Priority = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
 
+            await db.Requests.ExecuteDeleteAsync(ct);
+            db.Requests.AddRange(requests);
+            await db.SaveChangesAsync(acceptAllChangesOnSuccess: false, ct);
+            await transaction.CommitAsync(ct);
+            return open;
+        }, cancellationToken);
+
+        db.ChangeTracker.AcceptAllChanges();
+
+        // The new queue is committed: move the open-requests metric from the old queue to the new one.
         foreach (var group in openBefore)
         {
             telemetry.OpenRequestsChanged(group.Priority, -group.Count);
@@ -281,6 +323,15 @@ public sealed class RequestQueue(
                 logger.RequestReopened(request.Id, request.AssignedTo);
                 break;
         }
+    }
+
+    // The request's Version (xmin) no longer matches the database. Detach it so this DbContext can keep saving other
+    // requests (the simulator reuses it), and mark the span as failed.
+    private void OnConcurrentChange(Activity? activity, ServiceRequest request, string operation)
+    {
+        db.Entry(request).State = EntityState.Detached;
+        activity?.SetStatus(ActivityStatusCode.Error, "Request changed by someone else");
+        logger.ConcurrentChange(operation, request.Id);
     }
 
     private void RecordRejectedTransition(ServiceRequest request, RequestStatus to, string reason)

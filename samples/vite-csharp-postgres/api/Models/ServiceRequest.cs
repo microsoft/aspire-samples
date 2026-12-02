@@ -40,6 +40,9 @@ public class ServiceRequest
     public DateTime DueAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
 
+    /// <summary>Row version (PostgreSQL's <c>xmin</c> system column), used as an optimistic concurrency token.</summary>
+    public uint Version { get; set; }
+
     public bool IsOpen => Status != RequestStatus.Resolved;
 
     public bool IsOverdue(DateTime now) => IsOpen && DueAt < now;

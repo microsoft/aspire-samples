@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { api, traced, type Category, type Priority, type QueueSummary, type ServiceRequest, type Status } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { api, traced, type Category, type InSpan, type NewRequest, type Priority, type QueueSummary, type ServiceRequest, type Status } from './api';
 import { Icon, type IconName } from './Icon';
 
 /** The signed-in service desk agent: "Pick up" assigns requests to them. */
@@ -107,18 +107,24 @@ export default function App() {
   const [fresh, setFresh] = useState<number | null>(null);
   const now = useNow();
 
+  // Bumped by every refresh and by every change the UI shows, so only the latest refresh is applied, and never one
+  // that may have read the queue before a create, delete or status change.
+  const version = useRef(0);
+
   const load = useCallback(async () => {
+    const current = ++version.current;
     try {
       const [list, counts] = await traced('load queue', {}, (inSpan) =>
-        Promise.all([inSpan(() => api.list()), inSpan(() => api.summary())])
+        Promise.all([api.list(inSpan), inSpan(() => api.summary())])
       );
+      if (current !== version.current) return;
       setRequests(sortQueue(list));
       setSummary(counts);
       setError('');
     } catch (err) {
-      setError(errorMessage(err));
+      if (current === version.current) setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (current === version.current) setLoading(false);
     }
   }, []);
 
@@ -129,12 +135,22 @@ export default function App() {
     return () => window.removeEventListener('focus', load);
   }, [load]);
 
+  /** Shows a saved change and discards any refresh still in flight. */
+  const applyChange = (update: (current: ServiceRequest[]) => ServiceRequest[]) => {
+    version.current++;
+    setRequests((current) => sortQueue(update(current)));
+  };
+
+  /** The change is already saved, so a failed summary refresh is reported without failing the action. */
+  const refreshSummary = (inSpan: InSpan) =>
+    inSpan(() => api.summary()).then(setSummary, (err) => setError(`Couldn't refresh the queue summary: ${errorMessage(err)}`));
+
   const withBusy = async (id: number, work: () => Promise<string>) => {
     if (busy.has(id)) return;
     setBusy((current) => new Set(current).add(id));
+    setError('');
     try {
       setNotice(await work());
-      setError('');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -159,8 +175,8 @@ export default function App() {
         async (inSpan) => {
           const changes = action === 'pick up' ? { status, assignedTo: AGENT } : { status };
           const updated = await inSpan(() => api.update(request.id, changes));
-          setRequests((current) => sortQueue(current.map((r) => (r.id === request.id ? updated : r))));
-          setSummary(await inSpan(() => api.summary()));
+          applyChange((current) => current.map((r) => (r.id === request.id ? updated : r)));
+          await refreshSummary(inSpan);
           if (status === 'Resolved') {
             const hours = duration(Date.parse(updated.resolvedAt ?? '') - Date.parse(updated.createdAt));
             return `Resolved ${ticket(request.id)} in ${hours}.`;
@@ -174,29 +190,31 @@ export default function App() {
     withBusy(request.id, () =>
       traced('delete request', { 'servicedesk.request.id': request.id }, async (inSpan) => {
         await inSpan(() => api.remove(request.id));
-        setRequests((current) => current.filter((r) => r.id !== request.id));
-        setSummary(await inSpan(() => api.summary()));
+        applyChange((current) => current.filter((r) => r.id !== request.id));
+        await refreshSummary(inSpan);
         return `Deleted ${ticket(request.id)}.`;
       })
     );
 
-  const raise = (draft: Parameters<typeof api.raise>[0]) =>
-    traced(
+  // Resolves once the request is saved, even if the summary refresh fails, so the form clears and a retry can't duplicate it.
+  const raise = (draft: NewRequest) => {
+    setError('');
+    return traced(
       'raise request',
       { 'servicedesk.request.category': draft.category, 'servicedesk.request.priority': draft.priority },
       async (inSpan) => {
         const created = await inSpan(() => api.raise(draft));
-        setRequests((current) => sortQueue([...current, created]));
-        setSummary(await inSpan(() => api.summary()));
+        applyChange((current) => [...current, created]);
         setTab((current) => (current === 'open' || current === 'unassigned' ? current : 'open'));
         setFresh(created.id);
         setNotice(`Raised ${ticket(created.id)}: ${created.title}`);
-        setError('');
+        await refreshSummary(inSpan);
       }
     ).catch((err) => {
       setError(errorMessage(err));
       throw err;
     });
+  };
 
   const counts = useMemo(
     () => Object.fromEntries(TABS.map((t) => [t.id, requests.filter((r) => inTab(r, t.id)).length])) as Record<Tab, number>,
@@ -386,7 +404,8 @@ export default function App() {
         </section>
 
         <aside className="side">
-          <Composer onRaise={raise} />
+          {/* Raising a request before the first load finishes would discard that load and leave the skeleton up. */}
+          <Composer onRaise={raise} disabled={loading} />
         </aside>
       </div>
 
@@ -395,7 +414,7 @@ export default function App() {
   );
 }
 
-function Composer({ onRaise }: { onRaise: (draft: Parameters<typeof api.raise>[0]) => Promise<void> }) {
+function Composer({ onRaise, disabled }: { onRaise: (draft: NewRequest) => Promise<void>; disabled: boolean }) {
   const [title, setTitle] = useState('');
   const [requestedBy, setRequestedBy] = useState('');
   const [category, setCategory] = useState<Category>('Hardware');
@@ -492,7 +511,7 @@ function Composer({ onRaise }: { onRaise: (draft: Parameters<typeof api.raise>[0
         </fieldset>
       </div>
 
-      <button type="submit" className="btn btn-primary btn-block" disabled={saving || !title.trim() || !requestedBy.trim()}>
+      <button type="submit" className="btn btn-primary btn-block" disabled={disabled || saving || !title.trim() || !requestedBy.trim()}>
         <Icon name="plus" size={16} />
         Raise request
       </button>

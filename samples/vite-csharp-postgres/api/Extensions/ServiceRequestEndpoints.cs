@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Api.Models;
 using Api.Services;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
 
 namespace Api.Extensions;
 
@@ -123,9 +124,16 @@ public static class ServiceRequestEndpoints
                     return Invalid(logger, "assignedTo", "Assign the request to an agent before moving it to InProgress.");
                 }
 
-                if (await queue.UpdateAsync(request, body with { Title = title, AssignedTo = assignee }, cancellationToken) is { } conflict)
+                try
                 {
-                    return TypedResults.Problem(title: "Invalid status change", detail: conflict, statusCode: StatusCodes.Status409Conflict);
+                    if (await queue.UpdateAsync(request, body with { Title = title, AssignedTo = assignee }, cancellationToken) is { } conflict)
+                    {
+                        return TypedResults.Problem(title: "Invalid status change", detail: conflict, statusCode: StatusCodes.Status409Conflict);
+                    }
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return ChangedConcurrently(id);
                 }
 
                 return TypedResults.Ok(ServiceRequestDto.From(request, queue.UtcNow));
@@ -138,6 +146,7 @@ public static class ServiceRequestEndpoints
                 release it back to the queue (`InProgress` → `New`) or reopen it (`Resolved` → `InProgress`).
                 Any other move, such as resolving a request nobody has picked up, returns `409 Conflict`.
                 Resolving records the resolution time and whether the request met its SLA.
+                If someone else changes the request at the same time, nothing is saved and it also returns `409 Conflict`.
                 """)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -160,14 +169,27 @@ public static class ServiceRequestEndpoints
                     return NotFound(logger, id);
                 }
 
-                await queue.DeleteAsync(request, cancellationToken);
+                try
+                {
+                    await queue.DeleteAsync(request, cancellationToken);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return ChangedConcurrently(id);
+                }
+
                 return TypedResults.NoContent();
             })
             .WithName("DeleteServiceRequest")
             .WithSummary("Delete a service request")
-            .WithDescription("Permanently removes a request, for example one raised by mistake.")
+            .WithDescription("""
+                Permanently removes a request, for example one raised by mistake.
+                If someone else changes or deletes the request at the same time, nothing is deleted and it returns `409 Conflict`.
+                """)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .WithProblemExample(StatusCodes.Status404NotFound, "Request not found", "No service request exists with ID 1099.");
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithProblemExample(StatusCodes.Status404NotFound, "Request not found", "No service request exists with ID 1099.")
+            .WithProblemExample(StatusCodes.Status409Conflict, ChangedConcurrentlyTitle, ChangedConcurrentlyDetail(1002));
 
         app.MapGet("/api/queue/summary", async (RequestQueue queue, CancellationToken cancellationToken) =>
                 TypedResults.Ok(await queue.SummarizeAsync(cancellationToken)))
@@ -248,6 +270,15 @@ public static class ServiceRequestEndpoints
             detail: $"No service request exists with ID {id}.",
             statusCode: StatusCodes.Status404NotFound);
     }
+
+    // RequestQueue has already logged it and marked the domain span as failed.
+    private static ProblemHttpResult ChangedConcurrently(int id) =>
+        TypedResults.Problem(title: ChangedConcurrentlyTitle, detail: ChangedConcurrentlyDetail(id), statusCode: StatusCodes.Status409Conflict);
+
+    private const string ChangedConcurrentlyTitle = "Request changed";
+
+    private static string ChangedConcurrentlyDetail(int id) =>
+        $"Request SR-{id} was changed by someone else at the same time, so nothing was saved. Reload it and try again.";
 
     // Adds an application/problem+json example to a documented error response.
     private static RouteHandlerBuilder WithProblemExample(

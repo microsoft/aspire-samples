@@ -65,8 +65,20 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
+/** The API's maximum page size. */
+const PAGE_SIZE = 100;
+
 export const api = {
-  list: () => call<ServiceRequest[]>('GET', '/requests?limit=100'),
+  /** The whole queue, page by page. `inSpan` keeps every page's fetch in the caller's span. */
+  async list(inSpan: InSpan): Promise<ServiceRequest[]> {
+    const byId = new Map<number, ServiceRequest>();
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const page = await inSpan(() => call<ServiceRequest[]>('GET', `/requests?offset=${offset}&limit=${PAGE_SIZE}`));
+      // If the queue changes between pages a request can show up twice; keep one copy.
+      page.forEach((request) => byId.set(request.id, request));
+      if (page.length < PAGE_SIZE) return [...byId.values()];
+    }
+  },
   summary: () => call<QueueSummary>('GET', '/queue/summary'),
   raise: (request: NewRequest) => call<ServiceRequest>('POST', '/requests', request),
   update: (id: number, changes: RequestChanges) => call<ServiceRequest>('PATCH', `/requests/${id}`, changes),
@@ -76,7 +88,7 @@ export const api = {
 // No-op until telemetry.ts registers a provider (run mode only).
 const tracer = trace.getTracer('servicedesk-frontend');
 
-type InSpan = <R>(fn: () => R) => R;
+export type InSpan = <R>(fn: () => R) => R;
 
 /**
  * Runs a UI action in its own span. Wrap each fetch in `inSpan` so it is parented to the action span even

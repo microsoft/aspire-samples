@@ -18,6 +18,9 @@ public class ServiceDeskDbContext(DbContextOptions<ServiceDeskDbContext> options
             entity.Property(e => e.Title).IsRequired().HasMaxLength(ServiceRequest.MaxTitleLength);
             entity.Property(e => e.RequestedBy).IsRequired().HasMaxLength(ServiceRequest.MaxPersonNameLength);
             entity.Property(e => e.AssignedTo).HasMaxLength(ServiceRequest.MaxPersonNameLength);
+            // Maps to PostgreSQL's xmin system column (no schema change). EF Core adds it to every UPDATE and DELETE,
+            // so a change someone else saved in the meantime raises DbUpdateConcurrencyException instead of being overwritten.
+            entity.Property(e => e.Version).IsRowVersion();
             entity.Ignore(e => e.IsOpen);
             entity.HasIndex(e => new { e.Status, e.Priority, e.DueAt });
         });

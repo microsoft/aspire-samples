@@ -86,7 +86,8 @@ public sealed class QueueSimulator(ServiceDeskDbContext db, RequestQueue queue, 
 
     /// <summary>
     /// Each round two requests arrive, agents pick up and resolve up to three each, and now and then a resolved request
-    /// is reopened. Every call also tries to resolve a request nobody has picked up, which the queue rejects (409).
+    /// is reopened. Every call also tries to resolve the first new request before anyone picks it up, which the queue
+    /// rejects (409).
     /// </summary>
     public async Task<SimulationResult> SimulateAsync(int rounds, CancellationToken cancellationToken)
     {
@@ -111,39 +112,55 @@ public sealed class QueueSimulator(ServiceDeskDbContext db, RequestQueue queue, 
 
                 // Backdate arrivals across the SLA window so resolution times and SLA breaches look like a real queue.
                 var age = ServiceRequest.SlaFor(priority) * (0.05 + random.NextDouble() * 1.05);
-                await queue.RaiseAsync(title, Employees[random.Next(Employees.Length)], category, priority,
+                var request = await queue.RaiseAsync(title, Employees[random.Next(Employees.Length)], category, priority,
                     cancellationToken, raisedAt: queue.UtcNow - age);
                 raised++;
+
+                // An agent tries to close the first arrival before anyone has picked it up; the queue rejects the move.
+                if (round == 0 && i == 0 && await queue.UpdateAsync(request, new(Status: RequestStatus.Resolved), cancellationToken) is not null)
+                {
+                    rejected++;
+                }
             }
 
             foreach (var request in await NextAsync(RequestStatus.New, random.Next(1, 4), cancellationToken))
             {
-                await queue.UpdateAsync(request, new(Status: RequestStatus.InProgress, AssignedTo: Agents[random.Next(Agents.Length)]), cancellationToken);
-                pickedUp++;
+                if (await TryUpdateAsync(request, new(Status: RequestStatus.InProgress, AssignedTo: Agents[random.Next(Agents.Length)]), cancellationToken))
+                {
+                    pickedUp++;
+                }
             }
 
             foreach (var request in await NextAsync(RequestStatus.InProgress, random.Next(1, 4), cancellationToken))
             {
-                await queue.UpdateAsync(request, new(Status: RequestStatus.Resolved), cancellationToken);
-                resolved++;
+                if (await TryUpdateAsync(request, new(Status: RequestStatus.Resolved), cancellationToken))
+                {
+                    resolved++;
+                }
             }
 
-            if (random.Next(5) == 0 && await LatestResolvedAsync(cancellationToken) is { } done)
+            if (random.Next(5) == 0 && await LatestResolvedAsync(cancellationToken) is { } done
+                && await TryUpdateAsync(done, new(Status: RequestStatus.InProgress), cancellationToken))
             {
-                await queue.UpdateAsync(done, new(Status: RequestStatus.InProgress), cancellationToken);
                 reopened++;
             }
         }
 
-        // An agent tries to close a request nobody has picked up; the queue rejects the move.
-        if ((await NextAsync(RequestStatus.New, 1, cancellationToken)).FirstOrDefault() is { } unassigned
-            && await queue.UpdateAsync(unassigned, new(Status: RequestStatus.Resolved), cancellationToken) is not null)
-        {
-            rejected++;
-        }
-
         logger.TrafficSimulated(rounds, raised, pickedUp, resolved, reopened, rejected);
         return new SimulationResult(rounds, raised, pickedUp, resolved, reopened, rejected, await queue.SummarizeAsync(cancellationToken));
+    }
+
+    // Someone in the UI (or another simulation) may change the same request first; the simulated agent then moves on.
+    private async Task<bool> TryUpdateAsync(ServiceRequest request, UpdateServiceRequest changes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await queue.UpdateAsync(request, changes, cancellationToken) is null;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
     }
 
     // Agents work the most urgent requests first, then the ones closest to breaching their SLA.

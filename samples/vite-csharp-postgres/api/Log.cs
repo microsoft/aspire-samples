@@ -37,6 +37,9 @@ internal static partial class Log
     [LoggerMessage(1011, LogLevel.Warning, "Rejected invalid request: {ValidationError}")]
     public static partial void ValidationFailed(this ILogger logger, string validationError);
 
+    [LoggerMessage(1012, LogLevel.Warning, "Discarded {Operation} of request SR-{ServiceRequestId} because someone else changed it first")]
+    public static partial void ConcurrentChange(this ILogger logger, string operation, int serviceRequestId);
+
     [LoggerMessage(1020, LogLevel.Information, "Seeded the queue with {RequestCount} sample requests ({OpenCount} open, {OverdueCount} overdue)")]
     public static partial void QueueSeeded(this ILogger logger, int requestCount, int openCount, int overdueCount);
 

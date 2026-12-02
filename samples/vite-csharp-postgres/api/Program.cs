@@ -24,8 +24,9 @@ builder.Services.AddProblemDetails();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
-    // Enums travel as names ("Critical", "InProgress"), and integers aren't documented as "integer | string"
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    // Enums travel as names ("Critical", "InProgress"). Numbers such as 999 are rejected with 400 instead of being stored
+    // as values the enum doesn't define, and integers aren't documented as "integer | string".
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
     options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
 });
 
