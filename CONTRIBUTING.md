@@ -45,6 +45,7 @@ Every sample should show what Aspire does for a real app, not just that the app 
   ```
 
 - Optimize images losslessly (for example with `oxipng`). Aim for about 400 KB each; pages full of photos or map tiles can be larger. Delete images that no longer match the UI, and don't leave dangling references.
+- End the README with a **Security considerations** section. List what the sample deliberately simplifies or leaves unprotected, such as demo credentials, unauthenticated or development-only endpoints and commands, message content captured in telemetry, or missing rate limits, and what to change before deploying it. Update the section in the same pull request whenever a change adds or removes one of these.
 - [aspire.dev](https://aspire.dev) builds its samples gallery from each README: the first `#` heading is the title, the first paragraph is the description, and the first image (with its `#gh-light-mode-only` / `#gh-dark-mode-only` pair) is the thumbnail. Keep all three meaningful.
 
 ## Engineering rules
@@ -53,6 +54,8 @@ Every sample should show what Aspire does for a real app, not just that the app 
 - Don't bump the Aspire packages or the preview-pinned Java hosting and PostgreSQL Entity Framework Core integrations outside a release update. Keep all samples on the same OpenTelemetry package baseline. Dependabot ignores `OpenTelemetry.*`, so update those by hand.
 - Keep sample folder names stable so inbound links keep working. If you rename resources or change routes, update the sample's entry in [`tests/SamplesIntegrationTests/AppHostTests.cs`](./tests/SamplesIntegrationTests/AppHostTests.cs) and check [aspire.dev](https://github.com/microsoft/aspire.dev) for pages that reference them.
 - Keep code idiomatic and concise, and comment only code that isn't obvious. Don't commit secrets.
+- People copy samples into real apps, so write the code you'd ship. Validate and bound input (sizes, counts, file types), keep seed, reset, simulate, and diagnostic endpoints development-only, encode user content in UIs, keep secrets and personal data out of logs, metrics, and spans, and run containers as a non-root user.
+- Report vulnerabilities privately as described in [SECURITY.md](./SECURITY.md), not in a public issue or pull request.
 
 ## Validate your change
 
