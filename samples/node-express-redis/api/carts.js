@@ -8,6 +8,10 @@
  *   sweep uses it to count carts that expired before checkout (abandoned carts) and to report
  *   how many carts are active.
  * - `contoso-coffee:orders:recent` is a capped list of the latest orders.
+ *
+ * Adding to a line and placing an order read the cart and then change it based on what they read,
+ * so they run as Lua scripts, which Redis executes atomically. Concurrent requests for the same
+ * cart can't lose units, overshoot a line limit or turn one cart into two orders.
  */
 import { randomInt, randomUUID } from 'node:crypto';
 import { context, propagation, ROOT_CONTEXT, SpanStatusCode, trace } from '@opentelemetry/api';
@@ -33,6 +37,42 @@ const RECENT_ORDERS = `${KEY_PREFIX}orders:recent`;
 const RECENT_ORDERS_MAX = 20;
 const ITEM_PREFIX = 'item:';
 const ORDER_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CHECKOUT_ATTEMPTS = 3;
+
+/**
+ * Adds units to a line if the cart exists and the line stays within its limit, then renews the
+ * expiry. Returns the cart's fields after the change, the line's current quantity when the limit
+ * would be exceeded, or nil when the cart is gone (expired, checked out or deleted).
+ * KEYS: cart hash, expiry index. ARGV: cart id, item field, units, max per line, TTL seconds, expiry score.
+ */
+const ADD_ITEM_SCRIPT = `
+if redis.call('HEXISTS', KEYS[1], 'createdAt') == 0 then return nil end
+local current = tonumber(redis.call('HGET', KEYS[1], ARGV[2]) or '0')
+if current + tonumber(ARGV[3]) > tonumber(ARGV[4]) then return current end
+redis.call('HINCRBY', KEYS[1], ARGV[2], ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+redis.call('ZADD', KEYS[2], ARGV[6], ARGV[1])
+return redis.call('HGETALL', KEYS[1])
+`;
+
+/**
+ * Places an order only if the cart still holds exactly the fields the order was built from:
+ * deletes the cart and its expiry entry and records the order. Returns 0 when another request
+ * changed, checked out or deleted the cart since it was read.
+ * KEYS: cart hash, expiry index, recent orders. ARGV: cart id, order JSON, orders to keep, then
+ * the cart's fields as read (field, value, ...).
+ */
+const PLACE_ORDER_SCRIPT = `
+if redis.call('HLEN', KEYS[1]) * 2 ~= #ARGV - 3 then return 0 end
+for i = 4, #ARGV, 2 do
+  if redis.call('HGET', KEYS[1], ARGV[i]) ~= ARGV[i + 1] then return 0 end
+end
+redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+redis.call('LPUSH', KEYS[3], ARGV[2])
+redis.call('LTRIM', KEYS[3], 0, tonumber(ARGV[3]) - 1)
+return 1
+`;
 
 /** @param {string} id */
 const cartKey = (id) => `${KEY_PREFIX}cart:${id}`;
@@ -93,6 +133,14 @@ async function loadFields(id) {
   const fields = await redis.hGetAll(cartKey(id));
   if (!fields.createdAt) throw cartNotFound(id);
   return /** @type {Record<string, string>} */ ({ ...fields });
+}
+
+/** @param {string[]} reply a flat HGETALL reply from a script: field, value, field, value, ... */
+function toFields(reply) {
+  /** @type {Record<string, string>} */
+  const fields = {};
+  for (let i = 0; i < reply.length; i += 2) fields[reply[i]] = reply[i + 1];
+  return fields;
 }
 
 /** @param {Record<string, string>} fields */
@@ -182,26 +230,31 @@ export function addItem(id, product, quantity) {
     'cart.item.quantity': quantity,
   };
   return inSpan('cart.add_item', attributes, async (span) => {
-    const fields = await loadFields(id);
     const field = ITEM_PREFIX + product.sku;
-    const current = Number(fields[field] ?? 0);
-    if (current + quantity > MAX_LINE_QUANTITY) {
-      span.addEvent('cart.line_limit_reached', { 'cart.line.quantity': current, 'cart.line.max_quantity': MAX_LINE_QUANTITY });
+    const expiresAt = Date.now() + CART_TTL_SECONDS * 1000;
+    const reply = /** @type {string[] | number | null} */ (
+      await redis.eval(ADD_ITEM_SCRIPT, {
+        keys: [cartKey(id), EXPIRY_INDEX],
+        arguments: [id, field, String(quantity), String(MAX_LINE_QUANTITY), String(CART_TTL_SECONDS), String(expiresAt)],
+      })
+    );
+    if (reply === null) throw cartNotFound(id);
+    if (typeof reply === 'number') {
+      span.addEvent('cart.line_limit_reached', { 'cart.line.quantity': reply, 'cart.line.max_quantity': MAX_LINE_QUANTITY });
       throw new ProblemError(
         409,
         'Line quantity limit reached',
-        `A cart can hold at most ${MAX_LINE_QUANTITY} of '${product.name}', and this cart already has ${current}.`,
-        { sku: product.sku, quantity: current, maxQuantity: MAX_LINE_QUANTITY },
+        `A cart can hold at most ${MAX_LINE_QUANTITY} of '${product.name}', and this cart already has ${reply}.`,
+        { sku: product.sku, quantity: reply, maxQuantity: MAX_LINE_QUANTITY },
       );
     }
-    fields[field] = String(current + quantity);
-    await touch(redis.multi().hSet(cartKey(id), field, fields[field]), id).exec();
 
+    const fields = toFields(reply);
     const cart = toCart(id, fields);
     itemsAdded.add(quantity, { 'product.category': product.category });
     span.setAttributes(cartAttributes(cart));
     logger.info(
-      { cartId: id, sku: product.sku, quantity, lineQuantity: current + quantity, subtotal: cart.subtotal },
+      { cartId: id, sku: product.sku, quantity, lineQuantity: Number(fields[field]), subtotal: cart.subtotal },
       `Added ${quantity} × ${product.name} to cart`,
     );
     return cart;
@@ -295,70 +348,76 @@ const newOrderId = () =>
 /** @param {string} id */
 export function checkout(id) {
   return inSpan('cart.checkout', { 'cart.id': id }, async (span) => {
-    const fields = await loadFields(id);
+    let fields = await loadFields(id);
     linkToCreation(span, fields.traceparent);
-    const { lines, itemCount, subtotalCents } = summarize(fields);
-    const subtotal = toDollars(subtotalCents);
     const ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(fields.createdAt)) / 1000));
-    span.setAttributes({
-      'cart.line_count': lines.length,
-      'cart.item_count': itemCount,
-      'cart.subtotal': subtotal,
-      'cart.age_seconds': ageSeconds,
-    });
+    span.setAttribute('cart.age_seconds', ageSeconds);
 
-    if (lines.length === 0) {
-      checkouts.add(1, { 'cart.checkout.outcome': 'empty' });
-      span.addEvent('checkout.rejected', { 'checkout.reason': 'empty' });
-      throw new ProblemError(409, 'Cart is empty', `Cart '${id}' has no items to check out.`);
-    }
-    if (subtotalCents > ORDER_LIMIT_CENTS) {
-      const overBy = subtotalCents - ORDER_LIMIT_CENTS;
-      checkouts.add(1, { 'cart.checkout.outcome': 'over_limit' });
-      span.addEvent('checkout.rejected', {
-        'checkout.reason': 'over_limit',
-        'cart.subtotal': subtotal,
-        'order.limit': toDollars(ORDER_LIMIT_CENTS),
+    for (let attempt = 1; ; attempt++) {
+      const { lines, itemCount, subtotalCents } = summarize(fields);
+      const subtotal = toDollars(subtotalCents);
+      span.setAttributes({ 'cart.line_count': lines.length, 'cart.item_count': itemCount, 'cart.subtotal': subtotal });
+
+      if (lines.length === 0) {
+        checkouts.add(1, { 'cart.checkout.outcome': 'empty' });
+        span.addEvent('checkout.rejected', { 'checkout.reason': 'empty' });
+        throw new ProblemError(409, 'Cart is empty', `Cart '${id}' has no items to check out.`);
+      }
+      if (subtotalCents > ORDER_LIMIT_CENTS) {
+        const overBy = subtotalCents - ORDER_LIMIT_CENTS;
+        checkouts.add(1, { 'cart.checkout.outcome': 'over_limit' });
+        span.addEvent('checkout.rejected', {
+          'checkout.reason': 'over_limit',
+          'cart.subtotal': subtotal,
+          'order.limit': toDollars(ORDER_LIMIT_CENTS),
+        });
+        logger.warn(
+          { cartId: id, subtotal, orderLimit: toDollars(ORDER_LIMIT_CENTS), itemCount },
+          `Checkout rejected: ${formatUsd(subtotalCents)} is over the ${formatUsd(ORDER_LIMIT_CENTS)} order limit`,
+        );
+        throw new ProblemError(
+          409,
+          'Order limit exceeded',
+          `Orders are limited to ${formatUsd(ORDER_LIMIT_CENTS)} and this cart comes to ${formatUsd(subtotalCents)}. Remove at least ${formatUsd(overBy)} of items to check out.`,
+          { subtotal, orderLimit: toDollars(ORDER_LIMIT_CENTS) },
+        );
+      }
+
+      const order = {
+        orderId: newOrderId(),
+        cartId: id,
+        placedAt: new Date().toISOString(),
+        lines,
+        itemCount,
+        subtotal,
+        currency: 'USD',
+      };
+      const placed = await redis.eval(PLACE_ORDER_SCRIPT, {
+        keys: [cartKey(id), EXPIRY_INDEX, RECENT_ORDERS],
+        arguments: [id, JSON.stringify(order), String(RECENT_ORDERS_MAX), ...Object.entries(fields).flat()],
       });
-      logger.warn(
-        { cartId: id, subtotal, orderLimit: toDollars(ORDER_LIMIT_CENTS), itemCount },
-        `Checkout rejected: ${formatUsd(subtotalCents)} is over the ${formatUsd(ORDER_LIMIT_CENTS)} order limit`,
-      );
-      throw new ProblemError(
-        409,
-        'Order limit exceeded',
-        `Orders are limited to ${formatUsd(ORDER_LIMIT_CENTS)} and this cart comes to ${formatUsd(subtotalCents)}. Remove at least ${formatUsd(overBy)} of items to check out.`,
-        { subtotal, orderLimit: toDollars(ORDER_LIMIT_CENTS) },
-      );
+
+      if (placed === 1) {
+        checkouts.add(1, { 'cart.checkout.outcome': 'completed' });
+        orderValue.record(subtotal);
+        span.setAttribute('order.id', order.orderId);
+        span.addEvent('order.placed', { 'order.id': order.orderId, 'order.total': subtotal, 'order.item_count': itemCount });
+        logger.info(
+          { orderId: order.orderId, cartId: id, itemCount, lineCount: lines.length, subtotal, cartAgeSeconds: ageSeconds },
+          `Order ${order.orderId} placed: ${itemCount} items, ${formatUsd(subtotalCents)}`,
+        );
+        return order;
+      }
+
+      if (attempt === CHECKOUT_ATTEMPTS) {
+        span.addEvent('checkout.rejected', { 'checkout.reason': 'cart_changed' });
+        throw new ProblemError(409, 'Cart changed during checkout', `Cart '${id}' kept changing while it was being checked out. Try again.`);
+      }
+      // Another request changed the cart after it was read: read it again. If it was checked out
+      // or deleted in the meantime this is a 404, so one cart never becomes two orders.
+      span.addEvent('checkout.retry', { 'checkout.attempt': attempt });
+      fields = await loadFields(id);
     }
-
-    const order = {
-      orderId: newOrderId(),
-      cartId: id,
-      placedAt: new Date().toISOString(),
-      lines,
-      itemCount,
-      subtotal,
-      currency: 'USD',
-    };
-    // The cart becomes an order atomically: drop the cart and its index entry, record the order.
-    await redis
-      .multi()
-      .del(cartKey(id))
-      .zRem(EXPIRY_INDEX, id)
-      .lPush(RECENT_ORDERS, JSON.stringify(order))
-      .lTrim(RECENT_ORDERS, 0, RECENT_ORDERS_MAX - 1)
-      .exec();
-
-    checkouts.add(1, { 'cart.checkout.outcome': 'completed' });
-    orderValue.record(subtotal);
-    span.setAttribute('order.id', order.orderId);
-    span.addEvent('order.placed', { 'order.id': order.orderId, 'order.total': subtotal, 'order.item_count': itemCount });
-    logger.info(
-      { orderId: order.orderId, cartId: id, itemCount, lineCount: lines.length, subtotal, cartAgeSeconds: ageSeconds },
-      `Order ${order.orderId} placed: ${itemCount} items, ${formatUsd(subtotalCents)}`,
-    );
-    return order;
   });
 }
 

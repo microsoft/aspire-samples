@@ -174,7 +174,7 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['Carts'],
           operationId: 'addCartItem',
           summary: 'Add a product to a cart',
-          description: `Adds units of a product, merging them into its existing line. A line holds at most ${MAX_LINE_QUANTITY} units. Renews the cart's expiry.`,
+          description: `Adds units of a product, merging them into its existing line. A line holds at most ${MAX_LINE_QUANTITY} units. Renews the cart's expiry. A Redis Lua script checks the limit and increments the line in one atomic step, so concurrent adds all count.`,
           requestBody: {
             required: true,
             content: json(ref('AddItemRequest'), { sku: 'founders-espresso', quantity: 2 }),
@@ -258,16 +258,21 @@ export function buildOpenApiDocument({ simulation }) {
           operationId: 'checkoutCart',
           summary: 'Check out a cart',
           description: [
-            'Turns the cart into an order in one Redis transaction: the cart and its expiry entry are deleted and the order is pushed onto the recent-orders list.',
+            'Turns the cart into an order. The cart is validated and the order built from it, then a Redis Lua script places the order only if the cart is unchanged: in one atomic step it deletes the cart and its expiry entry and pushes the order onto the recent-orders list.',
+            '',
+            'If another request changed the cart in the meantime, checkout reads it again. A cart becomes at most one order: when the same cart is checked out twice at once, one request places the order and the other gets `404 Cart not found`.',
             '',
             "The checkout span links back to the trace that created the cart (its `traceparent` is stored in the cart's hash), so the dashboard can jump from the order to the cart's first request.",
           ].join('\n'),
           responses: {
             201: { description: 'The order was placed.', content: json(ref('Order'), exampleOrder) },
             400: { $ref: '#/components/responses/InvalidCartId' },
-            404: { $ref: '#/components/responses/CartNotFound' },
+            404: {
+              description: "The cart doesn't exist, expired, or was already checked out.",
+              content: problemJson({ ...cartNotFoundExample, instance: `/carts/${cartId}/checkout` }),
+            },
             409: {
-              description: 'The cart is empty, or its subtotal is over the $500.00 order limit.',
+              description: 'The cart is empty, its subtotal is over the $500.00 order limit, or it kept changing while it was being checked out.',
               content: problemJson([
                 {
                   name: 'orderLimitExceeded',
@@ -291,6 +296,18 @@ export function buildOpenApiDocument({ simulation }) {
                     title: 'Cart is empty',
                     status: 409,
                     detail: `Cart '${cartId}' has no items to check out.`,
+                    instance: `/carts/${cartId}/checkout`,
+                    traceId,
+                  },
+                },
+                {
+                  name: 'cartChanged',
+                  summary: 'Cart kept changing',
+                  value: {
+                    type: problemType[409],
+                    title: 'Cart changed during checkout',
+                    status: 409,
+                    detail: `Cart '${cartId}' kept changing while it was being checked out. Try again.`,
                     instance: `/carts/${cartId}/checkout`,
                     traceId,
                   },

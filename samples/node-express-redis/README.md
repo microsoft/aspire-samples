@@ -57,7 +57,14 @@ The `app` (YARP) resource uses explicit start: start it from the dashboard, then
 | `contoso-coffee:carts:expiry` | sorted set | cart ids scored by expiry time |
 | `contoso-coffee:orders:recent` | list, capped at 20 | the latest orders as JSON |
 
-Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active. Checkout turns the cart into an order in one transaction (`DEL`, `ZREM`, `LPUSH`, `LTRIM`).
+Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction or Lua script. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active.
+
+Two operations read the cart and then change it based on what they read, so they run as small Lua scripts (`EVAL`) that Redis executes atomically:
+
+- **Add to cart** checks that the cart exists and that the line stays within 10 units, then increments the line (`HINCRBY`) and renews the expiry. Two tabs adding the same product at once both count, and a line never goes over the limit.
+- **Checkout** validates the cart and builds the order from what it read, then places the order only if the cart is unchanged: the script deletes the cart and its expiry entry and records the order (`DEL`, `ZREM`, `LPUSH`, `LTRIM`). If another request changed the cart in between, checkout reads it again. A cart becomes at most one order: when it's checked out twice at once, the second request gets `404 Cart not found`.
+
+The storefront's countdown shows when the cart will expire. When it runs out, the storefront asks the API before it lets go of the cart, because another tab may have renewed it.
 
 ## API endpoints
 
@@ -68,7 +75,7 @@ The `api` app exposes (YARP serves these under `/api`):
 - `GET /carts/{cartId}` / `DELETE /carts/{cartId}` - read (and renew) or delete a cart.
 - `POST /carts/{cartId}/items` - add units of a product (`{ "sku": "yirgacheffe", "quantity": 2 }`).
 - `PUT /carts/{cartId}/items/{sku}` / `DELETE /carts/{cartId}/items/{sku}` - set a line's quantity (0 removes it) or remove the line.
-- `POST /carts/{cartId}/checkout` - place the order (`201`), or `409` when the cart is empty or over the $500 limit.
+- `POST /carts/{cartId}/checkout` - place the order (`201`), or `409` when the cart is empty or over the $500 limit. Checking out the same cart twice places one order; the other request gets `404`.
 - `GET /orders/recent?limit=5` - the latest orders.
 - `POST /simulate/shoppers?shoppers=8` - run-mode only; the **Simulate shoppers** command.
 - `GET /health`, `GET /openapi.json` and `GET /scalar`.
@@ -89,16 +96,16 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`
 
 ### Traces
 
-![Aspire dashboard trace for one checkout click: the browser checkout span and its fetch cross the YARP proxy into the api's POST /carts/:cartId/checkout and the cart.checkout span, whose Redis HGETALL, DEL, ZREM, LPUSH and LTRIM calls follow; cart.checkout is open to show its cart attributes, the order.placed event and a span link to the api cart.create span that created the cart (light theme)](./images/node-express-redis-trace-light.png#gh-light-mode-only)
-![Aspire dashboard trace for one checkout click: the browser checkout span and its fetch cross the YARP proxy into the api's POST /carts/:cartId/checkout and the cart.checkout span, whose Redis HGETALL, DEL, ZREM, LPUSH and LTRIM calls follow; cart.checkout is open to show its cart attributes, the order.placed event and a span link to the api cart.create span that created the cart (dark theme)](./images/node-express-redis-trace-dark.png#gh-dark-mode-only)
+![Aspire dashboard trace for one checkout click: the browser checkout span and its fetch cross the YARP proxy into the api's POST /carts/:cartId/checkout and the cart.checkout span, whose Redis HGETALL and EVAL (the Lua script that places the order) calls follow; cart.checkout is open to show its cart attributes, the order.placed event and a span link to the api cart.create span that created the cart (light theme)](./images/node-express-redis-trace-light.png#gh-light-mode-only)
+![Aspire dashboard trace for one checkout click: the browser checkout span and its fetch cross the YARP proxy into the api's POST /carts/:cartId/checkout and the cart.checkout span, whose Redis HGETALL and EVAL (the Lua script that places the order) calls follow; cart.checkout is open to show its cart attributes, the order.placed event and a span link to the api cart.create span that created the cart (dark theme)](./images/node-express-redis-trace-dark.png#gh-dark-mode-only)
 
 One click in the storefront is one trace, from the browser to Redis:
 
 - `checkout` (browser) → `POST` (browser fetch, which adds `traceparent`) → `POST api/{**catch-all}` (YARP) → `POST /carts/:cartId/checkout` (api)
 - → `cart.checkout`, with `cart.id`, `cart.line_count`, `cart.item_count`, `cart.subtotal`, `cart.age_seconds` and `order.id`, an `order.placed` event (or `checkout.rejected` with `checkout.reason`), and a **span link** to the trace that created the cart. The cart's `traceparent` is stored in Redis, so the context crosses the cache.
-- → one span per Redis command, including each command of the `MULTI` transaction.
+- → one span per Redis command: `HGETALL` reads the cart and `EVAL` runs the Lua script that places the order (the span shows the script and its arguments).
 
-**Add** and the quantity buttons trace as `add to cart`, `change quantity` and `remove item` through `cart.add_item`, `cart.update_item` and `cart.remove_item`. The expiry sweep traces as `cart.expire` (with a `cart.expired` event per cart) only when carts actually expired, and **Simulate shoppers** traces as `cart.simulate_shoppers` with one `cart.simulate_shopper` span per shopper. Page loads appear as `documentLoad` traces.
+**Add** and the quantity buttons trace as `add to cart`, `change quantity` and `remove item` through `cart.add_item` (whose Lua script is one `EVAL` span), `cart.update_item` and `cart.remove_item`. When the countdown runs out, the storefront re-reads the cart as `refresh cart`. The expiry sweep traces as `cart.expire` (with a `cart.expired` event per cart) only when carts actually expired, and **Simulate shoppers** traces as `cart.simulate_shoppers` with one `cart.simulate_shopper` span per shopper. Page loads appear as `documentLoad` traces.
 
 ### Metrics
 
@@ -127,8 +134,8 @@ The API logs with [pino](https://getpino.io), and the OpenTelemetry pino instrum
 
 ### API reference
 
-![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (light theme)](./images/node-express-redis-scalar-light.png#gh-light-mode-only)
-![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (dark theme)](./images/node-express-redis-scalar-dark.png#gh-dark-mode-only)
+![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, whose description explains how a Lua script places each order only once, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (light theme)](./images/node-express-redis-scalar-light.png#gh-light-mode-only)
+![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, whose description explains how a Lua script places each order only once, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (dark theme)](./images/node-express-redis-scalar-dark.png#gh-dark-mode-only)
 
 Open **API reference (Scalar)** on the `api` resource. The hand-written OpenAPI 3.1 document (`api/openapi.js`) has tags, summaries, descriptions, typed schemas, realistic examples and problem details responses, and Scalar can send requests to the running API.
 

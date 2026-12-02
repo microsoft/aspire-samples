@@ -99,7 +99,7 @@ function App() {
               onQuantity={store.setQuantity}
               onRemove={store.removeLine}
               onCheckout={store.checkout}
-              onExpired={store.markExpired}
+              onCountdownEnd={store.refreshCart}
               onDismissNotice={store.dismissNotice}
               onDismissOrder={store.dismissOrder}
             />
@@ -165,7 +165,7 @@ function CartPanel({
   onQuantity,
   onRemove,
   onCheckout,
-  onExpired,
+  onCountdownEnd,
   onDismissNotice,
   onDismissOrder,
 }: {
@@ -177,15 +177,15 @@ function CartPanel({
   onQuantity: (sku: string, quantity: number) => void;
   onRemove: (sku: string) => void;
   onCheckout: () => void;
-  onExpired: () => void;
+  onCountdownEnd: () => void;
   onDismissNotice: () => void;
   onDismissOrder: () => void;
 }) {
   const remaining = cart ? Date.parse(cart.expiresAt) - now : 0;
-  const expired = cart !== null && remaining <= 0;
+  const countdownEnded = cart !== null && remaining <= 0;
   useEffect(() => {
-    if (expired) onExpired();
-  }, [expired, onExpired]);
+    if (countdownEnded) onCountdownEnd();
+  }, [countdownEnded, onCountdownEnd]);
 
   const lines = cart?.lines ?? [];
   return (

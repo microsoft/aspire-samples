@@ -46,9 +46,12 @@ export function useStorefront() {
   const cartRef = useRef<Cart | null>(null);
 
   const updateCart = useCallback((next: Cart | null) => {
-    cartRef.current = next;
-    setCart(next);
-    if (next) localStorage.setItem(CART_ID_KEY, next.id);
+    // Count down from when the response arrived rather than by the server's clock, so the refresh
+    // at the end of the countdown never reaches Redis before the cart's TTL has run out.
+    const cart = next && { ...next, expiresAt: new Date(Date.now() + next.ttlSeconds * 1000).toISOString() };
+    cartRef.current = cart;
+    setCart(cart);
+    if (cart) localStorage.setItem(CART_ID_KEY, cart.id);
     else localStorage.removeItem(CART_ID_KEY);
   }, []);
 
@@ -148,11 +151,23 @@ export function useStorefront() {
     });
   }, [run, updateCart]);
 
-  /** Called by the countdown when the cart's sliding expiry passes without activity. */
-  const markExpired = useCallback(() => {
-    if (!cartRef.current) return;
-    updateCart(null);
-    setNotice(expiredNotice);
+  /**
+   * Called when the countdown runs out. Another tab may have used the cart since (which renews it
+   * in Redis), so ask the API: keep the cart if it's still there, let it go only if it's gone.
+   */
+  const refreshCart = useCallback(() => {
+    const current = cartRef.current;
+    if (!current) return;
+    traced('refresh cart', { 'cart.id': current.id }, async (span) => {
+      const fresh = await api.getCart(current.id).catch((err) => (isCartGone(err) ? null : Promise.reject(err)));
+      // The shopper may have started another cart while the request was in flight.
+      if (cartRef.current?.id !== current.id) return;
+      updateCart(fresh);
+      if (!fresh) {
+        span.addEvent('cart.expired', { 'cart.id': current.id });
+        setNotice(expiredNotice);
+      }
+    }).catch((err) => setNotice(toNotice(err)));
   }, [updateCart]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
@@ -170,7 +185,7 @@ export function useStorefront() {
     setQuantity,
     removeLine,
     checkout,
-    markExpired,
+    refreshCart,
     dismissNotice,
     dismissOrder,
   };

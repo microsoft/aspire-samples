@@ -48,7 +48,7 @@ if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
       // Names server spans after the matched route and adds a span per request handler
       // (middleware such as the JSON body parser is skipped to keep traces readable).
       new ExpressInstrumentation({ ignoreLayersType: [ExpressLayerType.MIDDLEWARE] }),
-      // A client span per Redis command (HGETALL, MULTI/EXEC, ...) with the command text.
+      // A client span per Redis command (HGETALL, MULTI/EXEC, EVAL, ...) with the command text.
       new RedisInstrumentation({ requireParentSpan: true }),
       // Bridges pino records to OTLP logs and stamps them with trace_id/span_id.
       new PinoInstrumentation(),
