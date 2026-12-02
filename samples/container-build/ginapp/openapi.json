@@ -17,11 +17,11 @@
     },
     {
       "name": "Flags",
-      "description": "Manage the flag catalog: variants, targeting rules, and percentage rollouts."
+      "description": "Manage the flag catalog: variants, targeting rules, and percentage rollouts. Creating, changing, and deleting flags is available in run mode, where the AppHost sets `FLAGS_ADMIN_ENABLED`; a published app lists and evaluates its seeded catalog read-only."
     },
     {
       "name": "Rollouts",
-      "description": "Progressive delivery: move a rollout through 5, 10, 25, 50, and 100%."
+      "description": "Progressive delivery: move a rollout through 5, 10, 25, 50, and 100%. Available in run mode only."
     }
   ],
   "paths": {
@@ -373,7 +373,7 @@
           "Flags"
         ],
         "summary": "Create a flag",
-        "description": "Adds a flag to the catalog. Every variant referenced by `defaultVariant`, `offVariant`, `rules`, and `rollout` must exist, and rollout weights must add up to 100.",
+        "description": "Adds a flag to the catalog, which holds at most 100 flags. A flag has up to 10 variants and 20 targeting rules. Every variant referenced by `defaultVariant`, `offVariant`, `rules`, and `rollout` must exist, and rollout weights must add up to 100.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -476,7 +476,7 @@
             "$ref": "#/components/responses/ValidationFailed"
           },
           "409": {
-            "description": "A flag with the same key already exists.",
+            "description": "A flag with the same key already exists, or the catalog already has 100 flags.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -838,10 +838,15 @@
           "variants": {
             "type": "object",
             "minProperties": 1,
+            "maxProperties": 10,
+            "propertyNames": {
+              "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$",
+              "maxLength": 64
+            },
             "additionalProperties": {
               "$ref": "#/components/schemas/VariantValue"
             },
-            "description": "Variant names and their values.",
+            "description": "Variant names and their values. Names use lowercase letters, digits, dots, and dashes.",
             "examples": [
               {
                 "on": true,
@@ -865,6 +870,7 @@
           },
           "rules": {
             "type": "array",
+            "maxItems": 20,
             "items": {
               "$ref": "#/components/schemas/TargetingRule"
             },
@@ -872,6 +878,7 @@
           },
           "rollout": {
             "type": "array",
+            "maxItems": 10,
             "items": {
               "$ref": "#/components/schemas/Allocation"
             },
@@ -979,12 +986,14 @@
           },
           "rules": {
             "type": "array",
+            "maxItems": 20,
             "items": {
               "$ref": "#/components/schemas/TargetingRule"
             }
           },
           "rollout": {
             "type": "array",
+            "maxItems": 10,
             "items": {
               "$ref": "#/components/schemas/Allocation"
             }

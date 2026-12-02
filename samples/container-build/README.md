@@ -51,11 +51,11 @@ When you edit a `.go` file, `openapi.json`, or `scalar.html` in the `ginapp` dir
   - Source files are bind-mounted from your local machine
   - Changes to Go, JSON, and HTML files trigger automatic rebuilds
   - Go modules are downloaded into the image when it's built, so the container starts without fetching dependencies
-  - The AppHost enables development-only admin endpoints (`FLAGS_ADMIN_ENABLED=true`) that back the dashboard commands
+  - The AppHost sets `FLAGS_ADMIN_ENABLED=true`, which enables the endpoints that change flags and the development-only admin endpoints behind the dashboard commands
 
 - **Production mode** (`aspire publish`): Uses the standard `Dockerfile`
   - Multi-stage build for optimized images
-  - No bind mounts, development tools, or admin endpoints
+  - No bind mounts, development tools, or admin endpoints, and a read-only catalog: the published service lists and evaluates its seeded flags, and the endpoints that change flags aren't registered
   - Minimal, non-root runtime container based on [Azure Linux distroless](https://github.com/microsoft/azurelinux) images
 
 ## Pre-requisites
@@ -80,10 +80,13 @@ The first run builds the `ginapp` image, so it takes a minute longer. From the A
 | `POST` | `/evaluate` | Evaluates every flag, or the keys listed in `flags`, for one shopper. Unknown keys come back with the reason `ERROR`. |
 | `POST` | `/flags/{key}/evaluate` | Evaluates one flag |
 | `GET` | `/flags` | Lists the flag catalog (filter with `?enabled=true` or `false`) |
-| `POST` | `/flags` | Creates a flag |
-| `GET`, `PATCH`, `DELETE` | `/flags/{key}` | Reads, partially updates (for example the `enabled` kill switch), or deletes a flag |
-| `POST` | `/flags/{key}/rollout/advance` | Moves a two-variant rollout to its next stage: 5, 10, 25, 50, then 100% |
-| `POST` | `/admin/simulate`, `/admin/reset` | Development only: generates storefront traffic or restores the seeded flags (used by the dashboard commands) |
+| `GET` | `/flags/{key}` | Reads a flag |
+| `POST` | `/flags` | Run mode only: creates a flag (the catalog holds up to 100 flags, each with up to 10 variants and 20 targeting rules) |
+| `PATCH`, `DELETE` | `/flags/{key}` | Run mode only: partially updates (for example the `enabled` kill switch) or deletes a flag |
+| `POST` | `/flags/{key}/rollout/advance` | Run mode only: moves a two-variant rollout to its next stage: 5, 10, 25, 50, then 100% |
+| `POST` | `/admin/simulate`, `/admin/reset` | Run mode only: generates storefront traffic or restores the seeded flags (used by the dashboard commands) |
+
+The run-mode-only routes exist when the AppHost sets `FLAGS_ADMIN_ENABLED=true`, which it does only for `aspire run`. A published app lists and evaluates its seeded catalog.
 
 A flag resolves in this order: a disabled flag serves its `offVariant` (`DISABLED`), the first matching targeting rule wins (`TARGETING_MATCH`), a percentage rollout hashes the flag key and the shopper's `targetingKey` into a sticky bucket (`SPLIT`), and otherwise the flag serves its `defaultVariant` (`DEFAULT` or `STATIC`). The seeded catalog has eight storefront flags, such as `checkout.express-pay` (a 10% rollout of express checkout), `catalog.recommendations` (an A/B/n experiment), and `loyalty.points-multiplier` (targeted by plan and country).
 
@@ -99,7 +102,7 @@ Content-Type: application/json
 }
 ```
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`): `400` with per-field `errors`, `404` for an unknown flag, `409` for a duplicate key or a rollout that can't advance, plus `413` and `415`. Each one includes the `traceId` of the failing request. The root URL redirects to the API reference at `/scalar`, and the OpenAPI 3.1 document is at `/openapi.json`.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`): `400` with per-field `errors`, `404` for an unknown flag, `409` for a duplicate key, a full catalog, or a rollout that can't advance, plus `413` and `415`. Each one includes the `traceId` of the failing request. The root URL redirects to the API reference at `/scalar`, and the OpenAPI 3.1 document is at `/openapi.json`.
 
 ![Scalar API reference for the Contoso Feature Flags API on the Evaluate flags for a shopper operation, with the evaluation context schema, request examples and an example response (light theme)](./images/container-build-scalar-light.png#gh-light-mode-only)
 ![Scalar API reference for the Contoso Feature Flags API on the Evaluate flags for a shopper operation, with the evaluation context schema, request examples and an example response (dark theme)](./images/container-build-scalar-dark.png#gh-dark-mode-only)
@@ -128,7 +131,7 @@ Edit a file under `ginapp` and watch the **Console logs** page: Air reports the 
 ![Aspire dashboard trace of one Simulate traffic run, from the simulate storefront traffic span through storefront visits, HTTP client and Gin server spans, to evaluate flags spans, with the span details showing the shopper context and feature_flag.evaluation events (dark theme)](./images/container-build-trace-dark.png#gh-dark-mode-only)
 
 - A **Simulate traffic** run is one trace: `POST /admin/simulate` → `simulate storefront traffic` → one `storefront visit` per shopper → `POST /evaluate` (an `otelhttp` client span that propagates the W3C `traceparent` header) → `POST /evaluate` (the `otelgin` server span) → `evaluate flags`.
-- `evaluate flags` and `evaluate flag` spans carry the evaluation context (`feature_flag.context.id`, `featureflags.context.plan`, `.country`, and `.platform`) and one `feature_flag.evaluation` event per flag with the [feature flag semantic conventions](https://opentelemetry.io/docs/specs/semconv/feature-flags/): `feature_flag.key`, `feature_flag.result.variant`, `feature_flag.result.reason`, and `feature_flag.result.value`.
+- `evaluate flags` and `evaluate flag` spans carry the evaluation context (`feature_flag.context.id`, `featureflags.context.plan`, `.country`, and `.platform`; other context attributes aren't recorded) and one `feature_flag.evaluation` event per flag with the [feature flag semantic conventions](https://opentelemetry.io/docs/specs/semconv/feature-flags/): `feature_flag.key`, `feature_flag.result.variant`, `feature_flag.result.reason`, and `feature_flag.result.value`.
 - `create flag`, `update flag`, `advance rollout`, and `delete flag` spans record what changed. Requests for the retired flag show up as error spans, and the `traceId` in a problem details response finds its trace.
 
 ### Metrics
@@ -144,7 +147,7 @@ Edit a file under `ginapp` and watch the **Console logs** page: Air reports the 
 | `Contoso.FeatureFlags` | `featureflags.rollout.percentage` | Observable gauge of the traffic share each flag's rollout sends to a non-default variant, by `feature_flag.key` |
 | `otelgin`, `otelhttp` | `http.server.*`, `http.client.*` | Standard HTTP server and client metrics |
 
-Metric attributes have bounded cardinality: shopper IDs only appear on spans, and a request for an unknown flag is counted without its key.
+Metric attributes have bounded cardinality: the catalog holds at most 100 flags with up to 10 variants each, shopper IDs only appear on spans, and a request for an unknown flag is counted without its key.
 
 ### Structured logs
 
@@ -152,3 +155,16 @@ Metric attributes have bounded cardinality: shopper IDs only appear on spans, an
 ![Aspire dashboard structured logs for ginapp filtered to the flag catalog audit trail (flag created, invalid definition rejected, rollouts advanced, a kill-switch warning, catalog resets), with the details of a Rollout advanced entry from 50 to 100 percent linked to its trace (dark theme)](./images/container-build-logs-dark.png#gh-dark-mode-only)
 
 The app logs with `log/slog` through the [`otelslog`](https://pkg.go.dev/go.opentelemetry.io/contrib/bridges/otelslog) bridge, so every key-value pair is a filterable field and every entry links to its trace. The logs form an audit trail of the flag catalog: `Feature flag created`, `Feature flag updated` (with `changed_fields` and `version`), `Rollout advanced` (with `from_percentage` and `to_percentage`), a warning when a kill switch disables a flag, `Rejected invalid flag definition` (with `invalid_fields`), `Unknown feature flag requested`, and a `Simulated storefront traffic` summary per command run. To see just the audit trail, add filters that exclude messages containing `Unknown` and `Simulated`.
+
+## Security considerations
+
+This sample is built for local development. Before you deploy it, address these known limitations:
+
+- **No authentication or rate limiting.** The published app serves `GET /flags`, `GET /flags/{key}`, and the evaluation endpoints on an external HTTP endpoint (`WithExternalHttpEndpoints()`), so anyone who can reach it can read the catalog and evaluate flags. Add authentication (for example an API key or Microsoft Entra ID) and rate limiting, or remove `WithExternalHttpEndpoints()` so only services in the same environment can call it.
+- **Unauthenticated run-mode endpoints.** `FLAGS_ADMIN_ENABLED=true`, which the AppHost sets only for `aspire run`, lets any caller create, change, and delete flags, advance rollouts, and call `/admin/simulate` and `/admin/reset`. Never set it in a deployed environment; add authentication and authorization before you expose flag management.
+- **In-memory catalog and anonymous audit trail.** Flags live in memory, so changes are lost when the container restarts and each replica has its own copy. The audit logs record what changed but not who changed it. Use a persistent store and record the caller's identity before you rely on it.
+- **Evaluation context in traces.** Spans record the targeting key (`feature_flag.context.id`) and the `plan`, `country`, and `platform` attributes. Use opaque IDs rather than emails or names as targeting keys, and keep personal data out of those attributes.
+- **API reference in the published app.** `/scalar` and `/openapi.json` are served in every mode, and the Scalar page loads a version-pinned script from jsDelivr without a subresource integrity hash. Remove those routes, or serve the script from the app (or add an `integrity` attribute), if the deployed API shouldn't describe itself or depend on a CDN.
+- **Trusted proxies.** Publish mode sets `TRUSTED_PROXIES=all`, which trusts `X-Forwarded-*` headers from any source (today they only change the client IP in access logs). Deploy behind a reverse proxy that overwrites those headers, or set `TRUSTED_PROXIES` to the proxy's networks.
+- **Development container.** The `Dockerfile.dev` container runs as root with `./ginapp` bind-mounted read-write, and Air writes `tmp/` and `build-errors.log` into your working copy. Use it only on your machine; the published image is built from `Dockerfile` and runs as a non-root user.
+- **No CORS policy.** The API sends no CORS headers, so browsers don't let pages from other origins read its responses. If a browser front end needs it, allow its origins explicitly instead of allowing every origin.

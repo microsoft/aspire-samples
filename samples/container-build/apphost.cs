@@ -46,7 +46,8 @@ if (builder.ExecutionContext.IsPublishMode)
 }
 else
 {
-    // Development-only admin endpoints back these dashboard commands so the telemetry pages fill up quickly.
+    // Run mode only: FLAGS_ADMIN_ENABLED registers the endpoints that change flags and the development-only admin
+    // endpoints behind these dashboard commands, which fill the telemetry pages quickly.
     ginapp
         .WithEnvironment("FLAGS_ADMIN_ENABLED", "true")
         .WithHttpCommand("/admin/simulate", "Simulate traffic", commandName: "simulate-traffic", commandOptions: new()

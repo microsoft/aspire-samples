@@ -87,9 +87,14 @@ func (api *flagAPI) createFlag(c *gin.Context) {
 		return
 	}
 	created, err := api.store.Create(flag)
-	if errors.Is(err, ErrFlagExists) {
+	switch {
+	case errors.Is(err, ErrFlagExists):
 		span.SetStatus(codes.Error, err.Error())
 		writeProblem(c, http.StatusConflict, fmt.Sprintf("A flag with key '%s' already exists. Use PATCH to change it.", flag.Key), nil)
+		return
+	case errors.Is(err, ErrCatalogFull):
+		span.SetStatus(codes.Error, err.Error())
+		writeProblem(c, http.StatusConflict, fmt.Sprintf("The catalog already has %d flags. Delete a retired flag before you create another.", maxFlags), nil)
 		return
 	}
 	api.metrics.changes.Add(ctx, 1, metric.WithAttributes(attrChangeType.String("created")))
@@ -297,10 +302,16 @@ func (api *flagAPI) flagNotFound(c *gin.Context, key string) {
 	writeProblem(c, http.StatusNotFound, fmt.Sprintf("No feature flag has the key '%s'.", key), nil)
 }
 
+// spanContextAttributes are the evaluation context attributes recorded on spans: the ones the storefront's targeting
+// rules use. Other attributes are used for evaluation only.
+var spanContextAttributes = []string{"plan", "country", "platform"}
+
 func setContextAttributes(span trace.Span, ctx EvaluationContext) {
 	attrs := []attribute.KeyValue{attrContextID.String(ctx.TargetingKey)}
-	for name, value := range ctx.Attributes {
-		attrs = append(attrs, attribute.String(attrContextAttrs+name, value))
+	for _, name := range spanContextAttributes {
+		if value, ok := ctx.Attributes[name]; ok {
+			attrs = append(attrs, attribute.String(attrContextAttrs+name, value))
+		}
 	}
 	span.SetAttributes(attrs...)
 }

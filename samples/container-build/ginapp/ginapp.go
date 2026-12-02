@@ -42,7 +42,8 @@ func main() {
 	}
 	api := &flagAPI{store: store, metrics: metrics, logger: logger}
 
-	// The AppHost enables the admin endpoints (behind the dashboard commands) only in run mode.
+	// The AppHost sets FLAGS_ADMIN_ENABLED only in run mode. It enables the endpoints that change flags and the admin
+	// endpoints behind the dashboard commands; without it the service lists and evaluates its catalog read-only.
 	var admin *adminAPI
 	if strings.EqualFold(os.Getenv("FLAGS_ADMIN_ENABLED"), "true") {
 		admin = newAdminAPI(api, port)

@@ -84,11 +84,19 @@ var rolloutStages = []int{5, 10, 25, 50, 100}
 var (
 	ErrFlagNotFound    = errors.New("flag not found")
 	ErrFlagExists      = errors.New("flag already exists")
+	ErrCatalogFull     = errors.New("flag catalog is full")
 	ErrNotProgressive  = errors.New("flag doesn't have a two-variant percentage rollout")
 	ErrFullyRolledOut  = errors.New("rollout is already at 100%")
 	flagKeyPattern     = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
 	maxFlagKeyLength   = 64
 	maxDescriptionSize = 280
+)
+
+// Catalog size limits. Flag keys and variant names are metric attributes, so these also bound the metric series.
+const (
+	maxFlags    = 100
+	maxVariants = 10
+	maxRules    = 20
 )
 
 // Evaluate resolves the flag for ctx: disabled flags serve the off variant, then targeting rules, then the
@@ -161,14 +169,21 @@ func (f *Flag) Validate() map[string][]string {
 	if len(f.Description) > maxDescriptionSize {
 		add("description", "The description must be at most %d characters.", maxDescriptionSize)
 	}
-	if len(f.Variants) == 0 {
+	names := slices.Sorted(maps.Keys(f.Variants))
+	switch {
+	case len(names) == 0:
 		add("variants", "Define at least one variant.")
-	}
-	for _, name := range slices.Sorted(maps.Keys(f.Variants)) {
-		switch f.Variants[name].(type) {
-		case bool, string, float64:
-		default:
-			add("variants."+name, "Variant values must be a boolean, string, or number.")
+	case len(names) > maxVariants:
+		add("variants", "Define at most %d variants.", maxVariants)
+	case slices.ContainsFunc(names, func(name string) bool { return !validName(name) }):
+		add("variants", "Name variants with lowercase letters, digits, dots, and dashes (at most %d characters), for example 'on' or 'holiday'.", maxFlagKeyLength)
+	default:
+		for _, name := range names {
+			switch f.Variants[name].(type) {
+			case bool, string, float64:
+			default:
+				add("variants."+name, "Variant values must be a boolean, string, or number.")
+			}
 		}
 	}
 	checkVariant := func(field, variant string) {
@@ -178,17 +193,24 @@ func (f *Flag) Validate() map[string][]string {
 	}
 	checkVariant("defaultVariant", f.DefaultVariant)
 	checkVariant("offVariant", f.OffVariant)
-	for i, rule := range f.Rules {
-		field := fmt.Sprintf("rules[%d]", i)
-		if strings.TrimSpace(rule.Attribute) == "" {
-			add(field+".attribute", "The attribute is required.")
+	if len(f.Rules) > maxRules {
+		add("rules", "Define at most %d targeting rules.", maxRules)
+	} else {
+		for i, rule := range f.Rules {
+			field := fmt.Sprintf("rules[%d]", i)
+			if strings.TrimSpace(rule.Attribute) == "" {
+				add(field+".attribute", "The attribute is required.")
+			}
+			if len(rule.Values) == 0 {
+				add(field+".values", "List at least one value to match.")
+			}
+			checkVariant(field+".variant", rule.Variant)
 		}
-		if len(rule.Values) == 0 {
-			add(field+".values", "List at least one value to match.")
-		}
-		checkVariant(field+".variant", rule.Variant)
 	}
-	if len(f.Rollout) > 0 {
+	switch {
+	case len(f.Rollout) > maxVariants:
+		add("rollout", "List each variant at most once (at most %d allocations).", maxVariants)
+	case len(f.Rollout) > 0:
 		total := 0
 		seen := map[string]bool{}
 		for i, allocation := range f.Rollout {
@@ -208,6 +230,11 @@ func (f *Flag) Validate() map[string][]string {
 		}
 	}
 	return errs
+}
+
+// validName reports whether name can be used as a flag key or variant name, such as 'checkout.express-pay' or 'on'.
+func validName(name string) bool {
+	return len(name) <= maxFlagKeyLength && flagKeyPattern.MatchString(name)
 }
 
 // FlagStore is an in-memory, concurrency-safe flag catalog.
@@ -265,6 +292,9 @@ func (s *FlagStore) Create(f Flag) (Flag, error) {
 	defer s.mu.Unlock()
 	if _, exists := s.flags[f.Key]; exists {
 		return Flag{}, ErrFlagExists
+	}
+	if len(s.flags) >= maxFlags {
+		return Flag{}, ErrCatalogFull
 	}
 	f = f.clone()
 	f.Version = 1

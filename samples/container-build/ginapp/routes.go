@@ -15,7 +15,8 @@ var openAPIDocument []byte
 //go:embed scalar.html
 var scalarPage []byte
 
-// setupRoutes registers the API, its documentation, and (when enabled) the development-only admin endpoints.
+// setupRoutes registers the read and evaluation API and its documentation. When admin is enabled (run mode), it also
+// registers the endpoints that change flags and the development-only admin endpoints.
 func setupRoutes(router *gin.Engine, api *flagAPI, admin *adminAPI) {
 	router.GET("/", func(c *gin.Context) { c.Redirect(http.StatusFound, "/scalar") })
 	router.GET("/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "healthy"}) })
@@ -24,15 +25,15 @@ func setupRoutes(router *gin.Engine, api *flagAPI, admin *adminAPI) {
 
 	flags := router.Group("/flags")
 	flags.GET("", api.listFlags)
-	flags.POST("", api.createFlag)
 	flags.GET("/:key", api.getFlag)
-	flags.PATCH("/:key", api.updateFlag)
-	flags.DELETE("/:key", api.deleteFlag)
 	flags.POST("/:key/evaluate", api.evaluateFlag)
-	flags.POST("/:key/rollout/advance", api.advanceRollout)
 	router.POST("/evaluate", api.evaluateFlags)
 
 	if admin != nil {
+		flags.POST("", api.createFlag)
+		flags.PATCH("/:key", api.updateFlag)
+		flags.DELETE("/:key", api.deleteFlag)
+		flags.POST("/:key/rollout/advance", api.advanceRollout)
 		router.POST("/admin/simulate", admin.simulate)
 		router.POST("/admin/reset", admin.reset)
 	}
