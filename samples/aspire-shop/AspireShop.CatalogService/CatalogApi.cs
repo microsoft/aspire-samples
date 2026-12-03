@@ -53,11 +53,15 @@ public static class CatalogApi
             {
                 Activity.Current?.SetTag("aspireshop.catalog.item.id", catalogItemId);
 
-                var item = await catalogContext.CatalogItems
-                    .AsNoTracking()
-                    .Include(ci => ci.CatalogBrand)
-                    .Include(ci => ci.CatalogType)
-                    .FirstOrDefaultAsync(ci => ci.Id == catalogItemId);
+                CatalogItem? item;
+                using (telemetry.TrackQuery("item"))
+                {
+                    item = await catalogContext.CatalogItems
+                        .AsNoTracking()
+                        .Include(ci => ci.CatalogBrand)
+                        .Include(ci => ci.CatalogType)
+                        .FirstOrDefaultAsync(ci => ci.Id == catalogItemId);
+                }
 
                 telemetry.ItemLookedUp(found: item is not null);
 
@@ -132,7 +136,11 @@ public static class CatalogApi
             return TypedResults.ValidationProblem(errors, title: "Invalid paging parameters");
         }
 
-        var itemsOnPage = await catalogContext.GetCatalogItemsCompiledAsync(catalogBrandId, before, after, pageSize);
+        List<CatalogItem> itemsOnPage;
+        using (telemetry.TrackQuery("page"))
+        {
+            itemsOnPage = await catalogContext.GetCatalogItemsCompiledAsync(catalogBrandId, before, after, pageSize);
+        }
 
         var (firstId, nextId) = itemsOnPage switch
         {

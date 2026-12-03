@@ -1,4 +1,14 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+#!/usr/bin/env dotnet
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.PostgreSQL@17.0.0
+#:package Aspire.Hosting.Redis@17.0.0
+#:property AssemblyName=AspireShop.AppHost
+#:property UserSecretsId=1d56e163-c575-42ac-a0a7-c6484d1729d9
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
+using Microsoft.Extensions.DependencyInjection;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -18,7 +28,7 @@ var basketCache = builder.AddRedis("basketcache")
     .WithDataVolume()
     .WithRedisCommander();
 
-var catalogDbManager = builder.AddDotnetProject("catalogdbmanager", "../AspireShop.CatalogDbManager/AspireShop.CatalogDbManager.csproj")
+var catalogDbManager = builder.AddDotnetProject("catalogdbmanager", "./AspireShop.CatalogDbManager/AspireShop.CatalogDbManager.csproj")
     .WithReference(catalogDb)
     .WaitFor(catalogDb)
     .WithHttpHealthCheck("/health");
@@ -41,7 +51,7 @@ catalogDbManager.WithHttpCommand("/reset-db", "Reset database", commandName: "re
     }
 });
 
-var catalogService = builder.AddDotnetProject("catalogservice", "../AspireShop.CatalogService/AspireShop.CatalogService.csproj")
+var catalogService = builder.AddDotnetProject("catalogservice", "./AspireShop.CatalogService/Program.cs")
     .WithReference(catalogDb)
     .WaitFor(catalogDbManager)
     .WithHttpHealthCheck("/health")
@@ -58,11 +68,11 @@ var catalogService = builder.AddDotnetProject("catalogservice", "../AspireShop.C
         context.Urls.Add(new() { Url = "/openapi/v1.json", DisplayText = "OpenAPI JSON", Endpoint = endpoint });
     });
 
-var basketService = builder.AddDotnetProject("basketservice", "../AspireShop.BasketService/AspireShop.BasketService.csproj")
+var basketService = builder.AddDotnetProject("basketservice", "./AspireShop.BasketService/AspireShop.BasketService.csproj")
     .WithReference(basketCache)
     .WaitFor(basketCache);
 
-builder.AddDotnetProject("frontend", "../AspireShop.Frontend/AspireShop.Frontend.csproj")
+builder.AddDotnetProject("frontend", "./AspireShop.Frontend/AspireShop.Frontend.csproj")
     .WithExternalHttpEndpoints()
     .WithUrlForEndpoint("https", url => url.DisplayText = "Online Store (HTTPS)")
     .WithUrlForEndpoint("http", url => url.DisplayText = "Online Store (HTTP)")

@@ -13,26 +13,26 @@ The sample also shows what Aspire gives you while you build: the Catalog API is 
 The app consists of four .NET services:
 
 - **AspireShop.Frontend**: An ASP.NET Core Blazor app that displays a paginated catalog of products, lets users add products to a shopping cart, and checks the cart out into an order.
-- **AspireShop.CatalogService**: An HTTP API that provides access to the catalog of products stored in a PostgreSQL database. It's documented with OpenAPI and [Scalar](https://scalar.com) and returns [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details for errors.
+- **AspireShop.CatalogService**: A [file-based app](https://learn.microsoft.com/dotnet/core/sdk/file-based-apps) (`AspireShop.CatalogService/Program.cs`) and HTTP API that provides access to the catalog of products stored in a PostgreSQL database. It's documented with OpenAPI and [Scalar](https://scalar.com) and returns [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details for errors.
 - **AspireShop.CatalogDbManager**: An HTTP API that applies the EF Core migrations to the catalog database and seeds it with products.
 - **AspireShop.BasketService**: A gRPC service that provides access to the shopping cart stored in Redis and turns it into an order at checkout.
 
-The app also includes a .NET class library project, **AspireShop.ServiceDefaults**, that contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
+The AppHost is a file-based app, `apphost.cs`, in this directory. The Frontend (Blazor), BasketService (gRPC), and CatalogDbManager (EF Core migrations) stay projects because those tools need a project file. The app also includes a .NET class library project, **AspireShop.ServiceDefaults**, that contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
 
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`) and the .NET 10 runtime
 
 ## Running the app
 
 If using the Aspire CLI, run `aspire run` from this directory.
 
-If using VS Code, open this directory as a workspace and launch the `AspireShop.AppHost` project using either the Aspire or C# debuggers.
+If using VS Code, open this directory as a workspace and launch the file-based AppHost, `apphost.cs`, using either the Aspire or C# debuggers.
 
-If using Visual Studio, open the solution file `AspireShop.slnx` and launch/debug the `AspireShop.AppHost` project.
+If using Visual Studio, open `apphost.cs` and launch/debug it. The solution file `AspireShop.slnx` contains the service projects.
 
-If using the .NET CLI, run `dotnet run` from the `AspireShop.AppHost` directory.
+If using the .NET CLI, run `dotnet run apphost.cs` from this directory.
 
 ## What to explore in the Aspire dashboard
 

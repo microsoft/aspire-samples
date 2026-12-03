@@ -1,3 +1,18 @@
+#!/usr/bin/env dotnet
+#:sdk Microsoft.NET.Sdk.Web
+#:package Microsoft.AspNetCore.OpenApi@10.0.15
+#:package Microsoft.OpenApi@2.13.1
+#:package Scalar.AspNetCore@2.17.13
+#:project ../AspireShop.CatalogDb/AspireShop.CatalogDb.csproj
+#:project ../AspireShop.ServiceDefaults/AspireShop.ServiceDefaults.csproj
+#:include CatalogApi.cs
+#:include CatalogTelemetry.cs
+#:include Log.cs
+#:property AssemblyName=AspireShop.CatalogService
+#:property UserSecretsId=16965dbf-c1f8-4682-b7d8-e250bc520544
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using AspireShop.CatalogDb;

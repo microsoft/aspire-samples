@@ -14,6 +14,7 @@ public sealed class CatalogTelemetry
     private readonly Counter<long> _pagesServed;
     private readonly Histogram<int> _pageItems;
     private readonly Counter<long> _itemLookups;
+    private readonly UpDownCounter<long> _activeQueries;
 
     public CatalogTelemetry(IMeterFactory meterFactory)
     {
@@ -34,6 +35,21 @@ public sealed class CatalogTelemetry
             "aspireshop.catalog.item.lookups",
             unit: "{lookup}",
             description: "Single catalog item lookups, by whether the item was found.");
+
+        _activeQueries = meter.CreateUpDownCounter<long>(
+            "aspireshop.catalog.queries.active",
+            unit: "{query}",
+            description: "Catalog database queries in flight, by query kind.");
+    }
+
+    /// <summary>
+    /// Counts a catalog query as in flight until the returned scope is disposed.
+    /// </summary>
+    public ActiveQuery TrackQuery(string kind)
+    {
+        var tag = new KeyValuePair<string, object?>("aspireshop.catalog.query.kind", kind);
+        _activeQueries.Add(1, tag);
+        return new ActiveQuery(_activeQueries, tag);
     }
 
     public void PageServed(string filter, string direction, int itemCount)
@@ -50,4 +66,9 @@ public sealed class CatalogTelemetry
 
     public void ItemLookedUp(bool found) =>
         _itemLookups.Add(1, new KeyValuePair<string, object?>("aspireshop.catalog.item.found", found));
+
+    public readonly struct ActiveQuery(UpDownCounter<long> counter, KeyValuePair<string, object?> tag) : IDisposable
+    {
+        public void Dispose() => counter.Add(-1, tag);
+    }
 }
