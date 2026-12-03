@@ -11,12 +11,15 @@
   "trustedAuthors": {
     "dependabot": "dependabot[bot]"
   },
+  "$mergeApprover": "The policy service approves a pull request when Aspire Bot adds the merge-ready label (.github/policies/aspire-bot.yml). That approval satisfies the main ruleset, so Aspire Bot needs no bypass. The control plane merges only at the commit it approved.",
+  "mergeApprover": "microsoft-github-policy-service[bot]",
   "labels": {
     "autoMerge": {"name": "auto-merge", "color": "0e8a16", "description": "Approve and squash-merge after CI Gate passes (maintainer PRs only; see .github/policies/auto-merge.yml)"},
     "bot": {"name": "aspire-bot", "color": "5319e7", "description": "Authored or managed by Aspire Bot"},
     "ready": {"name": "aspire-bot:ready", "color": "c5def5", "description": "Triage marked this issue actionable by Aspire Bot"},
     "approved": {"name": "aspire-bot:approved", "color": "0e8a16", "description": "A maintainer approved Aspire Bot acting on this item"},
     "hold": {"name": "aspire-bot:hold", "color": "b60205", "description": "Aspire Bot must not merge, push to, or act on this item"},
+    "mergeReady": {"name": "aspire-bot:merge-ready", "color": "0e8a16", "description": "Set by the Aspire Bot control plane only: asks the policy service to approve the validated head commit"},
     "stop": {"name": "aspire-bot:stop", "color": "000000", "description": "Emergency stop: while any open issue or PR has this label, Aspire Bot does nothing"},
     "tierLow": {"name": "aspire-bot:tier-low", "color": "c2e0c6", "description": "Risk tier: low (eligible for auto-merge)"},
     "tierMedium": {"name": "aspire-bot:tier-medium", "color": "fef2c0", "description": "Risk tier: medium (small Aspire Bot sample fix; eligible for auto-merge after review)"},

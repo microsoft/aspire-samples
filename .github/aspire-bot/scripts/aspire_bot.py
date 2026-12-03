@@ -291,6 +291,19 @@ def parse_verdict_footer(body: str, policy: dict) -> tuple[str, str] | None:
     return verdict.group(1).lower(), reviewed.group(1)
 
 
+def merge_approvals(reviews: list[dict], head_sha: str, policy: dict, keep: bool) -> tuple[bool, list[int]]:
+    """Return whether the policy service approved ``head_sha``, and which of its approvals to dismiss.
+
+    The ruleset doesn't dismiss approvals on push, so an approval left on an older commit, or on a
+    pull request that is no longer eligible, would let anyone merge it without a review.
+    """
+    approver = policy["mergeApprover"].lower()
+    ours = [r for r in reviews
+            if ((r.get("user") or {}).get("login") or "").lower() == approver and r.get("state") == "APPROVED"]
+    approved = keep and any(r.get("commit_id") == head_sha for r in ours)
+    return approved, [r["id"] for r in ours if not keep or r.get("commit_id") != head_sha]
+
+
 def latest_verdict(reviews: list[dict], bot_login: str, head_sha: str, policy: dict) -> str | None:
     """Return the verdict of the newest bot review on ``head_sha`` if it is bound to that SHA."""
     candidates = [
@@ -506,7 +519,8 @@ def merge_pinned(gh: GitHub, number: int, sha: str) -> str:
     except RuntimeError as error:
         hint = ""
         if "review" in str(error).lower():
-            hint = " If the main ruleset requires an approval, add the Aspire Bot App to its bypass list (see the README setup)."
+            hint = (" GitHub requires an approval: check that the policy service approved this commit "
+                    "(.github/policies/aspire-bot.yml).")
         print(f"::warning::Merge of #{number} at {sha} was refused: {error}{hint}")
         return "merge refused"
 
@@ -752,11 +766,12 @@ def reconcile(args: argparse.Namespace) -> int:
         number = pr["number"]
         classification = verdict = None
         attempts = 0
+        # Read reviews in every mode: a stopped loop must still withdraw its merge approvals.
+        reviews = gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100", paginate=True)
         if mode != "stopped":
             files = gh.get(f"repos/{repo}/pulls/{number}/files?per_page=100", paginate=True)
             medium_blocker = push_provenance(gh, pr, bot_login) if kind == "bot" else NOT_A_BOT_PR
             classification = classify(files, policy, file_reader(gh, pr), medium_blocker)
-            reviews = gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100", paginate=True)
             verdict = latest_verdict(reviews, bot_login, pr["head"]["sha"], policy)
             if kind == "bot":
                 commits = gh.get(f"repos/{repo}/pulls/{number}/commits?per_page=100", paginate=True)
@@ -776,13 +791,29 @@ def reconcile(args: argparse.Namespace) -> int:
                      {"body": explain_needs_human(decision, classification)})
 
         merge = "-"
+        sha = pr["head"]["sha"]
+        gate = required_check_state(gh, sha, policy["requiredCheck"]) if decision.merge else None
+        approved, stale = merge_approvals(reviews, sha, policy, keep=bool(decision.merge))
+        merge_ready = policy["labels"]["mergeReady"]["name"]
+        has_ready = merge_ready in {label["name"] for label in pr.get("labels", [])}
+        for review_id in stale:
+            gh.write("PUT", f"repos/{repo}/pulls/{number}/reviews/{review_id}/dismissals",
+                     {"message": "Aspire Bot withdrew this approval: the pull request changed or is no longer eligible.",
+                      "event": "DISMISS"})
+        if has_ready and (stale or not decision.merge):
+            # Removing the label lets a later run add it again, which asks the policy service to approve the new head.
+            gh.write("DELETE", f"repos/{repo}/issues/{number}/labels/{urllib.parse.quote(merge_ready, safe='')}")
+            has_ready = False
         if decision.merge:
-            gate = required_check_state(gh, pr["head"]["sha"], policy["requiredCheck"])
-            if gate == "success":
-                candidates.append({"number": number, "sha": pr["head"]["sha"]})
+            if gate != "success":
+                merge = f"waiting ({policy['requiredCheck']}: {gate})"
+            elif approved:
+                candidates.append({"number": number, "sha": sha})
                 merge = "ready to merge"
             else:
-                merge = f"waiting ({policy['requiredCheck']}: {gate})"
+                if not has_ready:
+                    gh.write("POST", f"repos/{repo}/issues/{number}/labels", {"labels": [merge_ready]})
+                merge = "waiting (policy service approval)"
         rows.append({
             "number": number, "kind": kind, "tier": classification.tier if classification else "-",
             "verdict": verdict, "attempts": attempts, "merge": merge, "reasons": decision.reasons,
@@ -847,6 +878,10 @@ def merge_command(args: argparse.Namespace) -> int:
             continue
         fresh = gh.get(f"repos/{repo}/pulls/{number}")
         reasons = merge_blockers(fresh, sha, policy, default_branch)
+        if not reasons:
+            reviews = gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100", paginate=True)
+            if not merge_approvals(reviews, sha, policy, keep=True)[0]:
+                reasons.append("the policy service hasn't approved this commit")
         if not reasons:
             gate = required_check_state(gh, sha, policy["requiredCheck"])
             if gate != "success":

@@ -92,9 +92,13 @@ flowchart LR
   refuses the merge, and the new commit needs a new review. It never enables GitHub auto-merge,
   because that would also cover later pushes. The existing `.github/policies/auto-merge.yml`
   label still works for maintainers' own pull requests, and skips Aspire Bot and Dependabot ones.
-- **Aspire Bot merges as a ruleset bypass actor.** The `main` ruleset requires one approval, and
-  Aspire Bot can't approve its own pull requests, so the App is on that ruleset's bypass list for
-  pull requests only. Branch protection still requires **CI Gate**.
+- **Nothing bypasses the `main` ruleset.** It requires one approval, and Aspire Bot can't approve
+  its own pull requests. When a pull request passes every check below, the control plane adds
+  `aspire-bot:merge-ready`, and the policy service (`.github/policies/aspire-bot.yml`) approves it.
+  That rule fires only when the Aspire Bot App adds the label. The control plane then merges only
+  if that approval is on the exact head commit it validated. If the pull request changes or stops
+  being eligible, the control plane removes the label and dismisses the approval, because the
+  ruleset doesn't dismiss stale approvals on push. Branch protection still requires **CI Gate**.
 
 ### Merge rules
 
@@ -114,6 +118,8 @@ An Aspire Bot or Dependabot pull request is merged only when all of these are tr
    current head SHA. Any new push requires a new review.
 8. **Dependabot pull requests only:** the reviewer has not requested changes on the head commit.
 9. **CI Gate** succeeded on the head commit.
+10. The policy service approved the head commit after the control plane added
+    `aspire-bot:merge-ready`.
 
 The merge job re-reads each pull request immediately before merging it, and skips it if anything
 above changed.
@@ -186,7 +192,8 @@ Guardrails:
 
 Do steps 1 through 3 before you merge Aspire Bot.
 
-1. The **Aspire Bot** GitHub App must be installed on the repository with these permissions:
+1. The **Aspire Bot** GitHub App (`aspire-repo-bot`) must be installed on the repository with these
+   permissions:
    - **Read and write:** contents, pull requests, issues, workflows.
    - **Read:** actions, checks, security events, Dependabot alerts.
 2. A repository admin creates the `aspire-bot` environment under **Settings → Environments**:
@@ -196,10 +203,8 @@ Do steps 1 through 3 before you merge Aspire Bot.
    Then delete the repository secrets with the same names, so a workflow on another branch can't
    read them. If a workflow uses the environment before it exists, GitHub creates it with no branch
    restriction.
-3. A repository admin adds the Aspire Bot App to the bypass list of the `main` ruleset, with
-   **For pull requests only**. The ruleset requires one approval, and Aspire Bot leaves only
-   `COMMENT` reviews and can't approve its own pull requests, so without the bypass GitHub
-   refuses every merge. Branch protection still requires **CI Gate**.
+3. If the App's slug ever changes, update `isActivitySender` in `.github/policies/aspire-bot.yml`.
+   Otherwise the policy service never approves, and nothing merges. No ruleset bypass is needed.
 4. Make sure the repository can use GitHub Copilot for Actions. The workflows authenticate with
    `copilot-requests: write`, so no personal access token is needed.
 5. Roll out in stages:
@@ -227,7 +232,7 @@ Do steps 1 through 3 before you merge Aspire Bot.
 | One pull request or issue should be left alone | Add `aspire-bot:hold`. |
 | Let the bot work on an issue | Make sure triage added `aspire-bot:ready`, then add `aspire-bot:approved`. |
 | A pull request has `needs-human-review` | Review it as usual. Merge it yourself, or close it. The bot won't merge it while the label is there. |
-| A merge was refused for a missing approval | Add the App to the bypass list of the `main` ruleset (see Setup). |
+| A merge was refused for a missing approval | Check that the policy service approved the head commit. If it didn't, check `.github/policies/aspire-bot.yml` and remove `aspire-bot:merge-ready` so the control plane adds it again. |
 | Preview what the control plane would do | Run **Aspire Bot Control Plane** manually with `dry-run` checked. |
 | Change prompts or triggers | Edit `.github/workflows/aspire-bot-*.md`, then run `gh aw compile --strict` and commit both the `.md` and `.lock.yml` files. |
 | Change risk tiers, limits, or labels | Edit `policy.json` and run `python3 -m unittest discover -s .github/aspire-bot/scripts`. |

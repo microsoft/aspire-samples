@@ -5,7 +5,8 @@ import unittest
 
 from aspire_bot import (
     NOT_A_BOT_PR, Classification, classify, count_fix_attempts, decide, escalate_failing_ci, glob_to_regex,
-    latest_verdict, load_policy, merge_blockers, merges_enabled, push_provenance, resolve_mode, trip_breaker,
+    latest_verdict, load_policy, merge_approvals, merge_blockers, merges_enabled, push_provenance, resolve_mode,
+    trip_breaker,
 )
 
 POLICY = load_policy()
@@ -329,6 +330,22 @@ class DecideTests(unittest.TestCase):
         dependabot = self.decide(pr(author="dependabot[bot]"), c=MEDIUM, verdict=None)
         self.assertFalse(dependabot.merge)
         self.assertTrue(dependabot.needs_human)
+
+
+class MergeApprovalTests(unittest.TestCase):
+    APPROVER = "microsoft-github-policy-service[bot]"
+
+    def approval(self, review_id, commit=SHA, login=APPROVER, state="APPROVED"):
+        return {"id": review_id, "user": {"login": login}, "commit_id": commit, "state": state}
+
+    def test_only_a_policy_approval_on_the_head_counts(self):
+        reviews = [self.approval(1), self.approval(2, login="octocat"), self.approval(3, state="COMMENTED")]
+        self.assertEqual(merge_approvals(reviews, SHA, POLICY, keep=True), (True, []))
+        self.assertEqual(merge_approvals(reviews, OTHER_SHA, POLICY, keep=True), (False, [1]))
+
+    def test_ineligible_pull_requests_lose_every_policy_approval(self):
+        reviews = [self.approval(1), self.approval(2, commit=OTHER_SHA)]
+        self.assertEqual(merge_approvals(reviews, SHA, POLICY, keep=False), (False, [1, 2]))
 
 
 class MergeRevalidationTests(unittest.TestCase):
