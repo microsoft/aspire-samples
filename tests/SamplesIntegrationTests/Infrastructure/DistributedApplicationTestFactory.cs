@@ -20,7 +20,10 @@ internal static class DistributedApplicationTestFactory
 
         var appHostAssembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, appHostAssemblyPath));
 
+        // AppHost projects have a generated "*_AppHost" type. File-based AppHosts don't, so fall back to
+        // the type that holds their top-level statements.
         var appHostType = appHostAssembly.GetTypes().FirstOrDefault(t => t.Name.EndsWith("_AppHost"))
+            ?? appHostAssembly.EntryPoint?.DeclaringType
             ?? throw new InvalidOperationException("Generated AppHost type not found.");
 
         var builder = await DistributedApplicationTestingBuilder.CreateAsync(appHostType);
