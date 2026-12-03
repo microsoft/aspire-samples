@@ -54,6 +54,8 @@ if (isRunMode) {
       methodName: "POST",
       iconName: "CalendarAdd",
       isHighlighted: true,
+      confirmationMessage:
+        "Replace all upcoming visits with the sample schedule? Visits booked from the front desk will be deleted.",
       resultMode: HttpCommandResultMode.Json,
     })
     .withHttpCommand("/demo/simulate", "Simulate clinic traffic", {
