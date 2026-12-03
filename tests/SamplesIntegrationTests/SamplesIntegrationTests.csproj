@@ -46,6 +46,31 @@
     <ThisProject Include="$(MSBuildThisFileFullPath)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- File-based AppHosts can't be project references. The ones that declare an AssemblyName
+         (for example "#:property AssemblyName=AspireShop.AppHost") are built into the output
+         directory below, so AppHostTests finds them the same way it finds referenced AppHost projects. -->
+    <CandidateFileBasedAppHost Include="../../samples/**/apphost.cs" Exclude="../../samples/**/node_modules/**" />
+  </ItemGroup>
+
+  <!-- Build can be invoked on this project without an output directory (for example by tooling that
+       calls the Build target in a nested context); skip those so file-based output never lands in a sample folder. -->
+  <Target Name="BuildFileBasedAppHosts" AfterTargets="Build" Condition="'$(TargetDir)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <FileBasedAppHost Include="@(CandidateFileBasedAppHost)"
+                        Condition="$([System.IO.File]::ReadAllText('%(CandidateFileBasedAppHost.FullPath)').Contains('#:property AssemblyName=')) and $([System.IO.Directory]::GetFiles('%(CandidateFileBasedAppHost.RootDir)%(CandidateFileBasedAppHost.Directory)','*.csproj').Length) == 0" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_DotnetHost>$(DOTNET_HOST_PATH)</_DotnetHost>
+      <_DotnetHost Condition="'$(_DotnetHost)' == ''">dotnet</_DotnetHost>
+    </PropertyGroup>
+    <Message Text="Building file-based AppHost %(FileBasedAppHost.FullPath)" Importance="High" Condition="'@(FileBasedAppHost)' != ''" />
+    <!-- Built one at a time because they all copy their dependencies into the same output directory. -->
+    <Exec Condition="'@(FileBasedAppHost)' != ''"
+          Command="&quot;$(_DotnetHost)&quot; build &quot;%(FileBasedAppHost.FullPath)&quot; -c $(Configuration) -o &quot;$(TargetDir).&quot;"
+          WorkingDirectory="%(FileBasedAppHost.RootDir)%(FileBasedAppHost.Directory)" />
+  </Target>
+
   <!-- This target forces a manual restore of the projects referenced as they're not added to the solution so VS won't do it by default -->
   <Target Name="CommandLineRestoreMyself" BeforeTargets="CollectPackageReferences" Condition=" '$(RestoreMyself)' == 'True' " Inputs="@(ThisProject)" Outputs="$(ProjectAssetsFile)">
     <Message Importance="High" Text="Forcing a command-line restore of $(MSBuildThisFile)" />
