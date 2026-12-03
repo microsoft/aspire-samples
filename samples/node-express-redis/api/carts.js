@@ -10,9 +10,11 @@
  *   how many carts are active.
  * - `contoso-coffee:orders:recent` is a capped list of the latest orders.
  *
- * Adding to a line and placing an order read the cart and then change it based on what they read,
- * so they run as Lua scripts, which Redis executes atomically. Concurrent requests for the same
- * cart can't lose units, overshoot a line limit or turn one cart into two orders.
+ * Renewing a cart, changing its lines and placing an order run as Lua scripts, which Redis
+ * executes atomically. Each script checks that the cart still exists (for checkout, that it's
+ * unchanged) before it writes, so a request that races a checkout or delete gets a 404 instead
+ * of recreating part of the cart, and concurrent requests for the same cart can't lose units,
+ * overshoot a line limit or turn one cart into two orders.
  */
 import { randomInt, randomUUID } from 'node:crypto';
 import { context, propagation, ROOT_CONTEXT, SpanStatusCode, trace } from '@opentelemetry/api';
@@ -57,6 +59,36 @@ return redis.call('HGETALL', KEYS[1])
 `;
 
 /**
+ * Sets a line's quantity (0 removes the line) if the cart exists, then renews the expiry.
+ * Returns the line's previous quantity and the cart's fields after the change, or nil when the
+ * cart is gone.
+ * KEYS: cart hash, expiry index. ARGV: cart id, item field, quantity, TTL seconds, expiry score.
+ */
+const SET_LINE_SCRIPT = `
+if redis.call('HEXISTS', KEYS[1], 'createdAt') == 0 then return nil end
+local previous = tonumber(redis.call('HGET', KEYS[1], ARGV[2]) or '0')
+if ARGV[3] == '0' then
+  redis.call('HDEL', KEYS[1], ARGV[2])
+else
+  redis.call('HSET', KEYS[1], ARGV[2], ARGV[3])
+end
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+redis.call('ZADD', KEYS[2], ARGV[5], ARGV[1])
+return { previous, redis.call('HGETALL', KEYS[1]) }
+`;
+
+/**
+ * Renews the expiry if the cart exists. Returns the cart's fields, or nil when it's gone.
+ * KEYS: cart hash, expiry index. ARGV: cart id, TTL seconds, expiry score.
+ */
+const RENEW_SCRIPT = `
+if redis.call('HEXISTS', KEYS[1], 'createdAt') == 0 then return nil end
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[1])
+return redis.call('HGETALL', KEYS[1])
+`;
+
+/**
  * Places an order only if the cart still holds exactly the fields the order was built from:
  * deletes the cart and its expiry entry and records the order. Returns 0 when another request
  * changed, checked out or deleted the cart since it was read.
@@ -77,6 +109,9 @@ return 1
 
 /** @param {string} id */
 const cartKey = (id) => `${KEY_PREFIX}cart:${id}`;
+
+/** The cart's score in the expiry index: when it expires, in epoch milliseconds. */
+const expiryScore = (ttlSeconds = CART_TTL_SECONDS) => Date.now() + ttlSeconds * 1000;
 
 // Aspire injects the connection URI (including the password) through `withReference(redis)`.
 export const redis = createClient({ url: process.env.REDIS_URI });
@@ -120,15 +155,6 @@ function inSpan(name, attributes, fn) {
   });
 }
 
-/**
- * Queues the sliding-expiry refresh (TTL on the hash, score in the expiry index) on a transaction.
- * @param {ReturnType<typeof redis.multi>} multi
- * @param {string} id
- * @param {number} [ttlSeconds]
- */
-const touch = (multi, id, ttlSeconds = CART_TTL_SECONDS) =>
-  multi.expire(cartKey(id), ttlSeconds).zAdd(EXPIRY_INDEX, { score: Date.now() + ttlSeconds * 1000, value: id });
-
 /** @param {string} id */
 async function loadFields(id) {
   const fields = await redis.hGetAll(cartKey(id));
@@ -142,6 +168,39 @@ function toFields(reply) {
   const fields = {};
   for (let i = 0; i < reply.length; i += 2) fields[reply[i]] = reply[i + 1];
   return fields;
+}
+
+/**
+ * Renews a cart's expiry (TTL on the hash, score in the expiry index) and returns its fields.
+ * @param {string} id
+ * @param {number} [ttlSeconds]
+ */
+async function renew(id, ttlSeconds = CART_TTL_SECONDS) {
+  const reply = /** @type {string[] | null} */ (
+    await redis.eval(RENEW_SCRIPT, {
+      keys: [cartKey(id), EXPIRY_INDEX],
+      arguments: [id, String(ttlSeconds), String(expiryScore(ttlSeconds))],
+    })
+  );
+  if (reply === null) throw cartNotFound(id);
+  return toFields(reply);
+}
+
+/**
+ * Sets a line's quantity (0 removes the line) and renews the cart's expiry.
+ * @param {string} id
+ * @param {string} field
+ * @param {number} quantity
+ */
+async function setLine(id, field, quantity) {
+  const reply = /** @type {[number, string[]] | null} */ (
+    await redis.eval(SET_LINE_SCRIPT, {
+      keys: [cartKey(id), EXPIRY_INDEX],
+      arguments: [id, field, String(quantity), String(CART_TTL_SECONDS), String(expiryScore())],
+    })
+  );
+  if (reply === null) throw cartNotFound(id);
+  return { previous: reply[0], fields: toFields(reply[1]) };
 }
 
 /** @param {Record<string, string>} fields */
@@ -201,7 +260,12 @@ export function createCart() {
     const carrier = {};
     propagation.inject(context.active(), carrier);
     const fields = { createdAt: new Date().toISOString(), traceparent: carrier.traceparent ?? '' };
-    await touch(redis.multi().hSet(cartKey(id), fields), id).exec();
+    await redis
+      .multi()
+      .hSet(cartKey(id), fields)
+      .expire(cartKey(id), CART_TTL_SECONDS)
+      .zAdd(EXPIRY_INDEX, { score: expiryScore(), value: id })
+      .exec();
     span.setAttribute('cart.id', id);
     logger.info({ cartId: id, ttlSeconds: CART_TTL_SECONDS }, 'Cart created');
     return toCart(id, fields);
@@ -213,9 +277,7 @@ export function createCart() {
  * @param {string} id
  */
 export async function getCart(id) {
-  const fields = await loadFields(id);
-  await touch(redis.multi(), id).exec();
-  return toCart(id, fields);
+  return toCart(id, await renew(id));
 }
 
 /**
@@ -246,11 +308,10 @@ export function addItem(id, product, quantity) {
   };
   return inSpan('cart.add_item', attributes, async (span) => {
     const field = ITEM_PREFIX + product.sku;
-    const expiresAt = Date.now() + CART_TTL_SECONDS * 1000;
     const reply = /** @type {string[] | number | null} */ (
       await redis.eval(ADD_ITEM_SCRIPT, {
         keys: [cartKey(id), EXPIRY_INDEX],
-        arguments: [id, field, String(quantity), String(MAX_LINE_QUANTITY), String(CART_TTL_SECONDS), String(expiresAt)],
+        arguments: [id, field, String(quantity), String(MAX_LINE_QUANTITY), String(CART_TTL_SECONDS), String(expiryScore())],
       })
     );
     if (reply === null) throw cartNotFound(id);
@@ -290,18 +351,7 @@ export function setItemQuantity(id, product, quantity) {
     'cart.item.quantity': quantity,
   };
   return inSpan('cart.update_item', attributes, async (span) => {
-    const fields = await loadFields(id);
-    const field = ITEM_PREFIX + product.sku;
-    const previous = Number(fields[field] ?? 0);
-    const multi = redis.multi();
-    if (quantity === 0) {
-      multi.hDel(cartKey(id), field);
-      delete fields[field];
-    } else {
-      fields[field] = String(quantity);
-      multi.hSet(cartKey(id), field, fields[field]);
-    }
-    await touch(multi, id).exec();
+    const { previous, fields } = await setLine(id, ITEM_PREFIX + product.sku, quantity);
 
     const delta = quantity - previous;
     const category = { 'product.category': product.category };
@@ -324,14 +374,10 @@ export function setItemQuantity(id, product, quantity) {
 export function removeItem(id, product) {
   const attributes = { 'cart.id': id, 'product.sku': product.sku, 'product.category': product.category };
   return inSpan('cart.remove_item', attributes, async (span) => {
-    const fields = await loadFields(id);
-    const field = ITEM_PREFIX + product.sku;
-    const previous = Number(fields[field] ?? 0);
+    const { previous, fields } = await setLine(id, ITEM_PREFIX + product.sku, 0);
     if (!previous) {
       throw new ProblemError(404, 'Item not in cart', `Cart '${id}' has no '${product.name}' line.`, { sku: product.sku });
     }
-    delete fields[field];
-    await touch(redis.multi().hDel(cartKey(id), field), id).exec();
 
     itemsRemoved.add(previous, { 'product.category': product.category });
     const cart = toCart(id, fields);
@@ -448,7 +494,7 @@ export async function recentOrders(limit) {
  * @param {number} ttlSeconds
  */
 export async function expireSoon(id, ttlSeconds) {
-  await touch(redis.multi(), id, ttlSeconds).exec();
+  await renew(id, ttlSeconds);
 }
 
 let activeCartCount = 0;

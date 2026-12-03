@@ -21,6 +21,7 @@ const problemType = {
   400: 'https://tools.ietf.org/html/rfc9110#section-15.5.1',
   404: 'https://tools.ietf.org/html/rfc9110#section-15.5.5',
   409: 'https://tools.ietf.org/html/rfc9110#section-15.5.10',
+  413: 'https://tools.ietf.org/html/rfc9110#section-15.5.14',
   503: 'https://tools.ietf.org/html/rfc9110#section-15.6.4',
 };
 
@@ -229,6 +230,7 @@ export function buildOpenApiDocument({ simulation }) {
                 maxQuantity: MAX_LINE_QUANTITY,
               }),
             },
+            413: { $ref: '#/components/responses/PayloadTooLarge' },
             503: { $ref: '#/components/responses/StoreUnavailable' },
           },
         },
@@ -245,6 +247,7 @@ export function buildOpenApiDocument({ simulation }) {
             200: { description: 'The updated cart.', content: json(ref('Cart'), exampleCart) },
             400: { $ref: '#/components/responses/ValidationProblem' },
             404: { $ref: '#/components/responses/CartOrProductNotFound' },
+            413: { $ref: '#/components/responses/PayloadTooLarge' },
             503: { $ref: '#/components/responses/StoreUnavailable' },
           },
         },
@@ -482,6 +485,17 @@ export function buildOpenApiDocument({ simulation }) {
               },
             },
           ]),
+        },
+        PayloadTooLarge: {
+          description: 'The JSON body is larger than 10 KB.',
+          content: problemJson({
+            type: problemType[413],
+            title: 'Payload Too Large',
+            status: 413,
+            detail: 'The request body is over the 10 KB limit.',
+            instance: `/carts/${cartId}/items`,
+            traceId,
+          }),
         },
         StoreUnavailable: {
           description: 'Redis is not reachable.',

@@ -4,6 +4,7 @@
  * instrumentation.js is preloaded through NODE_OPTIONS (see apphost.mts). In run mode YARP
  * forwards `/api/*` here with the prefix removed, so routes have no `/api` prefix.
  */
+import { STATUS_CODES } from 'node:http';
 import { apiReference } from '@scalar/express-api-reference';
 import express from 'express';
 import { findProduct, MAX_LINE_QUANTITY, PRODUCTS, SKUS, toProductDto } from './catalog.js';
@@ -31,9 +32,10 @@ const simulationEnabled = process.env.ENABLE_SHOPPER_SIMULATION === 'true';
 const openApiDocument = buildOpenApiDocument({ simulation: simulationEnabled });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BODY_LIMIT_KB = 10;
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: `${BODY_LIMIT_KB}kb` }));
 
 /** @param {import('express').Request} req */
 function cartIdOf(req) {
@@ -195,10 +197,15 @@ const errorHandler = (err, req, res, _next) => {
     writeProblem(req, res, err);
     return;
   }
-  // Body parser errors (malformed JSON, oversized body) carry a 4xx status.
+  // Malformed JSON is a validation problem. Other client errors from Express and the body parser
+  // keep their status, such as 413 for a body over the limit or 415 for an unsupported charset.
+  if (err?.type === 'entity.parse.failed') {
+    writeProblem(req, res, validationProblem({ body: ['The request body is not valid JSON.'] }));
+    return;
+  }
   if (typeof err?.status === 'number' && err.status >= 400 && err.status < 500) {
-    const message = err.type === 'entity.parse.failed' ? 'The request body is not valid JSON.' : String(err.message);
-    writeProblem(req, res, validationProblem({ body: [message] }));
+    const detail = err.type === 'entity.too.large' ? `The request body is over the ${BODY_LIMIT_KB} KB limit.` : String(err.message);
+    writeProblem(req, res, new ProblemError(err.status, STATUS_CODES[err.status] ?? 'Bad Request', detail));
     return;
   }
   if (!redis.isReady) {
