@@ -22,11 +22,18 @@ public static class EmailApi
                 and hands it to the SMTP server. Call it once checkout has captured payment.
                 """);
 
-        group.MapPost("password-resets", (PasswordResetRequest request, EmailSender sender, TimeProvider timeProvider, ILogger<EmailSender> logger, CancellationToken cancellationToken) =>
+        group.MapPost("password-resets", async (PasswordResetRequest request, EmailSender sender, TimeProvider timeProvider, ILogger<EmailSender> logger, CancellationToken cancellationToken) =>
             {
                 var expiresAt = timeProvider.GetUtcNow().AddMinutes(request.ExpiresInMinutes);
-                logger.PasswordResetIssued(EmailMasking.Mask(request.Email), expiresAt);
-                return SendAsync(request.Email, request.CustomerName, to => EmailTemplates.PasswordReset(request, to, expiresAt), sender, cancellationToken);
+                var result = await SendAsync(request.Email, request.CustomerName, to => EmailTemplates.PasswordReset(request, to, expiresAt), sender, cancellationToken);
+
+                // Only log the link as issued once the SMTP server has accepted the email.
+                if (result.Result is Accepted<EmailReceipt>)
+                {
+                    logger.PasswordResetIssued(EmailMasking.Mask(request.Email), expiresAt);
+                }
+
+                return result;
             })
             .WithName("SendPasswordReset")
             .WithSummary("Send a password reset link")
