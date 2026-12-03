@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Orders, revenue, checkout latency, and carts from the MetricsApp.Checkout meter, exported by the OpenTelemetry Collector to Prometheus.",
+  "description": "Orders, revenue, checkout latency, and carts from the Contoso.Checkout meter, exported by the OpenTelemetry Collector to Prometheus.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,

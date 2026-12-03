@@ -14,7 +14,7 @@ The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live ord
 
 ## Demonstrates
 
-- How to record domain metrics with `IMeterFactory` (a counter, histograms with units and explicit buckets, and an up-down counter) and register every `MetricsApp.*` meter and activity source in ServiceDefaults
+- How to record domain metrics with `IMeterFactory` (a counter, histograms with units and explicit buckets, and an up-down counter) and register every `Contoso.*` meter and activity source in ServiceDefaults
 - How to add a custom OpenTelemetry Collector resource that forwards telemetry to the Aspire dashboard and exports metrics to Prometheus over OTLP
 - How to add Prometheus and Grafana containers to an Aspire app, with health checks, `WaitFor`, and provisioned dashboards, including the [.NET Grafana dashboards](https://aka.ms/dotnet/grafana-source)
 - How histogram exemplars link a Grafana or Aspire dashboard data point to the trace that produced it
@@ -84,10 +84,10 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `
 
 ### Metrics
 
-![Aspire dashboard metrics page charting checkout.duration P50, P90 and P99 for the MetricsApp.Checkout meter, with exemplar points and a latency spike during the simulated card issuer outage (light theme)](./images/metrics-metrics-light.png#gh-light-mode-only)
-![Aspire dashboard metrics page charting checkout.duration P50, P90 and P99 for the MetricsApp.Checkout meter, with exemplar points and a latency spike during the simulated card issuer outage (dark theme)](./images/metrics-metrics-dark.png#gh-dark-mode-only)
+![Aspire dashboard metrics page charting checkout.duration P50, P90 and P99 for the Contoso.Checkout meter, with exemplar points and a latency spike during the simulated card issuer outage (light theme)](./images/metrics-metrics-light.png#gh-light-mode-only)
+![Aspire dashboard metrics page charting checkout.duration P50, P90 and P99 for the Contoso.Checkout meter, with exemplar points and a latency spike during the simulated card issuer outage (dark theme)](./images/metrics-metrics-dark.png#gh-dark-mode-only)
 
-The `MetricsApp.Checkout` meter (`MetricsApp/Checkout/CheckoutTelemetry.cs`) has these instruments:
+The `Contoso.Checkout` meter (`MetricsApp/Checkout/CheckoutTelemetry.cs`) has these instruments:
 
 | Instrument | Type | Description |
 | --- | --- | --- |

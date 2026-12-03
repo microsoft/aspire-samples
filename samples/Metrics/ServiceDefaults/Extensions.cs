@@ -14,9 +14,9 @@ public static class Extensions
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
 
-    // Each service publishes its domain telemetry as "MetricsApp.<Area>" (e.g. "MetricsApp.Checkout"),
+    // Each service publishes its domain telemetry as "Contoso.<Service>" (e.g. "Contoso.Checkout"),
     // so a wildcard registers every Meter and ActivitySource.
-    private const string DomainTelemetryNames = "MetricsApp.*";
+    private const string DomainTelemetryNames = "Contoso.*";
 
     public static IHostApplicationBuilder AddServiceDefaults(this IHostApplicationBuilder builder)
     {

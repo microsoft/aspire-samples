@@ -4,14 +4,14 @@ using System.Diagnostics.Metrics;
 namespace MetricsApp.Checkout;
 
 /// <summary>
-/// Domain traces and metrics for carts and checkout. ServiceDefaults registers the "MetricsApp.*" meters and activity
+/// Domain traces and metrics for carts and checkout. ServiceDefaults registers the "Contoso.*" meters and activity
 /// sources with OpenTelemetry, which exports them to the Aspire dashboard and, through the collector, to Prometheus.
 /// Tags are limited to the outcome, payment and shipping method, and product category so metric cardinality stays
 /// bounded. Cart, order, and customer IDs only appear on spans and logs.
 /// </summary>
 public sealed class CheckoutTelemetry
 {
-    public const string Name = "MetricsApp.Checkout";
+    public const string Name = "Contoso.Checkout";
 
     public static readonly ActivitySource ActivitySource = new(Name);
 
