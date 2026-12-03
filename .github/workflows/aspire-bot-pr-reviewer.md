@@ -23,8 +23,26 @@ on:
         script: |
           const { data } = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: "aspire-bot:stop", per_page: 1 });
           if (data.length) core.setFailed(`Emergency stop: aspire-bot:stop is on #${data[0].number}.`);
+    # Skip before the agent starts (and costs a Copilot request) unless some head commit is unreviewed.
+    - name: Check for a pull request to review
+      id: work
+      continue-on-error: true
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          if (context.payload.inputs?.pr) return;
+          const pulls = await github.paginate(github.rest.pulls.list, { ...context.repo, state: "open", per_page: 100 });
+          for (const pr of pulls) {
+            if (pr.draft || pr.labels.some((label) => label.name === "aspire-bot:hold")) continue;
+            const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number: pr.number, per_page: 100 });
+            const reviewed = reviews.some((r) => r.user?.type === "Bot" && r.commit_id === pr.head.sha &&
+              new RegExp(`aspire-bot-reviewed-sha:\\W*${pr.head.sha}`, "i").test(r.body ?? ""));
+            if (!reviewed) return core.info(`#${pr.number} needs a review at ${pr.head.sha}.`);
+          }
+          core.setFailed("Every open pull request already has an Aspire Bot review on its head commit.");
 if: >-
   needs.pre_activation.outputs.kill_switch_result == 'success' &&
+  needs.pre_activation.outputs.work_result == 'success' &&
   (vars.ASPIRE_BOT_MODE == 'active' || vars.ASPIRE_BOT_MODE == 'paused')
 # The App credentials are secrets of this environment, which only the default branch can use.
 environment:
@@ -79,7 +97,9 @@ For each pull request:
 2. Review for correctness, security (secrets, injection, unsafe defaults), behavior changes in the
    samples, consistency with the sample's README, and whether the change does what the
    description claims. For dependency bumps, check the release notes for breaking changes
-   that affect the code in this repository.
+   that affect the code in this repository. Your approval alone lets small sample code changes
+   on Aspire Bot pull requests merge, so request changes if a fix removes functionality, disables
+   or skips a check, or works around a failure instead of fixing its cause.
 3. Use inline review comments only for specific, actionable problems. No nitpicks about style
    that the repository doesn't enforce.
 4. Submit exactly one `COMMENT` review per pull request. Summarize your findings in at most 10

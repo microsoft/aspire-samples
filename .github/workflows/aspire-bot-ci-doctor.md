@@ -69,7 +69,7 @@ steps:
 safe-outputs:
   create-pull-request:
     title-prefix: "[aspire-bot] "
-    labels: [aspire-bot]
+    labels: [aspire-bot, aspire-bot:ci-failure]
     draft: false
     max: 1
     if-no-changes: ignore

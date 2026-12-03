@@ -110,5 +110,8 @@ Rules:
 - Validate by building the affected sample (`dotnet build` on its AppHost, `npm ci && npm run build`
   for JavaScript apps). Report the exact commands and results in the PR's Validation section.
 - Version-only changes are low risk under `policy.json`. Avoid code changes unless they are
-  required, and call them out in the Risk section when you make them.
+  required, and call them out in the Risk section when you make them. Small sample code changes
+  (at most 5 files and 100 changed lines, outside `tests/`, scripts, Dockerfiles, and package
+  source files) are medium risk and can merge after an approving review; anything larger needs a
+  human.
 - If nothing is actionable, call `noop`.

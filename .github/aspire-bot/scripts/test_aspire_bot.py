@@ -4,8 +4,8 @@ import json
 import unittest
 
 from aspire_bot import (
-    Classification, classify, count_fix_attempts, decide, glob_to_regex, latest_verdict, load_policy,
-    merge_blockers, merges_enabled, resolve_mode, trip_breaker,
+    NOT_A_BOT_PR, Classification, classify, count_fix_attempts, decide, escalate_failing_ci, glob_to_regex,
+    latest_verdict, load_policy, merge_blockers, merges_enabled, push_provenance, resolve_mode, trip_breaker,
 )
 
 POLICY = load_policy()
@@ -107,7 +107,12 @@ def review(body, commit=SHA, login=BOT, when="2026-01-01T00:00:00Z"):
 
 
 LOW = Classification("low")
+MEDIUM = Classification("medium")
 HIGH = Classification("high", ["x"])
+
+
+def lines(count):
+    return "@@ -1,0 +1,%d @@\n" % count + "\n".join(f"+line {i}" for i in range(count))
 
 
 class ModeTests(unittest.TestCase):
@@ -173,6 +178,36 @@ class ClassifyTests(unittest.TestCase):
 
     def test_rename_into_low_path_is_still_checked(self):
         self.assertEqual(self.tier(f("docs/x.md", "+x", status="renamed", previous="samples/a/Program.cs")), "high")
+
+
+class MediumTierTests(unittest.TestCase):
+    def classify(self, *files, blocker=None):
+        return classify(list(files), POLICY, medium_blocker=blocker)
+
+    def test_small_trusted_sample_fix_is_medium(self):
+        result = self.classify(f("samples/a/Program.cs", lines(10)), f("samples/a/A.csproj", CSPROJ_BUMP))
+        self.assertEqual((result.tier, result.reasons), ("medium", []))
+
+    def test_untrusted_provenance_is_high(self):
+        result = self.classify(f("samples/a/Program.cs", "+x"), blocker="octocat pushed to its branch")
+        self.assertEqual(result.tier, "high")
+        self.assertIn("octocat pushed to its branch", result.reasons[0])
+        self.assertEqual(classify([f("samples/a/Program.cs", "+x")], POLICY).tier, "high")
+        self.assertIn(NOT_A_BOT_PR, classify([f("samples/a/Program.cs", "+x")], POLICY).reasons[0])
+
+    def test_limits(self):
+        self.assertEqual(self.classify(f("samples/a/Program.cs", lines(101))).tier, "high")
+        self.assertEqual(self.classify(*[f(f"samples/a/F{i}.cs", "+x") for i in range(6)]).tier, "high")
+        self.assertEqual(self.classify(f("samples/a/logo.png", None, status="added")).tier, "high")
+
+    def test_sensitive_files_inside_samples_stay_high(self):
+        for path in ["samples/a/nuget.config", "samples/a/NuGet.Config", "samples/js/.npmrc", "samples/js/.yarnrc.yml",
+                     "samples/a/Dockerfile", "samples/a/Dockerfile.dev", "samples/a/run.sh", "samples/a/setup.ps1",
+                     "samples/java/mvnw", "samples/java/mvnw.cmd", "samples/java/.mvn/wrapper/maven-wrapper.properties",
+                     "samples/a/Custom.targets", "samples/a/Custom.props", "tests/SamplesIntegrationTests/AppHostTests.cs"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.classify(f(path, "+x")).tier, "high")
+        self.assertEqual(self.classify(f("samples/a/Directory.Build.props", CSPROJ_BUMP)).tier, "low")
 
 
 class NpmLockfileTests(unittest.TestCase):
@@ -286,6 +321,15 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(d.merge)
         self.assertEqual((d.add_labels, d.remove_labels), ([], []))
 
+    def test_medium_tier_merges_only_approved_bot_prs(self):
+        d = self.decide(pr(labels=["aspire-bot:tier-low"]), c=MEDIUM)
+        self.assertTrue(d.merge)
+        self.assertEqual((d.add_labels, d.remove_labels), (["aspire-bot:tier-medium"], ["aspire-bot:tier-low"]))
+        self.assertFalse(self.decide(pr(), c=MEDIUM, verdict=None).merge)
+        dependabot = self.decide(pr(author="dependabot[bot]"), c=MEDIUM, verdict=None)
+        self.assertFalse(dependabot.merge)
+        self.assertTrue(dependabot.needs_human)
+
 
 class MergeRevalidationTests(unittest.TestCase):
     def test_fresh_copy_must_still_be_eligible(self):
@@ -330,6 +374,67 @@ class BreakerTests(unittest.TestCase):
         cleared = FakeGitHub(comments=[gh.writes[-1][2]])
         self.assertFalse(trip_breaker(cleared, POLICY, "ci:abc", "CI failed on main."))
         self.assertEqual(cleared.writes, [])
+
+
+class RoutedGitHub:
+    """Answers GET requests from the first route whose key appears in the path."""
+    repo = "o/r"
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.writes = []
+
+    def get(self, path, paginate=False):
+        for key, value in self.routes.items():
+            if key in path:
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        raise AssertionError(f"unexpected GET {path}")
+
+    def write(self, method, path, payload=None):
+        self.writes.append((method, path, payload))
+
+
+class ProvenanceTests(unittest.TestCase):
+    def pull(self, repo="o/r"):
+        return {"number": 1, "head": {"ref": "aspire-bot/fix", "repo": {"full_name": repo}}}
+
+    def provenance(self, activity, repo="o/r"):
+        return push_provenance(RoutedGitHub({"/activity": activity}), self.pull(repo), BOT)
+
+    def test_only_bot_pushes_are_trusted(self):
+        bot = {"actor": {"login": BOT}}
+        self.assertIsNone(self.provenance([bot, bot]))
+        self.assertIn("octocat", self.provenance([bot, {"actor": {"login": "octocat"}}]))
+        self.assertIn("unknown", self.provenance([bot, {"actor": None}]))
+
+    def test_unverifiable_branches_are_not_trusted(self):
+        self.assertIsNotNone(self.provenance([]))
+        self.assertIsNotNone(self.provenance(RuntimeError("HTTP 403")))
+        self.assertIsNotNone(self.provenance([{"actor": {"login": BOT}}], repo="fork/r"))
+
+
+class FailingCiTests(unittest.TestCase):
+    RUN = {"head_sha": SHA, "html_url": "https://example.test/run/1"}
+
+    def gh(self, comments=()):
+        doctor = [{"number": 5, "labels": [{"name": "aspire-bot:ci-failure"}]},
+                  {"number": 6, "labels": [{"name": "aspire-bot:ci-failure"}, {"name": "needs-human-review"}]}]
+        return RoutedGitHub({"labels=aspire-bot%3Aci-failure": doctor, "labels=aspire-bot%3Astatus": [{"number": 7}],
+                             "/comments": list(comments)})
+
+    def test_flags_ci_doctor_items_and_notifies_once_per_commit(self):
+        gh = self.gh()
+        escalate_failing_ci(gh, POLICY, "main", self.RUN)
+        self.assertIn(("POST", "repos/o/r/issues/5/labels", {"labels": ["needs-human-review"]}), gh.writes)
+        self.assertNotIn("repos/o/r/issues/6/labels", [path for _, path, _ in gh.writes])
+        comment = gh.writes[-1]
+        self.assertEqual(comment[1], "repos/o/r/issues/7/comments")
+        self.assertIn("#5, #6", comment[2]["body"])
+        again = self.gh(comments=[comment[2]])
+        escalate_failing_ci(again, POLICY, "main", self.RUN)
+        self.assertNotIn("repos/o/r/issues/7/comments", [path for _, path, _ in again.writes])
 
 
 if __name__ == "__main__":

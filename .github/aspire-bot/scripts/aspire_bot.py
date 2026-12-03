@@ -39,6 +39,7 @@ STATUS_TITLE = "Aspire Bot status"
 REVIEWED_SHA_PATTERN = re.compile(r"(?i)[*_`]*aspire-bot-reviewed-sha:\s*`?([0-9a-f]{40})`?[*_`]*")
 MODES = ("active", "paused", "stopped")
 BREAKER_MARKER = "aspire-bot-breaker:"
+FAILING_CI_MARKER = "aspire-bot-failing-ci:"
 NPM_PROTOCOL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 # read_file(path, side) returns a file's content at the merge base ("base") or head commit ("head").
@@ -194,15 +195,30 @@ class Classification:
     reasons: list[str] = field(default_factory=list)
 
 
-def classify(files: list[dict], policy: dict, read_file: FileReader | None = None) -> Classification:
+NOT_A_BOT_PR = "sample code changes merge automatically only on Aspire Bot pull requests"
+
+
+def patch_line_count(patch: str) -> int:
+    return sum(1 for line in patch.splitlines()
+               if line[:1] in "+-" and not line.startswith(("+++", "---")))
+
+
+def classify(files: list[dict], policy: dict, read_file: FileReader | None = None,
+             medium_blocker: str | None = NOT_A_BOT_PR) -> Classification:
     """Classify a pull request from its changed files (GitHub ``pulls/N/files`` shape).
 
     ``read_file`` supplies file content for rules that judge the resulting file rather than the
     diff (npm lockfiles). Without it, those files are high risk.
+
+    ``medium_blocker`` is why medium-tier files can't merge without a human, or None when they can
+    (an Aspire Bot pull request whose every push came from Aspire Bot). Medium-tier files are high
+    risk unless it's None.
     """
     rules = policy["riskTiers"]["rules"]
-    max_files = policy["limits"]["maxLowRiskFiles"]
+    limits = policy["limits"]
+    max_files = limits["maxLowRiskFiles"]
     reasons: list[str] = []
+    medium: dict[str, int] = {}
     if not files:
         return Classification("high", ["no changed files reported"])
     if len(files) > max_files:
@@ -218,6 +234,11 @@ def classify(files: list[dict], policy: dict, read_file: FileReader | None = Non
                 reasons.append(f"`{path}`: not covered by a low-risk rule")
             elif rule["tier"] == "high":
                 reasons.append(f"`{path}`: {rule['reason']}")
+            elif rule["tier"] == "medium":
+                if not entry.get("patch"):
+                    reasons.append(f"`{path}`: no text diff (binary or too large)")
+                else:
+                    medium[entry["filename"]] = patch_line_count(entry["patch"])
             elif rule["tier"] == "version-only":
                 if entry.get("status") != "modified":
                     reasons.append(f"`{path}`: {entry.get('status')} (only modifications can be version-only)")
@@ -237,7 +258,18 @@ def classify(files: list[dict], policy: dict, read_file: FileReader | None = Non
             elif rule["tier"] != "any":
                 reasons.append(f"`{path}`: unknown tier `{rule['tier']}`")
 
-    return Classification("high" if reasons else "low", reasons)
+    if medium:
+        max_medium_files, max_medium_lines = limits["maxMediumRiskFiles"], limits["maxMediumRiskLines"]
+        if medium_blocker:
+            reasons.append(f"{medium_blocker} ({len(medium)} sample code file(s) changed)")
+        if len(medium) > max_medium_files:
+            reasons.append(f"{len(medium)} sample code files changed (medium-risk limit is {max_medium_files})")
+        if sum(medium.values()) > max_medium_lines:
+            reasons.append(f"{sum(medium.values())} sample code lines changed (medium-risk limit is {max_medium_lines})")
+
+    if reasons:
+        return Classification("high", reasons)
+    return Classification("medium" if medium else "low", [])
 
 
 def parse_verdict_footer(body: str, policy: dict) -> tuple[str, str] | None:
@@ -318,8 +350,11 @@ def decide(pr: dict, mode: str, classification: Classification | None, verdict: 
         reasons.append(f"`{labels['hold']['name']}` label")
     if labels["needsHuman"]["name"] in current:
         reasons.append(f"`{labels['needsHuman']['name']}` label (a maintainer must remove it)")
-    if classification is not None and classification.tier != "low":
+    if classification is not None and classification.tier == "high":
         reasons.append("high risk tier")
+        needs_human = True
+    elif classification is not None and classification.tier == "medium" and kind != "bot":
+        reasons.append("medium risk tier on a pull request that Aspire Bot didn't author")
         needs_human = True
     if kind == "bot":
         if verdict != policy["verdict"]["approve"]:
@@ -340,13 +375,12 @@ def decide(pr: dict, mode: str, classification: Classification | None, verdict: 
     decision.disable_auto_merge = pr.get("auto_merge") is not None
 
     if mode != "stopped" and classification is not None:
-        want, drop = (labels["tierLow"]["name"], labels["tierHigh"]["name"])
-        if classification.tier != "low":
-            want, drop = drop, want
+        tiers = {"low": labels["tierLow"]["name"], "medium": labels["tierMedium"]["name"],
+                 "high": labels["tierHigh"]["name"]}
+        want = tiers.get(classification.tier, tiers["high"])
         if want not in current:
             decision.add_labels.append(want)
-        if drop in current:
-            decision.remove_labels.append(drop)
+        decision.remove_labels += [name for name in tiers.values() if name != want and name in current]
         if decision.needs_human and labels["needsHuman"]["name"] not in current:
             decision.add_labels.append(labels["needsHuman"]["name"])
     return decision
@@ -417,6 +451,31 @@ def file_reader(gh: GitHub, pr: dict) -> FileReader:
         return gh.text(f"repos/{gh.repo}/contents/{urllib.parse.quote(path)}?ref={ref}")
 
     return read
+
+
+def push_provenance(gh: GitHub, pr: dict, bot_login: str) -> str | None:
+    """Return why the pull request's branch can't be trusted as bot-only, or None if Aspire Bot made every push.
+
+    Commit author and committer names are set by whoever runs git, so they prove nothing. The
+    repository activity log records the account that created, pushed, or force-pushed the branch.
+    """
+    head = pr["head"]
+    if (head.get("repo") or {}).get("full_name") != gh.repo:
+        return "its branch is in another repository"
+    ref = urllib.parse.quote(f"refs/heads/{head['ref']}", safe="")
+    try:
+        activity = gh.get(f"repos/{gh.repo}/activity?ref={ref}&per_page=100", paginate=True)
+    except RuntimeError as error:
+        print(f"::warning::Couldn't read branch activity for #{pr['number']}: {error}")
+        return "who pushed to its branch couldn't be verified"
+    if not activity:
+        return "who pushed to its branch couldn't be verified"
+    others = sorted({((a.get("actor") or {}).get("login") or "an unknown account")
+                     for a in activity
+                     if ((a.get("actor") or {}).get("login") or "").lower() != bot_login.lower()})
+    if others:
+        return f"{', '.join(others)} pushed to its branch, so a human must review the sample code"
+    return None
 
 
 def ensure_labels(gh: GitHub, policy: dict) -> None:
@@ -497,21 +556,53 @@ def disable_auto_merge(gh: GitHub, pr: dict) -> None:
         print(f"::warning::Couldn't disable auto-merge on #{pr['number']}: {error}")
 
 
-def main_ci_status(gh: GitHub, policy: dict, bot_login: str, branch: str) -> tuple[list[str], tuple[str, str] | None]:
-    """Block merges while the newest CI run on ``branch`` failed, and trip the breaker if Aspire Bot merged that commit."""
+def main_ci_status(gh: GitHub, policy: dict, bot_login: str,
+                   branch: str) -> tuple[list[str], tuple[str, str] | None, dict | None]:
+    """Block merges while the newest CI run on ``branch`` failed, and trip the breaker if Aspire Bot merged that commit.
+
+    Returns the merge blockers, the breaker cause (if any), and the failed run (if any).
+    """
     data = gh.get(f"repos/{gh.repo}/actions/workflows/{policy['ciWorkflow']}/runs"
                   f"?branch={urllib.parse.quote(branch)}&event=push&status=completed&per_page=1")
     runs = (data or {}).get("workflow_runs") or []
     if not runs or runs[0].get("conclusion") not in ("failure", "timed_out"):
-        return [], None
+        return [], None, None
     run = runs[0]
     blockers = [f"CI is failing on `{branch}` ({run.get('html_url')})"]
     for pull in gh.get(f"repos/{gh.repo}/commits/{run['head_sha']}/pulls") or []:
         merged_by = ((gh.get(f"repos/{gh.repo}/pulls/{pull['number']}") or {}).get("merged_by") or {}).get("login") or ""
         if merged_by.lower() == bot_login.lower():
             return blockers, (f"ci:{run['head_sha']}",
-                              f"CI failed on `{branch}` after Aspire Bot merged #{pull['number']} ({run.get('html_url')}).")
-    return blockers, None
+                              f"CI failed on `{branch}` after Aspire Bot merged #{pull['number']} ({run.get('html_url')})."), run
+    return blockers, None, run
+
+
+def escalate_failing_ci(gh: GitHub, policy: dict, branch: str, run: dict) -> None:
+    """While CI fails on ``branch``, hand the CI doctor's open issues and pull requests to a human.
+
+    Merges stay blocked until CI passes, so a person has to fix it or merge a fix. Each open
+    ``aspire-bot:ci-failure`` item gets ``needs-human-review``, and the status issue gets one
+    comment per failing commit, which notifies its subscribers.
+    """
+    labels = policy["labels"]
+    needs_human = labels["needsHuman"]["name"]
+    failure = urllib.parse.quote(labels["ciFailure"]["name"])
+    items = gh.get(f"repos/{gh.repo}/issues?state=open&labels={failure}&per_page=100", paginate=True) or []
+    for item in items:
+        if needs_human not in {label["name"] for label in item.get("labels", [])}:
+            gh.write("POST", f"repos/{gh.repo}/issues/{item['number']}/labels", {"labels": [needs_human]})
+    issue = find_status_issue(gh, policy)
+    if issue is None:
+        return
+    marker = f"<!-- {FAILING_CI_MARKER} {run['head_sha']} -->"
+    comments = gh.get(f"repos/{gh.repo}/issues/{issue['number']}/comments?per_page=100", paginate=True)
+    if any(marker in (c.get("body") or "") for c in comments):
+        return
+    found = ", ".join(f"#{item['number']}" for item in items) or "none yet"
+    gh.write("POST", f"repos/{gh.repo}/issues/{issue['number']}/comments", {"body": (
+        f"{marker}\n**CI is failing on `{branch}`:** {run.get('html_url')}\n\n"
+        "Aspire Bot won't merge anything until it passes, so a maintainer needs to fix it or merge a fix. "
+        f"CI doctor issues and pull requests: {found}.")})
 
 
 def automated_merges_since(gh: GitHub, branch: str, since: datetime, logins: set[str]) -> int:
@@ -547,12 +638,17 @@ def trip_breaker(gh: GitHub, policy: dict, key: str, reason: str) -> bool:
     return True
 
 
-def render_status(mode: str, merging: bool, rows: list[dict], repo: str, policy: dict) -> str:
+def render_status(mode: str, merging: bool, rows: list[dict], repo: str, policy: dict,
+                  failed_run: dict | None = None) -> str:
     lines = [
         f"# {STATUS_TITLE}",
         "",
         f"**Mode:** `{mode}` (the `{policy['modeVariable']}` repository variable: `active`, `paused`, or `stopped`).",
         f"**Merges:** {'enabled' if merging else 'off'} (the `{policy['mergeVariable']}` repository variable must be `enabled`).",
+    ]
+    if failed_run:
+        lines.append(f"**CI on the default branch:** failing ({failed_run.get('html_url')}). Nothing merges until it passes.")
+    lines += [
         "",
         f"To stop everything at once, add the `{policy['labels']['stop']['name']}` label to any open issue or "
         "pull request, including this one.",
@@ -625,6 +721,7 @@ def reconcile(args: argparse.Namespace) -> int:
     ensure_labels(gh, policy)
 
     blockers: list[str] = []
+    failed_run = None
     stop_items = open_stop_items(gh, policy)
     if stop_items:
         blockers.append(stop_reason(stop_items, policy))
@@ -632,7 +729,7 @@ def reconcile(args: argparse.Namespace) -> int:
     if not merging:
         blockers.append(f"`{policy['mergeVariable']}` is not `enabled`")
     if mode != "stopped":
-        ci_blockers, trip = main_ci_status(gh, policy, bot_login, default_branch)
+        ci_blockers, trip, failed_run = main_ci_status(gh, policy, bot_login, default_branch)
         blockers += ci_blockers
         if trip and trip_breaker(gh, policy, *trip):
             blockers.append(f"circuit breaker tripped: {trip[1]}")
@@ -657,7 +754,8 @@ def reconcile(args: argparse.Namespace) -> int:
         attempts = 0
         if mode != "stopped":
             files = gh.get(f"repos/{repo}/pulls/{number}/files?per_page=100", paginate=True)
-            classification = classify(files, policy, file_reader(gh, pr))
+            medium_blocker = push_provenance(gh, pr, bot_login) if kind == "bot" else NOT_A_BOT_PR
+            classification = classify(files, policy, file_reader(gh, pr), medium_blocker)
             reviews = gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100", paginate=True)
             verdict = latest_verdict(reviews, bot_login, pr["head"]["sha"], policy)
             if kind == "bot":
@@ -693,7 +791,9 @@ def reconcile(args: argparse.Namespace) -> int:
                        f"merge={merge} +{decision.add_labels} -{decision.remove_labels} :: {'; '.join(decision.reasons)}")
 
     if mode != "stopped" and not args.pr:
-        upsert_status_issue(gh, policy, render_status(mode, merging, rows, repo, policy))
+        upsert_status_issue(gh, policy, render_status(mode, merging, rows, repo, policy, failed_run))
+        if failed_run:
+            escalate_failing_ci(gh, policy, default_branch, failed_run)
 
     if not rows:
         summary.append("No open bot or Dependabot pull requests.")

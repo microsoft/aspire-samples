@@ -2,7 +2,7 @@
 
 Aspire Bot keeps `microsoft/aspire-samples` healthy on its own. It triages issues, turns
 Dependabot and code scanning alerts into fixes, diagnoses CI failures, reviews and fixes its own
-pull requests, merges low-risk changes, and runs a weekly retrospective to improve itself.
+pull requests, merges low- and medium-risk changes, and runs a weekly retrospective to improve itself.
 
 Humans stay in control through layered kill switches. Each one stops the bot on its own.
 
@@ -22,7 +22,7 @@ Set the variables under **Settings → Secrets and variables → Actions → Var
 
 | `ASPIRE_BOT_MODE` | What happens |
 |---|---|
-| `active` | The full loop runs. Agents open, review, and fix pull requests. The control plane merges eligible low-risk pull requests when `ASPIRE_BOT_MERGE` is `enabled`. |
+| `active` | The full loop runs. Agents open, review, and fix pull requests. The control plane merges eligible low- and medium-risk pull requests when `ASPIRE_BOT_MERGE` is `enabled`. |
 | `paused` | Monitoring only. Agents still run and analyze, but pull request, push, review, and comment outputs are **staged**: previewed in the run summary, never written. Triage labels, CI-failure issues, the weekly retro issue, and the status issue still update. Nothing is merged. |
 | `stopped` | Every agent workflow skips before activation; only a few-second pre-check runs. The control plane merges nothing and only disarms auto-merge on bot and Dependabot pull requests. |
 | unset or anything else | Treated as `stopped`. |
@@ -70,8 +70,8 @@ flowchart LR
     RV -->|request-changes| FX -->|fix commit| RV
     RV -->|SHA-bound verdict| CP
     DP --> CP
-    CP -->|low risk, approved, CI Gate green:<br/>squash merge pinned to head SHA| M[main]
-    CP -->|high risk or 3 failed fixes| H[needs-human-review]
+    CP -->|low or medium risk, approved, CI Gate green:<br/>squash merge pinned to head SHA| M[main]
+    CP -->|high risk, 3 failed fixes,<br/>or CI failing on main| H[needs-human-review]
     R --> RT -->|report issue and<br/>self-improvement PR| H
 ```
 
@@ -103,10 +103,13 @@ An Aspire Bot or Dependabot pull request is merged only when all of these are tr
 1. No open issue or pull request has `aspire-bot:stop`.
 2. The mode is `active`, and `ASPIRE_BOT_MERGE` is `enabled`.
 3. The latest CI run on `main` didn't fail, and fewer than 50 automated pull requests merged in
-   the last 24 hours.
+   the last 24 hours. While CI fails on `main`, the control plane adds `needs-human-review` to
+   every open `aspire-bot:ci-failure` issue and pull request, and comments on the status issue once
+   per failing commit, so a maintainer is notified.
 4. The pull request isn't a draft, and it targets the default branch.
 5. It has no `aspire-bot:hold` or `needs-human-review` label.
-6. Every changed file is **low risk** under `policy.json` (see below).
+6. Every changed file is **low risk** under `policy.json`, or the pull request is **medium risk**
+   (see below).
 7. **Aspire Bot pull requests only:** the reviewer's latest verdict is `approve` and is bound to the
    current head SHA. Any new push requires a new review.
 8. **Dependabot pull requests only:** the reviewer has not requested changes on the head commit.
@@ -127,7 +130,15 @@ Rules are evaluated in order; the first match wins, and unmatched files are high
 - **Always high (human review required):**
   - Aspire Bot itself.
   - Workflows, policies, `dependabot.yml`, `CODEOWNERS`, and `build/**`.
-  - Sample source code.
+  - Tests (`tests/**`), so a bot can't weaken the checks that gate its own changes.
+  - Inside samples: package source configs (`nuget.config`, `.npmrc`, `.yarnrc*`), Dockerfiles,
+    scripts, build tool wrappers, and MSBuild `.props` and `.targets` imports.
+- **Medium (merges after an approving Aspire Bot review and a green CI Gate):** other sample
+  code, only when all of these are true. Otherwise it's high.
+  - Aspire Bot authored the pull request, and the repository activity log shows that Aspire Bot
+    made every push to its branch. Commit author names can be set by anyone, so they don't count.
+  - Every sample code file has a text diff, and together they change at most 5 files and
+    100 lines (`maxMediumRiskFiles` and `maxMediumRiskLines`).
 - **Low:**
   - Markdown docs.
   - **Version-only** edits to `*.csproj`, `Directory.*.props`, `global.json`, `package.json`, Go,
@@ -150,17 +161,20 @@ High-risk pull requests get the `needs-human-review` label and a comment explain
 | `aspire-bot-control.yml` | Every 10 minutes, pull request events, after reviewer, fixer, and CI runs | SHA-pinned squash merges (in a separate merge job), labels, auto-merge disarming, the **Aspire Bot status** issue, and the circuit breaker |
 | `aspire-bot-triage.md` | Issue opened or reopened, daily sweep | Type labels, `aspire-bot:ready`, one clarifying comment |
 | `aspire-bot-dependency-steward.md` | Weekdays | One pull request for an alert or a failing Dependabot PR |
-| `aspire-bot-ci-doctor.md` | CI failure on `main` | One fix pull request or one `aspire-bot:ci-failure` issue |
-| `aspire-bot-pr-reviewer.md` | Every 30 minutes | `COMMENT` reviews with a verdict |
-| `aspire-bot-pr-fixer.md` | Hourly | Fix commits on `aspire-bot` pull requests, at most 3 attempts per pull request (every run counts) |
+| `aspire-bot-ci-doctor.md` | CI failure on `main` | One fix pull request or one issue, both labeled `aspire-bot:ci-failure` |
+| `aspire-bot-pr-reviewer.md` | Every 30 minutes, skipped before the agent starts unless an open pull request's head commit has no Aspire Bot review | `COMMENT` reviews with a verdict |
+| `aspire-bot-pr-fixer.md` | Hourly, skipped before the agent starts unless an `aspire-bot` pull request failed **CI Gate** or got a `request-changes` verdict | Fix commits on `aspire-bot` pull requests, at most 3 attempts per pull request (every run counts) |
 | `aspire-bot-improver.md` | Weekdays | One pull request for an approved issue, stale docs, or a test gap |
 | `aspire-bot-retro.md` | Weekly | Retro issue, plus one self-improvement pull request (always human-reviewed) |
 | `aspire-bot-selftest.yml` | Changes to `.github/aspire-bot/**` | None. Runs the control plane unit tests. |
 
 Guardrails:
 
-- No more than 3 open `aspire-bot` pull requests at a time. The workflows that can open pull
-  requests share one queue (`aspire-bot-publish`), so they never publish at the same time.
+- The dependency steward and the improver skip before the agent starts while 3 or more
+  `aspire-bot` pull requests are open (gh-aw `skip-if-match`). The CI doctor isn't limited, so a
+  failure on `main` is always diagnosed, and the weekly retro opens at most one pull request.
+  The workflows that can open pull requests share one queue (`aspire-bot-publish`), so they never
+  publish at the same time.
 - The improver only implements issues that a maintainer labeled `aspire-bot:approved`. gh-aw
   integrity filtering enforces this.
 - A manual fixer run checks the selected pull request against the same rules as a scheduled run,
@@ -193,7 +207,7 @@ Do steps 1 through 3 before you merge Aspire Bot.
    2. Set it to `paused` for a few days. Review the staged previews in the run summaries and the
       status issue.
    3. Set it to `active`. Agents open, review, and fix pull requests, and maintainers merge them.
-   4. Set `ASPIRE_BOT_MERGE` to `enabled`. The control plane merges eligible low-risk pull requests.
+   4. Set `ASPIRE_BOT_MERGE` to `enabled`. The control plane merges eligible low- and medium-risk pull requests.
 
 > [!NOTE]
 > Until the mode is `active` and `ASPIRE_BOT_MERGE` is `enabled`, Dependabot pull requests are
@@ -206,6 +220,7 @@ Do steps 1 through 3 before you merge Aspire Bot.
 |---|---|
 | Something looks wrong | Add `aspire-bot:stop` to any open issue or pull request, such as the status issue. Remove it to resume. |
 | The circuit breaker tripped | Read its comment on the status issue and fix the cause. Then remove `aspire-bot:stop`. The same cause won't trip it again. |
+| CI is failing on `main` | Nothing merges until it passes. Check the status issue comment and the `aspire-bot:ci-failure` items, which have `needs-human-review`. Fix it or merge the CI doctor's fix yourself. |
 | Keep agents working, but stop merges | Unset `ASPIRE_BOT_MERGE`. |
 | Stop one agent | Disable its workflow on the Actions tab. |
 | Revoke all access | Suspend the App installation, or delete `ASPIRE_BOT_PRIVATE_KEY` from the `aspire-bot` environment. |

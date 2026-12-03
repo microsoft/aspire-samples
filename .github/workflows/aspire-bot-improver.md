@@ -104,7 +104,9 @@ Rules:
   14 days. Record your choice and outcome before finishing.
 - Search for existing open pull requests or issues covering the same item before starting.
 - Keep it small: at most about 300 changed lines, all for one sample or one issue.
-- Changes to sample code are high risk and need a human. That's fine; explain the change
+- Small sample code changes (at most 5 files and 100 changed lines, outside `tests/`, scripts,
+  Dockerfiles, and package source files) are medium risk and can merge after an approving review.
+  Larger changes and test changes are high risk and need a human. That's fine; explain the change
   clearly in the Risk section. Documentation-only changes are low risk.
 - Build the affected sample (and run its tests if they exist) and report the results.
 - When you finish an approved issue, comment on it with a link to the pull request.

@@ -3,7 +3,7 @@
   "modeVariable": "ASPIRE_BOT_MODE",
   "mergeVariable": "ASPIRE_BOT_MERGE",
   "modes": {
-    "active": "Full loop: agents open, review, and fix PRs; the control plane merges eligible low-risk PRs at their validated head SHA when ASPIRE_BOT_MERGE is 'enabled'.",
+    "active": "Full loop: agents open, review, and fix PRs; the control plane merges eligible low- and medium-risk PRs at their validated head SHA when ASPIRE_BOT_MERGE is 'enabled'.",
     "paused": "Read-only monitoring and reports. PR, push, review, and comment outputs are staged (previewed in the run summary only). Nothing is merged.",
     "stopped": "Every agentic workflow skips before activation. The control plane merges nothing and only disarms auto-merge on bot and Dependabot PRs. Missing or unknown values mean stopped."
   },
@@ -19,6 +19,7 @@
     "hold": {"name": "aspire-bot:hold", "color": "b60205", "description": "Aspire Bot must not merge, push to, or act on this item"},
     "stop": {"name": "aspire-bot:stop", "color": "000000", "description": "Emergency stop: while any open issue or PR has this label, Aspire Bot does nothing"},
     "tierLow": {"name": "aspire-bot:tier-low", "color": "c2e0c6", "description": "Risk tier: low (eligible for auto-merge)"},
+    "tierMedium": {"name": "aspire-bot:tier-medium", "color": "fef2c0", "description": "Risk tier: medium (small Aspire Bot sample fix; eligible for auto-merge after review)"},
     "tierHigh": {"name": "aspire-bot:tier-high", "color": "f9d0c4", "description": "Risk tier: high (requires human review)"},
     "needsHuman": {"name": "needs-human-review", "color": "d93f0b", "description": "Aspire Bot needs a human to review or decide"},
     "status": {"name": "aspire-bot:status", "color": "5319e7", "description": "Aspire Bot status dashboard"},
@@ -34,6 +35,8 @@
     "fixCommitMarker": "[aspire-bot fix]",
     "fixAttemptMarker": "aspire-bot-fix-attempt:",
     "maxLowRiskFiles": 200,
+    "maxMediumRiskFiles": 5,
+    "maxMediumRiskLines": 100,
     "maxAutoMergesPerDay": 50
   },
   "verdict": {
@@ -42,7 +45,7 @@
     "requestChanges": "request-changes"
   },
   "riskTiers": {
-    "$comment": "First matching rule wins. 'high' forces human review. 'any' means any change to the file is low risk. 'version-only' means the file was modified and every added line equals a removed line after masking the listed version patterns (Python regex; each must match the whole version value so source or protocol swaps stay visible). 'lockfile' means no added line matches a 'forbidden' pattern (untrusted sources). 'npm-lockfile' parses the lockfile as JSON at the merge base and at the head commit, and every package entry the change adds or modifies must resolve from one of 'registries' (no links or protocol versions). Missing patches, unreadable lockfiles, and unmatched files are high risk.",
+    "$comment": "First matching rule wins. 'high' forces human review. 'any' means any change to the file is low risk. 'version-only' means the file was modified and every added line equals a removed line after masking the listed version patterns (Python regex; each must match the whole version value so source or protocol swaps stay visible). 'lockfile' means no added line matches a 'forbidden' pattern (untrusted sources). 'npm-lockfile' parses the lockfile as JSON at the merge base and at the head commit, and every package entry the change adds or modifies must resolve from one of 'registries' (no links or protocol versions). Missing patches, unreadable lockfiles, and unmatched files are high risk. 'medium' covers small sample-code fixes: only on Aspire Bot pull requests whose every push came from Aspire Bot, each file needs a text diff, and together they stay within maxMediumRiskFiles and maxMediumRiskLines; otherwise they are high risk.",
     "rules": [
       {"glob": ".github/aspire-bot/**", "tier": "high", "reason": "Aspire Bot policy and control-plane code"},
       {"glob": ".github/workflows/aspire-bot-*", "tier": "high", "reason": "Aspire Bot workflows"},
@@ -71,7 +74,28 @@
       {"glob": "**/pom.xml", "tier": "version-only", "reason": "Maven versions", "patterns": ["(?<=version>)[0-9]+(?:\\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?(?=<)"]},
       {"glob": "**/requirements*.txt", "tier": "version-only", "reason": "pip versions", "patterns": ["(?<=[=<>~!]=)[0-9]+(?:\\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?(?=[\\s,;]|$)"]},
       {"glob": "**/pyproject.toml", "tier": "version-only", "reason": "Python dependency versions", "patterns": ["(?<=[=<>~!]=)[0-9]+(?:\\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?(?=[\\s\\\",;]|$)"]},
-      {"glob": "**/uv.lock", "tier": "lockfile", "reason": "uv lockfile", "forbidden": ["(?i)[\"'@ ](?:git\\+|git://|github:|gitlab:|bitbucket:|file:|link:|portal:|exec:|patch:)", "(?i)\\b(?:git|path|directory|editable)\\s*=", "(?i)\\b(?:registry|url)\\s*=\\s*\"(?!https://(?:files\\.pythonhosted\\.org|pypi\\.org)/)"]}
+      {"glob": "**/uv.lock", "tier": "lockfile", "reason": "uv lockfile", "forbidden": ["(?i)[\"'@ ](?:git\\+|git://|github:|gitlab:|bitbucket:|file:|link:|portal:|exec:|patch:)", "(?i)\\b(?:git|path|directory|editable)\\s*=", "(?i)\\b(?:registry|url)\\s*=\\s*\"(?!https://(?:files\\.pythonhosted\\.org|pypi\\.org)/)"]},
+      {"glob": "**/nuget.config", "tier": "high", "reason": "Package sources"},
+      {"glob": "**/NuGet.config", "tier": "high", "reason": "Package sources"},
+      {"glob": "**/NuGet.Config", "tier": "high", "reason": "Package sources"},
+      {"glob": "**/.npmrc", "tier": "high", "reason": "Package sources"},
+      {"glob": "**/.yarnrc*", "tier": "high", "reason": "Package sources"},
+      {"glob": "**/Dockerfile*", "tier": "high", "reason": "Container images"},
+      {"glob": "**/*.dockerfile", "tier": "high", "reason": "Container images"},
+      {"glob": "**/*.Dockerfile", "tier": "high", "reason": "Container images"},
+      {"glob": "**/*.sh", "tier": "high", "reason": "Scripts"},
+      {"glob": "**/*.ps1", "tier": "high", "reason": "Scripts"},
+      {"glob": "**/*.psm1", "tier": "high", "reason": "Scripts"},
+      {"glob": "**/*.cmd", "tier": "high", "reason": "Scripts"},
+      {"glob": "**/*.bat", "tier": "high", "reason": "Scripts"},
+      {"glob": "**/mvnw", "tier": "high", "reason": "Build tool wrappers"},
+      {"glob": "**/gradlew", "tier": "high", "reason": "Build tool wrappers"},
+      {"glob": "**/.mvn/**", "tier": "high", "reason": "Build tool wrappers"},
+      {"glob": "**/gradle/wrapper/**", "tier": "high", "reason": "Build tool wrappers"},
+      {"glob": "**/*.props", "tier": "high", "reason": "MSBuild imports"},
+      {"glob": "**/*.targets", "tier": "high", "reason": "MSBuild imports"},
+      {"glob": "tests/**", "tier": "high", "reason": "Tests (a bot must not weaken the checks that gate its own changes)"},
+      {"glob": "samples/**", "tier": "medium", "reason": "Sample code"}
     ]
   }
 }

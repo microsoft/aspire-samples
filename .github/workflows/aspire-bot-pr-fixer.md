@@ -9,6 +9,7 @@ on:
         description: Aspire Bot pull request number to fix
         required: false
   permissions:
+    checks: read
     contents: read
     issues: read
     pull-requests: read
@@ -22,37 +23,57 @@ on:
         script: |
           const { data } = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: "aspire-bot:stop", per_page: 1 });
           if (data.length) core.setFailed(`Emergency stop: aspire-bot:stop is on #${data[0].number}.`);
-    # A manually chosen pull request must meet the same conditions as a scheduled pick, including the
+    # Skip before the agent starts (and costs a Copilot request) unless a pull request qualifies. A
+    # manually chosen pull request must meet the same conditions as a scheduled pick, including the
     # fix-attempt limit, so repeated dispatches can't bypass it.
-    - name: Check that the manually selected pull request is eligible
-      id: eligibility
-      if: github.event_name == 'workflow_dispatch' && github.event.inputs.pr != ''
+    - name: Check for a pull request to fix
+      id: work
       continue-on-error: true
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-      env:
-        PR_NUMBER: ${{ github.event.inputs.pr }}
       with:
         script: |
-          const pull_number = Number(process.env.PR_NUMBER);
-          const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number });
-          const labels = pr.labels.map((label) => label.name);
-          const problems = [];
-          if (pr.state !== "open" || pr.draft) problems.push("it isn't an open, ready pull request");
-          if (!labels.includes("aspire-bot")) problems.push("it isn't labeled aspire-bot");
-          for (const label of ["aspire-bot:hold", "aspire-bot:stop", "needs-human-review"]) {
-            if (labels.includes(label)) problems.push(`it's labeled ${label}`);
+          const selected = Number(context.payload.inputs?.pr || 0);
+          const pulls = selected
+            ? [(await github.rest.pulls.get({ ...context.repo, pull_number: selected })).data]
+            : await github.paginate(github.rest.pulls.list, { ...context.repo, state: "open", per_page: 100 });
+          const skipped = [];
+          for (const pr of pulls) {
+            const pull_number = pr.number;
+            const labels = pr.labels.map((label) => label.name);
+            const problems = [];
+            if (pr.state !== "open" || pr.draft) problems.push("it isn't an open, ready pull request");
+            if (!labels.includes("aspire-bot")) problems.push("it isn't labeled aspire-bot");
+            for (const label of ["aspire-bot:hold", "aspire-bot:stop", "needs-human-review"]) {
+              if (labels.includes(label)) problems.push(`it's labeled ${label}`);
+            }
+            if (pr.head.repo?.full_name !== pr.base.repo.full_name) problems.push("its head branch is in another repository");
+            if (!problems.length) {
+              const commits = await github.paginate(github.rest.pulls.listCommits, { ...context.repo, pull_number, per_page: 100 });
+              const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number: pull_number, per_page: 100 });
+              const attempts = Math.max(
+                commits.filter((c) => c.commit.message.includes("[aspire-bot fix]")).length,
+                comments.filter((c) => c.user?.type === "Bot" && c.body?.includes("aspire-bot-fix-attempt:")).length);
+              if (attempts >= 3) problems.push(`it already had ${attempts} fix attempts (the limit is 3)`);
+            }
+            if (!problems.length) {
+              const { data: { check_runs } } = await github.rest.checks.listForRef({ ...context.repo, ref: pr.head.sha, check_name: "CI Gate", filter: "latest" });
+              const gate = check_runs.sort((a, b) => (b.started_at ?? "").localeCompare(a.started_at ?? ""))[0];
+              const ciFailed = gate?.status === "completed" && ["failure", "timed_out"].includes(gate.conclusion);
+              const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number, per_page: 100 });
+              const verdict = reviews
+                .filter((r) => r.user?.type === "Bot" && r.commit_id === pr.head.sha && /aspire-bot-verdict:/i.test(r.body ?? ""))
+                .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))
+                .at(-1);
+              const changesRequested = /aspire-bot-verdict:\W*request-changes/i.test(verdict?.body ?? "");
+              if (!ciFailed && !changesRequested) problems.push("CI Gate didn't fail on its head commit, and no Aspire Bot review there requests changes");
+            }
+            if (!problems.length) return core.info(`#${pull_number} needs a fix.`);
+            skipped.push(`#${pull_number}: ${problems.join("; ")}`);
           }
-          if (pr.head.repo?.full_name !== pr.base.repo.full_name) problems.push("its head branch is in another repository");
-          const commits = await github.paginate(github.rest.pulls.listCommits, { ...context.repo, pull_number, per_page: 100 });
-          const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number: pull_number, per_page: 100 });
-          const attempts = Math.max(
-            commits.filter((c) => c.commit.message.includes("[aspire-bot fix]")).length,
-            comments.filter((c) => c.user?.type === "Bot" && c.body?.includes("aspire-bot-fix-attempt:")).length);
-          if (attempts >= 3) problems.push(`it already had ${attempts} fix attempts (the limit is 3)`);
-          if (problems.length) core.setFailed(`#${pull_number} isn't eligible: ${problems.join("; ")}.`);
+          core.setFailed(selected ? `${skipped[0]}.` : "No Aspire Bot pull request needs a fix.");
 if: >-
   needs.pre_activation.outputs.kill_switch_result == 'success' &&
-  needs.pre_activation.outputs.eligibility_result != 'failure' &&
+  needs.pre_activation.outputs.work_result == 'success' &&
   (vars.ASPIRE_BOT_MODE == 'active' || vars.ASPIRE_BOT_MODE == 'paused')
 # The App credentials are secrets of this environment, which only the default branch can use.
 environment:
