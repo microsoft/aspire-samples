@@ -51,9 +51,11 @@
                       AdditionalProperties="SamplePath=%(SingleFileCSharpAppHostFiles.Identity);RestorePackagesPath=$(RestorePackagesPath);RestoreNoHttpCache=$(RestoreNoHttpCache)" />
       <BuildsPerSample Include="$(MSBuildThisFile)"
                       AdditionalProperties="SamplePath=%(SingleFileTypeScriptAppHostFiles.Identity);RestorePackagesPath=$(RestorePackagesPath);RestoreNoHttpCache=$(RestoreNoHttpCache)" />
-      <BuildsPerSample Include="$(MSBuildThisFile)"
+      <!-- Batching over an empty item list still adds one item with an empty SamplePath, and building that re-enters
+           this project, so only add these when the list has items. -->
+      <BuildsPerSample Include="$(MSBuildThisFile)" Condition="'@(StandaloneProjects)' != ''"
                       AdditionalProperties="SamplePath=%(StandaloneProjects.Identity);RestorePackagesPath=$(RestorePackagesPath);RestoreNoHttpCache=$(RestoreNoHttpCache)" />
-      <BuildsPerSample Include="$(MSBuildThisFile)"
+      <BuildsPerSample Include="$(MSBuildThisFile)" Condition="'@(FileBasedServiceApps)' != ''"
                       AdditionalProperties="SamplePath=%(FileBasedServiceApps.Identity);RestorePackagesPath=$(RestorePackagesPath);RestoreNoHttpCache=$(RestoreNoHttpCache)" />
     </ItemGroup>
 
