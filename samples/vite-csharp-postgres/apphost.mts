@@ -24,7 +24,7 @@ const postgres = await builder.addPostgres("postgres")
 const db = await postgres.addDatabase("servicedesk");
 
 // The service desk API: EF Core + Npgsql spans, the Contoso.ServiceDesk meter and [LoggerMessage] structured logs.
-const api = await builder.addDotnetProject("api", "./api/Api.csproj", { launchProfileName: "https" })
+const api = await builder.addDotnetProject("api", "./api/Program.cs", { launchProfileName: "https" })
     .withHttpHealthCheck({ path: "/health" })
     .withExternalHttpEndpoints()
     .waitFor(db)

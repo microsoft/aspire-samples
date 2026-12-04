@@ -28,6 +28,7 @@ flowchart LR
 
 ## What This Demonstrates
 
+- **File-based C# API**: `api/Program.cs` declares its packages and includes the supporting source files with `#:include`, without a `.csproj`. The AppHost remains file-based TypeScript (`apphost.mts`).
 - **addDotnetProject**: ASP.NET Core Minimal API with EF Core, `TypedResults`, optimistic concurrency on PostgreSQL's `xmin` row version, and RFC 9457 problem details for 400, 404 and 409
 - **addViteApp + withOtlpExporter(HttpProtobuf)**: React + TypeScript frontend with browser telemetry (document load, fetch, and UI action spans)
 - **addPostgres**: PostgreSQL database with pgAdmin and a persistent data volume
@@ -38,6 +39,8 @@ flowchart LR
 - **waitFor**: PostgreSQL starts before the API, and the API before the frontend
 
 ## Running
+
+Requires the .NET 11 SDK (for `#:include`; the API targets .NET 10), the .NET 10 runtime, the Aspire CLI, Node.js, and a Docker-compatible container runtime. Run from this sample directory:
 
 ```bash
 aspire run
@@ -106,7 +109,7 @@ const postgres = await builder.addPostgres("postgres")
 
 const db = await postgres.addDatabase("servicedesk");
 
-const api = await builder.addDotnetProject("api", "./api/Api.csproj", { launchProfileName: "https" })
+const api = await builder.addDotnetProject("api", "./api/Program.cs", { launchProfileName: "https" })
     .withHttpHealthCheck({ path: "/health" })
     .withExternalHttpEndpoints()
     .waitFor(db)
