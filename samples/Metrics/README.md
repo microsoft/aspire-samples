@@ -23,17 +23,19 @@ The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live ord
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample is written in C# and targets .NET 10. It requires the [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later.
+- This sample is written in C# and targets .NET 10. It requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`) and the .NET 10 runtime.
 
 ## Running the sample
 
+The AppHost (`apphost.cs`) and the checkout service (`MetricsApp/Program.cs`) are [file-based apps](https://learn.microsoft.com/dotnet/core/sdk/file-based-apps). The Blazor WebAssembly client (`MetricsApp.Client`) and `ServiceDefaults` stay projects because they need a project file.
+
 If using the Aspire CLI, run `aspire run` from this directory.
 
-If using VS Code, open this directory as a workspace and launch the `MetricsApp.AppHost` project using either the Aspire or C# debuggers.
+If using VS Code, open this directory as a workspace and launch the file-based AppHost, `apphost.cs`, using either the Aspire or C# debuggers.
 
-If using Visual Studio, open the solution file `Metrics.slnx` and launch/debug the `MetricsApp.AppHost` project.
+If using Visual Studio, open `apphost.cs` and launch/debug it. The solution file `Metrics.slnx` contains the client and ServiceDefaults projects.
 
-If using the .NET CLI, run `dotnet run` from the `MetricsApp.AppHost` directory.
+If using the .NET CLI, run `dotnet run apphost.cs` from this directory.
 
 1. On the **Resources** page, run **Simulate checkout traffic** on the `app` resource a few times. Each run sends 24 simulated shoppers through the checkout API.
 1. Open **Checkout console** on the `app` resource to watch the orders arrive, or shop and check out yourself.
@@ -52,7 +54,7 @@ For more information about using Grafana dashboards, see the [Grafana documentat
 - **app**: the checkout service. Its links are **Checkout console**, **API reference (Scalar)**, and **OpenAPI JSON**; the raw endpoint URLs are on the resource details page. It has two commands, backed by development-only endpoints:
   - **Simulate checkout traffic** (`POST /dev/simulate-checkouts`) signs in as the demo customer and runs 24 shoppers through the public API: each one browses the catalog, fills a cart, and then checks out, abandons the cart, or leaves it open. The result is a JSON summary such as `{"shoppers":24,"ordersPlaced":18,"paymentsDeclined":1,"cartsAbandoned":3,"cartsLeftOpen":2,"failed":0,"revenue":6328.41}`.
   - **Simulate card issuer outage** (`POST /dev/card-issuer-outage`) asks for confirmation, then makes card payments take 1–3 seconds and declines about a third of them for two minutes.
-- **otelcollector**: the custom OpenTelemetry Collector resource (see `MetricsApp.AppHost/OpenTelemetryCollector`). Every resource's `OTEL_EXPORTER_OTLP_ENDPOINT` points at it; it forwards traces, logs, and metrics to the Aspire dashboard and also exports metrics to Prometheus. Its health check uses the collector's `health_check` extension.
+- **otelcollector**: the custom OpenTelemetry Collector resource (see `OpenTelemetryCollector`). Every resource's `OTEL_EXPORTER_OTLP_ENDPOINT` points at it; it forwards traces, logs, and metrics to the Aspire dashboard and also exports metrics to Prometheus. Its health check uses the collector's `health_check` extension.
 - **prometheus**: stores the metrics it receives on its OTLP endpoint (`--web.enable-otlp-receiver`), including histogram exemplars (`--enable-feature=exemplar-storage`).
 - **grafana**: provisioned with the Prometheus data source and the **Checkout**, **ASP.NET Core**, and **ASP.NET Core Endpoint** dashboards. You use it without signing in, with the Editor role, so you can edit panels and queries. **Checkout dashboard** opens the checkout dashboard.
 
