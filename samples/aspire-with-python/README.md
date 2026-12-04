@@ -79,7 +79,7 @@ Unknown SKUs and routes return `404`, unsupported methods return `405` with an `
 
 ### Browser telemetry
 
-In run mode the frontend resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `apphost.run.json`) and API key through `WithOtlpExporter(OtlpProtocol.HttpProtobuf)`. The browser posts spans to the same-origin `/otlp/v1/traces` path, and the Vite dev server relays those `POST` requests to the dashboard's `/v1/traces`, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds the `traceparent` header without any CORS setup. Browser telemetry is disabled in the published build, where FastAPI serves the static frontend.
+In run mode the frontend resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `Properties/launchSettings.json`) and API key through `WithOtlpExporter(OtlpProtocol.HttpProtobuf)`. The browser posts spans to the same-origin `/otlp/v1/traces` path, and the Vite dev server relays those `POST` requests to the dashboard's `/v1/traces`, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds the `traceparent` header without any CORS setup. Browser telemetry is disabled in the published build, where FastAPI serves the static frontend.
 
 ## Security considerations
 
