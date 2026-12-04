@@ -221,6 +221,7 @@ app.use(errorHandler);
 await redis.connect();
 await startExpirySweep();
 
-app.listen(port, () => {
-  logger.info({ port, simulationEnabled }, `Contoso Coffee cart API listening on port ${port}`);
+export const server = app.listen(port, () => {
+  const listeningPort = server.address().port;
+  logger.info({ port: listeningPort, simulationEnabled }, `Contoso Coffee cart API listening on port ${listeningPort}`);
 });

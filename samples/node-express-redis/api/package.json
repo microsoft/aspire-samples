@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node --import ./instrumentation.js index.js"
+    "start": "node --import ./instrumentation.js index.js",
+    "test": "node --test --test-timeout=30000"
   },
   "dependencies": {
     "@opentelemetry/api": "~1.9.1",
