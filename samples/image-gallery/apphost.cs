@@ -1,5 +1,4 @@
-#pragma warning disable ASPIREAZURE002
-
+#!/usr/bin/env dotnet
 #:package Aspire.Hosting.AppHost@17.0.0
 #:package Aspire.Hosting.Azure.Storage@17.0.0
 #:package Aspire.Hosting.Azure.Sql@17.0.0
@@ -7,6 +6,10 @@
 #:package Aspire.Hosting.Azure.AppContainers@17.0.0
 #:package Aspire.Hosting.Dotnet@17.0.0
 #:property PublishAot=false
+#:property TargetFramework=net10.0
+#:property AssemblyName=Lumina.AppHost
+
+#pragma warning disable ASPIREAZURE002
 
 using Aspire.Hosting.Azure;
 using Azure.Provisioning.AppContainers;
@@ -29,7 +32,7 @@ var sql = builder.AddAzureSqlServer("sql")
     .AddDatabase("imagedb");
 
 // API: Upload product photos, queue thumbnail jobs, serve metadata
-var api = builder.AddDotnetProject("api", "./api/api.csproj")
+var api = builder.AddDotnetProject("api", "./api/Program.cs", options => options.LaunchProfileName = "https")
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints()
     .WaitFor(sql)
@@ -72,7 +75,7 @@ var api = builder.AddDotnetProject("api", "./api/api.csproj")
 
 // Worker: Container Apps Job for queue-triggered thumbnail generation
 // Event-driven: starts when messages arrive, exits within ~5 seconds when queue is empty
-var worker = builder.AddDotnetProject("worker", "./worker/worker.csproj")
+var worker = builder.AddDotnetProject("worker", "./worker/Program.cs")
     .WithReference(blobs)
     .WithReference(queues)
     .WithReference(sql)

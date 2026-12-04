@@ -68,6 +68,10 @@ flowchart LR
 
 ## Running Locally
 
+Requires the .NET 11 SDK (for multi-file `#:include` support), the .NET 10 runtime, the Aspire CLI, Node.js, and a container runtime. The AppHost (`apphost.cs`), API (`api/Program.cs`), and worker (`worker/Program.cs`) are file-based C# apps targeting .NET 10. Package references and included source files are declared in each entry point; launch profiles live in the adjacent `.run.json` files.
+
+The worker uses the Web SDK only to provide the ASP.NET Core framework needed by `shared/Extensions.cs`; it still runs a background host, not a web server.
+
 ```bash
 aspire run
 ```

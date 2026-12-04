@@ -228,6 +228,10 @@ public class AppHostTests(ITestOutputHelper testOutput)
             new TestEndpoints("ImageGallery.AppHost", new() {
                 { "frontend", ["/alive", "/health", "/"] }
             }),
+            new TestEndpoints("Lumina.AppHost", new() {
+                { "api", ["/alive", "/health", "/api/images", "/openapi/v1.json", "/scalar"] },
+                { "frontend", ["/"] }
+            }),
         ]);
 
     private static IEnumerable<string> GetSamplesAppHostAssemblyPaths()
