@@ -44,7 +44,7 @@ Each worker reports `processing` on the `task_status` queue and its outcome on t
 - **addRabbitMQ**: Message broker with the management plugin
 - **addNodeApp**: Express API and a Node.js worker, with OpenTelemetry preloaded through `NODE_OPTIONS`
 - **addPythonApp + withUv**: Python worker with pandas
-- **addDotnetProject**: C# worker using the Aspire RabbitMQ client integration
+- **addDotnetProject**: File-based C# worker using the Aspire RabbitMQ client integration
 - **addViteApp**: React + TypeScript task board with browser telemetry
 - **withOtlpExporter(HttpProtobuf)**: Node.js services and the browser export telemetry over OTLP/HTTP
 - **withUrl / withUrlForEndpoint / withHttpCommand**: friendly dashboard links (**API**, **API reference (Scalar)**, **OpenAPI JSON**, **Task board**) and **Submit sample tasks** and **Simulate burst** buttons
@@ -54,6 +54,8 @@ Each worker reports `processing` on the `task_status` queue and its outcome on t
 - **publishWithContainerFiles + addDockerComposeEnvironment**: the API serves the built UI in a Docker Compose deployment
 
 ## Running
+
+The TypeScript AppHost remains `apphost.mts`. The C# worker is a file-based app (`worker-csharp/Program.cs`) targeting .NET 10; install the .NET 11 SDK for its `#:include` directives and the .NET 10 runtime. Package dependencies are declared with `#:package`, and `#:include` compiles the existing helper files, including source-generated logging, without a `.csproj`.
 
 ```bash
 aspire run

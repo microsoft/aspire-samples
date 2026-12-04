@@ -87,7 +87,7 @@ await builder.addPythonApp("worker-python", "./worker-python", "main.py")
     .waitFor(rabbitmq)
     .withReference(rabbitmq);
 
-await builder.addDotnetProject("worker-csharp", "./worker-csharp/worker-csharp.csproj")
+await builder.addDotnetProject("worker-csharp", "./worker-csharp/Program.cs")
     .waitFor(rabbitmq)
     .withReference(rabbitmq);
 
