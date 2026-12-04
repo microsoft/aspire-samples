@@ -10,28 +10,30 @@ Stop the app, restart the `sqlserver` container, or delete and re-create it, and
 ![FieldCheck home page showing SQL Server and Blob Storage volume cards and a grid of inspections with nameplate photos (light theme)](./images/volume-mount-app-light.png#gh-light-mode-only)
 ![FieldCheck home page showing SQL Server and Blob Storage volume cards and a grid of inspections with nameplate photos (dark theme)](./images/volume-mount-app-dark.png#gh-dark-mode-only)
 
-The solution contains:
+The sample contains:
 
-- **VolumeMount.AppHost**: the Aspire AppHost. It defines SQL Server and Azure Storage with data volumes, plus the dashboard commands and URLs.
+- **VolumeMount.AppHost/apphost.cs**: a file-based Aspire AppHost. It defines SQL Server and Azure Storage with data volumes, plus the dashboard commands and URLs. Its assembly name, user-secrets ID, and directory are unchanged so existing local configuration and volume identities are preserved.
 - **VolumeMount.BlazorWeb**: a Blazor (static SSR) app and minimal API for recording and browsing inspections. It has OpenAPI and a Scalar API reference in Development.
 - **VolumeMount.Data**: the Entity Framework Core model (`Inspection`, `InspectionAttachment`) and migrations.
-- **VolumeMount.MigrationService**: a worker that applies pending migrations before the web app starts.
+- **VolumeMount.MigrationService/Program.cs**: a file-based worker that applies pending migrations before the web app starts. It includes `InspectionDbInitializer.cs` and references the shared projects with `#:include` and `#:project` directives.
 - **VolumeMount.ServiceDefaults**: shared OpenTelemetry, health check, and resilience defaults.
+
+The Blazor app stays project-based for Razor compilation and static web assets. The data and service-defaults libraries remain shared projects. `VolumeMount.slnx` contains those projects and links to the file-based apps; the AppHost builds and starts the worker by its `.cs` path.
 
 ## Pre-requisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (for `#:include` support) and the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (the apps target `net10.0`)
 
 ## Running the app
 
 1. If using the Aspire CLI, run `aspire run` from this directory.
 
-   If using VS Code, open this directory as a workspace and launch the `VolumeMount.AppHost` project using either the Aspire or C# debuggers.
+   If using VS Code, open this directory as a workspace and launch `VolumeMount.AppHost/apphost.cs` with the Aspire extension.
 
-   If using Visual Studio, open the solution file `VolumeMount.slnx` and launch/debug the `VolumeMount.AppHost` project.
+   The solution file `VolumeMount.slnx` still opens the shared and Blazor projects in Visual Studio. Start the file-based AppHost with the Aspire CLI; file-based resources do not get IDE-managed debugging in Visual Studio.
 
-   If using the .NET CLI, run `dotnet run` from the `VolumeMount.AppHost` directory.
+   If using the .NET CLI, run `dotnet run apphost.cs` from the `VolumeMount.AppHost` directory.
 
 1. In the Aspire dashboard, open the **blazorweb** resource's actions menu and run **Seed sample data**. It creates a week of inspections across several sites, each with a nameplate photo and a CSV of readings. You can also click **Seed sample data** on the app's empty home page.
 
