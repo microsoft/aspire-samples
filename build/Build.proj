@@ -81,7 +81,8 @@
     <Message Text="Restoring sample %(SampleToBuild.Identity)" Importance="High" />
     <Exec Condition="'%(SampleToBuild.Extension)' != '.mts'" Command="@(RestoreArgs, ' ')" WorkingDirectory="%(SampleToBuild.RootDir)%(SampleToBuild.Directory)"
           StandardOutputImportance="Normal" StandardErrorImportance="Normal" />
-    <Exec Condition="'%(SampleToBuild.Extension)' == '.mts' and '$(SkipTypeScriptRestore)' != 'true'" Command="&quot;$(AspireCliCommand)&quot; restore --apphost . --non-interactive --nologo" WorkingDirectory="%(SampleToBuild.RootDir)%(SampleToBuild.Directory)"
+    <!-- Name the AppHost file: a directory can also hold a C# AppHost (maildev-mailkit/CSharpAppHost), and searching it would prompt. -->
+    <Exec Condition="'%(SampleToBuild.Extension)' == '.mts' and '$(SkipTypeScriptRestore)' != 'true'" Command="&quot;$(AspireCliCommand)&quot; restore --apphost &quot;%(SampleToBuild.Filename)%(SampleToBuild.Extension)&quot; --non-interactive --nologo" WorkingDirectory="%(SampleToBuild.RootDir)%(SampleToBuild.Directory)"
           StandardOutputImportance="Normal" StandardErrorImportance="Normal" />
     <Exec Condition="'%(SampleToBuild.Extension)' == '.mts' and '$(SkipTypeScriptRestore)' != 'true'" Command="npm ci --no-audit --no-fund" WorkingDirectory="%(SampleToBuild.RootDir)%(SampleToBuild.Directory)"
           StandardOutputImportance="Normal" StandardErrorImportance="Normal" />

@@ -13,7 +13,8 @@ for apphost in "${apphosts[@]}"; do
     echo "::group::Restore Aspire SDK for $sample_dir"
     if (
         cd "$sample_dir"
-        "$aspire_cli" restore --apphost . --non-interactive --nologo
+        # Name the AppHost file: the directory can also hold a C# AppHost, and searching it would prompt.
+        "$aspire_cli" restore --apphost "$(basename "$apphost")" --non-interactive --nologo
     ); then
         echo "::endgroup::"
     else
