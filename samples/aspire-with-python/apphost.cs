@@ -3,6 +3,7 @@
 #:package Aspire.Hosting.Python@17.0.0
 #:package Aspire.Hosting.Redis@17.0.0
 #:property AssemblyName=AspireWithPython.AppHost
+#:property TargetFramework=net10.0
 #:property PublishAot=false
 
 var builder = DistributedApplication.CreateBuilder(args);
