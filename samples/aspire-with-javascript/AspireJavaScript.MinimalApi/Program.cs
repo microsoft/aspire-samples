@@ -2,7 +2,7 @@
 #:sdk Microsoft.NET.Sdk.Web
 #:package Microsoft.AspNetCore.OpenApi@10.0.15
 #:package Microsoft.OpenApi@2.13.1
-#:package Scalar.AspNetCore@3.0.2
+#:package Scalar.AspNetCore@3.2.1
 #:project ../AspireJavaScript.ServiceDefaults/AspireJavaScript.ServiceDefaults.csproj
 #:include Shipments/*.cs
 #:property AssemblyName=AspireJavaScript.MinimalApi
