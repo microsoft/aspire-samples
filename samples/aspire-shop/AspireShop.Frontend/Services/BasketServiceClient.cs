@@ -58,10 +58,11 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
         return result;
     }
 
-    public async Task<OrderConfirmation?> CheckoutBasketAsync(string buyerId)
+    public async Task<OrderConfirmation?> CheckoutBasketAsync(string buyerId, string? customerId = null)
     {
         using var activity = FrontendTelemetry.ActivitySource.StartActivity("checkout");
         activity?.SetTag("aspireshop.buyer.id", buyerId);
+        activity?.SetTag("aspireshop.customer.id", customerId);
         var start = Stopwatch.GetTimestamp();
 
         try
@@ -75,6 +76,11 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
             activity?.SetTag("aspireshop.order.total", (double)order.Total);
             telemetry.CheckoutFinished("completed", elapsed);
             logger.OrderPlaced(order.OrderId, buyerId, order.ItemCount, order.Total, elapsed.TotalMilliseconds);
+
+            if (customerId is not null)
+            {
+                logger.OrderPlacedForCustomer(order.OrderId, customerId);
+            }
 
             return order;
         }

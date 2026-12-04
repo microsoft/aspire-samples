@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:package Aspire.Hosting.AppHost@17.0.0
 #:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
 #:package Aspire.Hosting.PostgreSQL@17.0.0
 #:package Aspire.Hosting.Redis@17.0.0
 #:property AssemblyName=AspireShop.AppHost
@@ -72,7 +73,22 @@ var basketService = builder.AddDotnetProject("basketservice", "./AspireShop.Bask
     .WithReference(basketCache)
     .WaitFor(basketCache);
 
-builder.AddDotnetProject("frontend", "./AspireShop.Frontend/AspireShop.Frontend.csproj")
+// The storefront's OIDC client secret is generated on first run and saved to the AppHost's user secrets
+var storefrontClientSecret = builder.AddParameter("storefront-client-secret", new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true, persist: true);
+
+var keycloak = builder.AddKeycloak("keycloak")
+    .WithRealmImport("./realms")
+    .WithEnvironment("STOREFRONT_CLIENT_SECRET", storefrontClientSecret);
+
+if (builder.ExecutionContext.IsRunMode)
+{
+    keycloak
+        .WithEnvironment("KC_HOSTNAME", "localhost")
+        // Avoids HTTP 431 (request header fields too large) errors from Keycloak, see https://github.com/keycloak/keycloak/issues/13933
+        .WithEnvironment("QUARKUS_HTTP_HTTP2", "false");
+}
+
+var frontend = builder.AddDotnetProject("frontend", "./AspireShop.Frontend/AspireShop.Frontend.csproj")
     .WithExternalHttpEndpoints()
     .WithUrlForEndpoint("https", url => url.DisplayText = "Online Store (HTTPS)")
     .WithUrlForEndpoint("http", url => url.DisplayText = "Online Store (HTTP)")
@@ -80,6 +96,9 @@ builder.AddDotnetProject("frontend", "./AspireShop.Frontend/AspireShop.Frontend.
     .WithReference(basketService)
     .WithReference(catalogService)
     .WaitFor(catalogService)
+    .WithReference(keycloak)
+    .WaitFor(keycloak)
+    .WithEnvironment("Authentication__Schemes__OpenIdConnect__ClientSecret", storefrontClientSecret)
     .WithHttpCommand("/dev/simulate-traffic", "Simulate shopper traffic", commandName: "simulate-traffic", commandOptions: new()
     {
         Description = "Runs 20 simulated shoppers that browse the catalog, fill baskets, and check out, so traces, metrics, and structured logs populate.",
@@ -87,5 +106,16 @@ builder.AddDotnetProject("frontend", "./AspireShop.Frontend/AspireShop.Frontend.
         IsHighlighted = true,
         ResultMode = HttpCommandResultMode.Json
     });
+
+// The realm import (realms/aspireshop-realm.json) only allows sign-in redirects back to the storefront's own URLs
+keycloak.WithEnvironment(context =>
+{
+    var storefront = frontend.GetEndpoint("https") is { Exists: true } https ? https : frontend.GetEndpoint("http");
+
+    // The browser follows these URLs, so in run mode use the host URLs (localhost and the dashboard's *.dev.localhost link)
+    // rather than container-network references
+    context.EnvironmentVariables["STOREFRONT_URL"] = context.ExecutionContext.IsPublishMode ? storefront : storefront.Url;
+    context.EnvironmentVariables["STOREFRONT_BROWSER_URL"] = context.ExecutionContext.IsPublishMode ? storefront : storefront.PrimaryBrowserOrigin;
+});
 
 builder.Build().Run();

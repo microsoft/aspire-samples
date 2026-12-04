@@ -335,6 +335,52 @@ h1:focus-visible {
     margin-left: 0;
 }
 
+/* --- Account (Keycloak sign-in) ------------------------------------------ */
+.account {
+    display: inline-flex;
+    align-items: center;
+    gap: .6rem;
+    margin: 0;
+}
+
+.account-name {
+    max-width: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .9rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+}
+
+.account-button {
+    display: inline-flex;
+    align-items: center;
+    height: 2.6rem;
+    padding: 0 1rem;
+    font-family: var(--font-body);
+    font-size: .9rem;
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: none;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s var(--ease);
+}
+
+.account-button:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--accent);
+}
+
+.account-button:active {
+    transform: translateY(0);
+}
+
 /* --- Theme toggle -------------------------------------------------------- */
 .theme-toggle {
     width: 2.6rem;
@@ -1590,6 +1636,10 @@ h1:focus-visible {
     }
 
     .cart-text {
+        display: none;
+    }
+
+    .account-name {
         display: none;
     }
 

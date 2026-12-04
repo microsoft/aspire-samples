@@ -1,22 +1,23 @@
 # Aspire Shop
 
-![Aspire Shop storefront showing the product catalog with hoodies, mugs and T-shirts, and a cart badge holding four items (light theme)](./images/aspire-shop-app-light.png#gh-light-mode-only)
-![Aspire Shop storefront showing the product catalog with hoodies, mugs and T-shirts, and a cart badge holding four items (dark theme)](./images/aspire-shop-app-dark.png#gh-dark-mode-only)
+![Aspire Shop storefront showing the product catalog with hoodies, mugs and T-shirts, a cart badge holding four items, and the signed-in Demo Shopper with a Sign out button (light theme)](./images/aspire-shop-app-light.png#gh-light-mode-only)
+![Aspire Shop storefront showing the product catalog with hoodies, mugs and T-shirts, a cart badge holding four items, and the signed-in Demo Shopper with a Sign out button (dark theme)](./images/aspire-shop-app-dark.png#gh-dark-mode-only)
 
 Browse a product catalog served by the Catalog service, fill a cart held by the Basket service, and check out. Built with [Aspire](https://aspire.dev).
 
-The sample also shows what Aspire gives you while you build: the Catalog API is documented with OpenAPI and Scalar and linked from the dashboard, every service emits domain traces, metrics, and structured logs, and dashboard commands reset the catalog database or simulate a stream of shoppers so the telemetry pages fill up in seconds.
+The sample also shows what Aspire gives you while you build: the Catalog API is documented with OpenAPI and Scalar and linked from the dashboard, shoppers sign in with a Keycloak container to check out, every service emits domain traces, metrics, and structured logs, and dashboard commands reset the catalog database or simulate a stream of shoppers so the telemetry pages fill up in seconds.
 
-![Aspire Shop order confirmation listing the ordered hoodie, mugs and T-shirt next to an order summary with the order number, item count and a $102.00 total (light theme)](./images/aspire-shop-checkout-light.png#gh-light-mode-only)
-![Aspire Shop order confirmation listing the ordered hoodie, mugs and T-shirt next to an order summary with the order number, item count and a $102.00 total (dark theme)](./images/aspire-shop-checkout-dark.png#gh-dark-mode-only)
+![Aspire Shop order confirmation listing the ordered hoodie, mugs and T-shirt next to an order summary with the order number, the signed-in shopper who placed it, the item count and a $94.00 total (light theme)](./images/aspire-shop-checkout-light.png#gh-light-mode-only)
+![Aspire Shop order confirmation listing the ordered hoodie, mugs and T-shirt next to an order summary with the order number, the signed-in shopper who placed it, the item count and a $94.00 total (dark theme)](./images/aspire-shop-checkout-dark.png#gh-dark-mode-only)
 
 The app consists of four .NET services:
 
-- **AspireShop.Frontend**: An ASP.NET Core Blazor app that displays a paginated catalog of products, lets users add products to a shopping cart, and checks the cart out into an order.
+- **AspireShop.Frontend**: An ASP.NET Core Blazor app that displays a paginated catalog of products, lets users add products to a shopping cart, and checks the cart out into an order once the shopper signs in with Keycloak.
 - **AspireShop.CatalogService**: A [file-based app](https://learn.microsoft.com/dotnet/core/sdk/file-based-apps) (`AspireShop.CatalogService/Program.cs`) and HTTP API that provides access to the catalog of products stored in a PostgreSQL database. It's documented with OpenAPI and [Scalar](https://scalar.com) and returns [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details for errors.
 - **AspireShop.CatalogDbManager**: An HTTP API that applies the EF Core migrations to the catalog database and seeds it with products.
 - **AspireShop.BasketService**: A gRPC service that provides access to the shopping cart stored in Redis and turns it into an order at checkout.
 
+The AppHost also runs PostgreSQL, Redis, and a [Keycloak](https://www.keycloak.org) container that signs shoppers in.
 The AppHost is a file-based app, `apphost.cs`, in this directory. The Frontend (Blazor), BasketService (gRPC), and CatalogDbManager (EF Core migrations) stay projects because those tools need a project file. The app also includes a .NET class library project, **AspireShop.ServiceDefaults**, that contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
 
 ## Prerequisites
@@ -34,12 +35,32 @@ If using Visual Studio, open `apphost.cs` and launch/debug it. The solution file
 
 If using the .NET CLI, run `dotnet run apphost.cs` from this directory.
 
+## Signing in with Keycloak
+
+Browsing and filling the cart don't need an account, but checkout does. Select **Sign in** in the top bar, or **Sign in to check out** in the cart, and sign in on the Keycloak page with the demo shopper:
+
+| Username | Password |
+| --- | --- |
+| `shopper` | `shopper` |
+
+These credentials are for local development only. Here's how it's wired:
+
+- **Realm import**: the AppHost adds Keycloak with `AddKeycloak("keycloak")` (`Aspire.Hosting.Keycloak`) and imports `realms/aspireshop-realm.json` with `WithRealmImport`. The realm defines one confidential OpenID Connect client, `storefront`, and the demo shopper. Keycloak fills the file's `${...}` placeholders from environment variables that the AppHost sets: the client secret, and the storefront URLs that Keycloak accepts as sign-in and sign-out redirects.
+- **Client secret**: `storefront-client-secret` is a secret parameter with a generated default, so a 32-character secret is created on the first run and saved to the AppHost's user secrets. The AppHost passes the same value to Keycloak and to the frontend.
+- **Frontend**: `AddKeycloakOpenIdConnect("keycloak", realm: "aspireshop")` (`Aspire.Keycloak.Authentication`) resolves Keycloak through service discovery, and a cookie keeps the shopper signed in. `/account/login` starts the sign-in, and `/account/logout` is an antiforgery-protected form post that signs out of the storefront and Keycloak.
+- **Checkout**: the cart page checks out only for a signed-in shopper, and otherwise sends the shopper to Keycloak and back to the cart. The order confirmation shows who placed the order, and the frontend's `checkout` span and `OrderPlacedForCustomer` log record the shopper's Keycloak user id (`sub`).
+- **Keycloak settings in run mode**: the AppHost sets `KC_HOSTNAME=localhost`, and `QUARKUS_HTTP_HTTP2=false` to avoid HTTP 431 (request header fields too large) errors. The container has no data volume, so the realm is imported fresh on every run.
+
+The **Simulate shopper traffic** command calls the Basket service directly from the frontend process, so simulated shoppers check out without signing in.
+
+Keycloak sign-in is adapted from Alistair Matthews' [#1738](https://github.com/microsoft/aspire-samples/pull/1738) and Damian Edwards' original Keycloak sample.
+
 ## What to explore in the Aspire dashboard
 
 ### Resources and commands
 
-![Aspire dashboard resources page with every AspireShop resource running and the frontend actions menu open on the Simulate shopper traffic command and its description (light theme)](./images/aspire-shop-dashboard-resources-light.png#gh-light-mode-only)
-![Aspire dashboard resources page with every AspireShop resource running and the frontend actions menu open on the Simulate shopper traffic command and its description (dark theme)](./images/aspire-shop-dashboard-resources-dark.png#gh-dark-mode-only)
+![Aspire dashboard resources page with every AspireShop resource running, including keycloak and the storefront-client-secret parameter, and the frontend actions menu open on the Simulate shopper traffic command and its description (light theme)](./images/aspire-shop-dashboard-resources-light.png#gh-light-mode-only)
+![Aspire dashboard resources page with every AspireShop resource running, including keycloak and the storefront-client-secret parameter, and the frontend actions menu open on the Simulate shopper traffic command and its description (dark theme)](./images/aspire-shop-dashboard-resources-dark.png#gh-dark-mode-only)
 
 - On the **frontend** resource, run **Simulate shopper traffic**. It starts 20 simulated shoppers who browse one or two catalog pages, add items to a basket, and then check out, abandon the basket, or leave it open. The command result is a JSON summary such as `{"shoppers":20,"ordersPlaced":15,"basketsAbandoned":4,"basketsLeftOpen":1,"failed":0,"revenue":1264.0}`. The endpoint behind it, `POST /dev/simulate-traffic`, is only mapped in development.
 - On the **catalogservice** resource, open **API reference (Scalar)** to try the Catalog API, or **OpenAPI JSON** to see the raw document. The raw endpoint URLs are listed on the resource details page.
@@ -102,11 +123,12 @@ Each service logs its key events with source-generated `[LoggerMessage]` methods
 
 This sample is built for local development and leaves out several things a production shop needs. Before you deploy it or reuse its patterns, address these known limitations:
 
-- **No sign-in, one shared cart**: the storefront has no authentication and every browser uses the same buyer id (`user`), so anyone who can reach the storefront can view, change, or check out the same cart and see its order confirmation. Add authentication and use the signed-in user's id as the buyer id.
-- **Internal services accept any caller**: the gRPC Basket service and the Catalog API have no authentication or authorization. The AppHost only exposes the frontend externally; keep the other services internal and add service-to-service authentication before running them anywhere shared.
+- **Sign-in only guards checkout, and the cart is shared**: browsing and the cart need no account, and every browser uses the same buyer id (`user`), so anyone who can reach the storefront can view or change the same cart, and a signed-in shopper checks out whatever it holds. Before deploying, key the basket by the signed-in user's id (`sub`) and merge the anonymous cart into it at sign-in.
+- **Demo identity provider**: Keycloak runs in development mode (`start-dev`) with its embedded H2 database, the realm import seeds a `shopper` user whose password is `shopper`, and the realm's redirect URIs are the local storefront URLs. For a deployment, run Keycloak in production mode with its own database and TLS, remove the demo user, and register the deployed storefront URLs. The frontend only accepts Keycloak metadata over plain HTTP in the Development environment.
+- **Internal services accept any caller**: the gRPC Basket service and the Catalog API have no authentication or authorization; the Keycloak sign-in only protects the storefront's checkout. The AppHost only exposes the frontend externally; keep the other services internal and add service-to-service authentication before running them anywhere shared.
 - **Order totals use prices captured by the frontend**: the Basket service totals each order from the unit prices stored with the basket items, and only checks that quantities are from 1 to 99 and prices aren't negative. A real checkout re-prices every item from the catalog on the server, and checks stock, before it creates the order.
 - **Development-only endpoints and commands**: `POST /reset-db` on the catalog manager and `POST /dev/simulate-traffic` on the frontend back the dashboard commands. They're mapped only in the Development environment, have no authentication or antiforgery protection, and listen on fixed localhost ports, so another page open in your browser could call them unless the browser blocks requests to local addresses. Calling `/reset-db` directly, instead of through the **Reset database** command, drops the catalog tables without restarting the manager, so restart `catalogdbmanager` afterwards. Never set `ASPNETCORE_ENVIRONMENT=Development` in a deployment.
 - **API reference is Development-only**: `/scalar` and `/openapi/v1.json` are mapped only in the Development environment, so the dashboard links return `404` elsewhere. If you need the API reference in a deployed environment, serve it behind authentication.
-- **Telemetry includes buyer and order data**: spans and logs record buyer ids, order ids, and order totals. If buyer ids identify people, treat the telemetry store as holding personal data, or remove or hash the ids before exporting telemetry.
+- **Telemetry includes buyer, customer, and order data**: spans and logs record buyer ids, the signed-in shopper's Keycloak user id, order ids, and order totals. Treat the telemetry store as holding personal data, or remove or hash the ids before exporting telemetry.
 - **Order numbers are short display ids**: an order number (`ORD-` plus 8 hexadecimal characters) is easy to guess. Don't use it to look up orders or as an access token; use a full unique id tied to the buyer.
 - **Open baskets never expire**: baskets that shoppers, or the traffic simulator, leave open stay in Redis with no expiry, on a persistent data volume. Clear them with Redis Commander or by deleting the volume, and give basket keys an expiry before deploying.

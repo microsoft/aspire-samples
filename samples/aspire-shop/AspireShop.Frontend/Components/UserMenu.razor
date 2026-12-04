@@ -1,0 +1,20 @@
+@inject NavigationManager Navigation
+
+<AuthorizeView>
+    <Authorized>
+        <form class="account" method="post" action="account/logout">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+            <span class="account-name" title="Signed in with Keycloak">@context.User.Identity?.Name</span>
+            <button type="submit" class="account-button">Sign out</button>
+        </form>
+    </Authorized>
+    <NotAuthorized>
+        @* A full page load, because sign-in redirects to Keycloak *@
+        <a class="account-button" href="@($"account/login?returnUrl={Uri.EscapeDataString(ReturnUrl)}")" data-enhance-nav="false">Sign in</a>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    string ReturnUrl => "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+}

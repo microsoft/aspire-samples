@@ -25,4 +25,8 @@ internal static partial class Log
     [LoggerMessage(EventId = 3006, Level = LogLevel.Information,
         Message = "Captured catalog prices for {ItemCount} unpriced items in the basket for buyer {BuyerId}")]
     public static partial void UnitPricesBackfilled(this ILogger logger, int itemCount, string buyerId);
+
+    [LoggerMessage(EventId = 3007, Level = LogLevel.Information,
+        Message = "Order {OrderId} was placed by signed-in customer {CustomerId}")]
+    public static partial void OrderPlacedForCustomer(this ILogger logger, string orderId, string customerId);
 }

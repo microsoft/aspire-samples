@@ -1,4 +1,5 @@
 ﻿@page "/cart"
+@using System.Security.Claims
 
 @inject BasketServiceClient BasketClient
 @inject CatalogServiceClient CatalogService
@@ -21,6 +22,7 @@
                 <span class="continue-icon" aria-hidden="true">@Icons.ArrowLeft</span>
                 <span>Continue shopping</span>
             </a>
+            <UserMenu />
             <ThemeToggle />
         </div>
     </div>
@@ -38,7 +40,7 @@
         {
             <p class="eyebrow">Checkout complete</p>
             <h1 class="collection-title cart-title">Thanks for your order</h1>
-            <p class="collection-sub">The Basket service created order @order.OrderId over gRPC and cleared your cart.</p>
+            <p class="collection-sub">The Basket service created order @order.OrderId over gRPC for @customer?.Identity?.Name and cleared your cart.</p>
         }
     </section>
 
@@ -91,6 +93,10 @@
                         <div class="summary-row">
                             <dt>Order number</dt>
                             <dd>@order.OrderId</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Ordered by</dt>
+                            <dd>@customer?.Identity?.Name</dd>
                         </div>
                         <div class="summary-row">
                             <dt>Items</dt>
@@ -216,9 +222,17 @@
                     }
 
                     <EditForm Model="this" FormName="cart-checkout" OnValidSubmit="HandleCheckout" data-enhance>
+                        @if (customer is not null)
+                        {
+                            <p class="summary-note">Checking out as <strong>@customer.Identity?.Name</strong>.</p>
+                        }
+                        else
+                        {
+                            <p class="summary-note">Sign in to check out. Your cart is kept while you sign in.</p>
+                        }
                         <button type="submit" class="btn btn-primary btn-block" disabled="@HasUnavailableItems">
                             <span class="btn-icon" aria-hidden="true">@Icons.Check</span>
-                            <span>Checkout</span>
+                            <span>@(customer is null ? "Sign in to check out" : "Checkout")</span>
                         </button>
                     </EditForm>
                     <EditForm Model="this" FormName="cart-clear" OnValidSubmit="HandleClear" data-enhance data-preserve-scroll>
@@ -245,6 +259,11 @@
     List<CartLine> lines = new();
     OrderConfirmation? order;
 
+    // The signed-in shopper, or null when browsing anonymously. Only checkout requires signing in.
+    ClaimsPrincipal? customer;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
     // Catalog entries for the products in the basket, or null for products that are no longer in the catalog
     readonly Dictionary<int, CatalogItem?> catalogItems = new();
 
@@ -262,6 +281,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if ((await AuthenticationState).User is { Identity.IsAuthenticated: true } user)
+        {
+            customer = user;
+        }
+
         var (basket, available) = await BasketClient.GetBasketAsync("user");
         basketIsAvailable = available;
 
@@ -308,7 +332,14 @@
             return;
         }
 
-        order = await BasketClient.CheckoutBasketAsync("user");
+        // Orders belong to a signed-in shopper, so sign in with Keycloak first and come back to the cart
+        if (customer?.FindFirst("sub")?.Value is not { } customerId)
+        {
+            Navigation.NavigateTo("account/login?returnUrl=%2Fcart", forceLoad: true);
+            return;
+        }
+
+        order = await BasketClient.CheckoutBasketAsync("user", customerId);
 
         if (order is null)
         {
