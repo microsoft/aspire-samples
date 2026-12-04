@@ -20,7 +20,7 @@ The sample consists of these projects:
 
 - **HealthChecksUI.ApiService**: the payments gateway API. It authorizes payments, keeps recent payments in Redis, and checks its dependencies with ASP.NET Core health checks. A health check publisher runs the checks every 5 seconds, keeps a short history for the status page, logs every status change, and records the results as a metric. The API is documented with OpenAPI and [Scalar](https://scalar.com).
 - **HealthChecksUI.Web**: the public status page, a Blazor app that shows each dependency's live status, check history, and recent status changes, plus a page of recent payments that's output-cached in Redis. It supports light and dark themes.
-- **HealthChecksUI.AppHost**: the Aspire AppHost. It includes a custom hosting integration for the HealthChecksUI container and the dashboard commands that simulate payment traffic and dependency incidents.
+- **HealthChecksUI.AppHost**: the file-based Aspire AppHost in `apphost.cs`. It includes a custom hosting integration for the HealthChecksUI container and the dashboard commands that simulate payment traffic and dependency incidents.
 - **HealthChecksUI.ServiceDefaults**: the shared service defaults, including the health checks endpoints and OpenTelemetry registration for every `Contoso.*` meter and activity source.
 
 ![Contoso Pay recent payments page with approval rate, settled volume, median processing time, and fallback count tiles above a table of payments, many approved with a Cached FX rate fallback and one declined for insufficient funds (light theme)](./images/health-checks-ui-app-payments-light.png#gh-light-mode-only)
@@ -29,17 +29,17 @@ The sample consists of these projects:
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ## Running the app
 
 If using the Aspire CLI, run `aspire run` from this directory.
 
-If using VS Code, open this directory as a workspace and launch the `HealthChecksUI.AppHost` project using either the Aspire or C# debuggers.
+Use the .NET 11 SDK (pinned by `samples/global.json`) for the `#:include` directives. Both apps still target .NET 10.
 
-If using Visual Studio, open the solution file `HealthChecksUI.slnx` and launch/debug the `HealthChecksUI.AppHost` project.
+The AppHost and payments API (`HealthChecksUI.ApiService/api.cs`) are file-based apps with explicit `#:include` directives for their supporting C# files. The solution file `HealthChecksUI.slnx` retains the Blazor web project and shared ServiceDefaults library; these stay project-based for Razor compilation and shared project references.
 
-If using the .NET CLI, run `dotnet run` from the `HealthChecksUI.AppHost` directory.
+From this directory, run `aspire start --apphost HealthChecksUI.AppHost/apphost.cs`. In VS Code, open this directory and launch that file with the Aspire extension. To run directly with the .NET CLI, run `dotnet run --file apphost.cs` from the `HealthChecksUI.AppHost` directory. Visual Studio can open the solution for the remaining projects, but the file-based AppHost isn't a launchable solution project.
 
 From the Aspire dashboard, click **Status page** on the `webfrontend` resource to open the status page, or **HealthChecksUI Dashboard** on the `healthchecksui` resource to launch the HealthChecksUI.
 

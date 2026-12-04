@@ -26,7 +26,7 @@
     },
     "apiservice": {
       "type": "project.v1",
-      "path": "../HealthChecksUI.ApiService/HealthChecksUI.ApiService.csproj",
+      "path": "../HealthChecksUI.ApiService/api.cs",
       "env": {
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
         "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",

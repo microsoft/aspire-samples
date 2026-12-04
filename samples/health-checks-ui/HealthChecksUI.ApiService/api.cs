@@ -1,3 +1,24 @@
+#!/usr/bin/env dotnet
+#:sdk Microsoft.NET.Sdk.Web
+#:property PublishAot=false
+#:property TargetFramework=net10.0
+#:property RootNamespace=HealthChecksUI.ApiService
+#:property AssemblyName=HealthChecksUI.ApiService
+#:package Aspire.StackExchange.Redis@17.0.0
+#:package Microsoft.AspNetCore.OpenApi@10.0.15
+#:package Scalar.AspNetCore@3.0.2
+#:project ../HealthChecksUI.ServiceDefaults/HealthChecksUI.ServiceDefaults.csproj
+#:include Dependencies.cs
+#:include GatewayStatusMonitor.cs
+#:include HealthChecks.cs
+#:include Log.cs
+#:include PaymentGateway.cs
+#:include PaymentStore.cs
+#:include PaymentTrafficSimulator.cs
+#:include Payments.cs
+#:include PaymentsApi.cs
+#:include PaymentsTelemetry.cs
+
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using HealthChecksUI.ApiService;

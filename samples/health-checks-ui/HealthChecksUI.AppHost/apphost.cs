@@ -1,3 +1,17 @@
+#!/usr/bin/env dotnet
+#:property PublishAot=false
+#:property TargetFramework=net10.0
+#:property AssemblyName=HealthChecksUI.AppHost
+#:property UserSecretsId=4c1c2d4e-51aa-45a6-9939-c9f0d1c4baca
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Docker@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.Redis@17.0.0
+#:package Microsoft.Extensions.Hosting@11.0.0
+#:include HealthChecksUIExtensions.cs
+#:include HealthChecksUIResource.cs
+#:include HealthReportCheckExtensions.cs
+
 var builder = DistributedApplication.CreateBuilder(args);
 
 builder.AddDockerComposeEnvironment("compose");
@@ -5,7 +19,7 @@ builder.AddDockerComposeEnvironment("compose");
 // Redis holds the gateway's recent payments and the status page's output cache
 var cache = builder.AddRedis("cache");
 
-var apiService = builder.AddDotnetProject("apiservice", "../HealthChecksUI.ApiService/HealthChecksUI.ApiService.csproj")
+var apiService = builder.AddDotnetProject("apiservice", "../HealthChecksUI.ApiService/api.cs")
     .WithReference(cache)
     .WaitFor(cache)
     // Unlike WithHttpHealthCheck, this also reports Degraded, so the dashboard shows when the gateway is running on fallbacks
