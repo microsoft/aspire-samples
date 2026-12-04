@@ -1,6 +1,16 @@
-﻿var builder = DistributedApplication.CreateBuilder(args);
+#!/usr/bin/env dotnet
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.JavaScript@17.0.0
+#:package Microsoft.Extensions.Hosting@11.0.0
+#:property AssemblyName=AspireJavaScript.AppHost
+#:property UserSecretsId=6ec891d1-c9d2-4da9-8c6b-12a6c40f11d5
+#:property TargetFramework=net10.0
+#:property PublishAot=false
 
-var shipmentsApi = builder.AddDotnetProject("shipmentsapi", "../AspireJavaScript.MinimalApi/AspireJavaScript.MinimalApi.csproj")
+var builder = DistributedApplication.CreateBuilder(args);
+
+var shipmentsApi = builder.AddDotnetProject("shipmentsapi", "AspireJavaScript.MinimalApi/Program.cs")
     .WithExternalHttpEndpoints()
     .WithHttpHealthCheck("/health")
     .WithUrls(context =>
@@ -26,7 +36,7 @@ var shipmentsApi = builder.AddDotnetProject("shipmentsapi", "../AspireJavaScript
 // Each front end proxies /api to the shipments API (same origin, so the browser's `traceparent` header
 // reaches the API) and relays the browser's POST /otlp/v1/traces to the dashboard's OTLP/HTTP endpoint,
 // so browser spans join the same trace. OTLP/HTTP is required because browsers can't speak gRPC.
-builder.AddJavaScriptApp("angular", "../AspireJavaScript.Angular", runScriptName: "start")
+builder.AddJavaScriptApp("angular", "AspireJavaScript.Angular", runScriptName: "start")
     .WithNpm(installCommand: "ci")
     .WithReference(shipmentsApi)
     .WaitFor(shipmentsApi)
@@ -36,7 +46,7 @@ builder.AddJavaScriptApp("angular", "../AspireJavaScript.Angular", runScriptName
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
     .PublishAsDockerFile();
 
-builder.AddJavaScriptApp("react", "../AspireJavaScript.React", runScriptName: "start")
+builder.AddJavaScriptApp("react", "AspireJavaScript.React", runScriptName: "start")
     .WithNpm(installCommand: "ci")
     .WithReference(shipmentsApi)
     .WaitFor(shipmentsApi)
@@ -47,7 +57,7 @@ builder.AddJavaScriptApp("react", "../AspireJavaScript.React", runScriptName: "s
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
     .PublishAsDockerFile();
 
-builder.AddJavaScriptApp("vue", "../AspireJavaScript.Vue")
+builder.AddJavaScriptApp("vue", "AspireJavaScript.Vue")
     .WithRunScript("start")
     .WithNpm(installCommand: "ci")
     .WithReference(shipmentsApi)
@@ -58,7 +68,7 @@ builder.AddJavaScriptApp("vue", "../AspireJavaScript.Vue")
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
     .PublishAsDockerFile();
 
-var reactVite = builder.AddViteApp("reactvite", "../AspireJavaScript.Vite")
+var reactVite = builder.AddViteApp("reactvite", "AspireJavaScript.Vite")
     .WithNpm(installCommand: "ci")
     .WithReference(shipmentsApi)
     .WaitFor(shipmentsApi)

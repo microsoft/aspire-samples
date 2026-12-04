@@ -1,3 +1,15 @@
+#!/usr/bin/env dotnet
+#:sdk Microsoft.NET.Sdk.Web
+#:package Microsoft.AspNetCore.OpenApi@10.0.15
+#:package Microsoft.OpenApi@2.13.1
+#:package Scalar.AspNetCore@3.0.2
+#:project ../AspireJavaScript.ServiceDefaults/AspireJavaScript.ServiceDefaults.csproj
+#:include Shipments/*.cs
+#:property AssemblyName=AspireJavaScript.MinimalApi
+#:property TargetFramework=net10.0
+#:property InvariantGlobalization=true
+#:property PublishAot=false
+
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;

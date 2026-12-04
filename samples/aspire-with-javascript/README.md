@@ -26,18 +26,18 @@ Every front end filters by status (Label created, In transit, Out for delivery, 
 ## Pre-requisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (for `#:include` support) and the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (the apps target `net10.0`)
 - [Node.js](https://nodejs.org) - at least version 24.x
 
 ## Running the app
 
 If using the Aspire CLI, run `aspire run` from this directory.
 
-If using VS Code, open this directory as a workspace and launch the `AspireJavaScript.AppHost` project using either the Aspire or C# debuggers.
+The AppHost (`apphost.cs`) and shipments API (`AspireJavaScript.MinimalApi/Program.cs`) are file-based C# apps. Package references and build properties live in their `#:` directives; the API includes its shipment source files with `#:include`. Service defaults remain a shared library referenced with `#:project`.
 
-If using Visual Studio, open the solution file `AspireJavaScript.slnx` and launch/debug the `AspireJavaScript.AppHost` project.
+If using VS Code or Visual Studio, open this directory and run/debug `apphost.cs` with file-based C# app support. `AspireJavaScript.slnx` contains the shared service-defaults library and links to the file-based entry points.
 
-If using the .NET CLI, run `dotnet run` from the `AspireJavaScript.AppHost` directory.
+If using the .NET CLI, run `dotnet run apphost.cs` from this directory. To run just the API, run `dotnet run AspireJavaScript.MinimalApi/Program.cs`.
 
 ### Experiencing the app
 

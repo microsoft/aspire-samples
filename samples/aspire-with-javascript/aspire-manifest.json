@@ -3,7 +3,7 @@
   "resources": {
     "shipmentsapi": {
       "type": "project.v0",
-      "path": "../AspireJavaScript.MinimalApi/AspireJavaScript.MinimalApi.csproj",
+      "path": "AspireJavaScript.MinimalApi/Program.cs",
       "env": {
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_EMIT_EXCEPTION_LOG_ATTRIBUTES": "true",
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_EMIT_EVENT_LOG_ATTRIBUTES": "true",
@@ -28,8 +28,8 @@
     },
     "angular": {
       "type": "dockerfile.v0",
-      "path": "../AspireJavaScript.Angular/Dockerfile",
-      "context": "../AspireJavaScript.Angular",
+      "path": "AspireJavaScript.Angular/Dockerfile",
+      "context": "AspireJavaScript.Angular",
       "env": {
         "NODE_ENV": "development",
         "services__shipmentsapi__http__0": "{shipmentsapi.bindings.http.url}",
@@ -48,8 +48,8 @@
     },
     "react": {
       "type": "dockerfile.v0",
-      "path": "../AspireJavaScript.React/Dockerfile",
-      "context": "../AspireJavaScript.React",
+      "path": "AspireJavaScript.React/Dockerfile",
+      "context": "AspireJavaScript.React",
       "env": {
         "NODE_ENV": "development",
         "services__shipmentsapi__http__0": "{shipmentsapi.bindings.http.url}",
@@ -69,8 +69,8 @@
     },
     "vue": {
       "type": "dockerfile.v0",
-      "path": "../AspireJavaScript.Vue/Dockerfile",
-      "context": "../AspireJavaScript.Vue",
+      "path": "AspireJavaScript.Vue/Dockerfile",
+      "context": "AspireJavaScript.Vue",
       "env": {
         "NODE_ENV": "development",
         "services__shipmentsapi__http__0": "{shipmentsapi.bindings.http.url}",
