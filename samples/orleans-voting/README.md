@@ -22,17 +22,19 @@ The sample also shows what Aspire gives you while you build: the box office API 
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample is written in C# and targets .NET 10. It requires the [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later.
+- This sample targets .NET 10 and uses the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), as selected by `samples/global.json`. Install the .NET 10 runtime as well.
 
 ## Running the sample
 
 If using the Aspire CLI, run `aspire run` from this directory.
 
-If using VS Code, open this directory as a workspace and launch the `OrleansVoting.AppHost` project using either the Aspire or C# debuggers.
+The AppHost is the file-based C# app `apphost.cs`; its packages and build settings are declared with `#:` directives. `apphost.run.json` preserves the HTTP and HTTPS launch profiles.
 
-If using Visual Studio, open the solution file `OrleansVoting.slnx` and launch/debug the `OrleansVoting.AppHost` project.
+If using VS Code, open this directory as a workspace and launch `apphost.cs` with the Aspire extension. The `OrleansVoting.slnx` solution contains the service projects and links to the AppHost files.
 
-If using the .NET CLI, run `dotnet run` from the `OrleansVoting.AppHost` directory.
+If using the .NET CLI, run `dotnet run apphost.cs` from this directory.
+
+The box office remains an SDK-style web project to preserve Razor component/page compilation, scoped CSS, and static web assets. ServiceDefaults remains a shared library, not a runnable app.
 
 1. On the **Resources** page, click the **Box office** link of any `boxoffice` replica.
 2. In the box office:

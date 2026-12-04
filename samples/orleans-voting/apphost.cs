@@ -1,4 +1,15 @@
-﻿var builder = DistributedApplication.CreateBuilder(args);
+﻿#!/usr/bin/env dotnet
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.Redis@17.0.0
+#:package Aspire.Hosting.Orleans@17.0.0
+#:package Microsoft.Extensions.Hosting@11.0.0
+#:property AssemblyName=OrleansVoting.AppHost
+#:property UserSecretsId=c1604922-0d90-44b2-aa56-14f98b0699f1
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
+var builder = DistributedApplication.CreateBuilder(args);
 
 var redis = builder.AddRedis("redis");
 
@@ -7,7 +18,7 @@ var orleans = builder.AddOrleans("ticketing-cluster")
     .WithClustering(redis)
     .WithGrainStorage("inventory", redis);
 
-builder.AddDotnetProject("boxoffice", "../OrleansVoting.Service/OrleansVoting.Service.csproj")
+builder.AddDotnetProject("boxoffice", "./OrleansVoting.Service/OrleansVoting.Service.csproj")
     .WithReference(orleans)
     .WaitFor(redis)
     .WithReplicas(3)

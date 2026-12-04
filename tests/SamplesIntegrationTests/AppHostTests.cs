@@ -17,6 +17,17 @@ public class AppHostTests(ITestOutputHelper testOutput)
     private static readonly TimeSpan BuildStopTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan StartStopTimeout = TimeSpan.FromSeconds(120);
 
+    [Fact]
+    public async Task FileBasedOrleansAppHostResolvesServiceProject()
+    {
+        var appHost = await DistributedApplicationTestFactory.CreateAsync("OrleansVoting.AppHost.dll", testOutput);
+        await using var app = await appHost.BuildAsync().WaitAsync(BuildStopTimeout);
+
+        var boxOffice = Assert.Single(appHost.Resources.OfType<DotnetProjectResource>());
+        var projectPath = boxOffice.GetProjectMetadata().ProjectPath;
+        Assert.True(File.Exists(projectPath), $"Box office project was not found at {projectPath}.");
+    }
+
     [Theory]
     [MemberData(nameof(AppHostAssemblies))]
     public async Task AppHostRunsCleanly(string appHostPath)
@@ -232,7 +243,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
 
     private static IEnumerable<string> GetSamplesAppHostAssemblyPaths()
     {
-        // All the AppHost projects are referenced by this project so we can find them by looking for all their assemblies in the base directory
+        // Project references and BuildFileBasedAppHosts place the sample AppHost assemblies in the base directory.
         return Directory.GetFiles(AppContext.BaseDirectory, "*.AppHost.dll")
             .Where(fileName => !fileName.EndsWith("Aspire.Hosting.AppHost.dll", StringComparison.OrdinalIgnoreCase));
     }
