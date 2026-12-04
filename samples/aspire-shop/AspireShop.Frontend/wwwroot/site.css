@@ -254,53 +254,91 @@ h1:focus-visible {
     font-size: .98rem;
 }
 
+/* --- Top bar controls ---------------------------------------------------- */
+/* The cart, continue-shopping, account, and theme controls share one pill so the top bar reads as a set */
+.cart-button,
+.continue-link,
+.account-button,
+.theme-toggle {
+    --nav-control-size: 2.6rem;
+    box-sizing: border-box;
+    height: var(--nav-control-size);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    padding: 0 1rem;
+    font-family: var(--font-body);
+    font-size: .9rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--ink);
+    text-decoration: none;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: transform .2s var(--ease), box-shadow .2s var(--ease),
+        border-color .2s var(--ease), background .2s var(--ease), color .2s var(--ease);
+}
+
+.cart-button:hover,
+.continue-link:hover,
+.account-button:hover,
+.theme-toggle:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--accent);
+}
+
+.cart-button:active,
+.continue-link:active,
+.account-button:active,
+.theme-toggle:active {
+    transform: translateY(0);
+}
+
+/* Keep the pill shape when focused, instead of the global 2px focus radius */
+.cart-button:focus-visible,
+.continue-link:focus-visible,
+.account-button:focus-visible,
+.theme-toggle:focus-visible {
+    border-radius: 999px;
+}
+
+.cart-icon,
+.continue-icon {
+    display: inline-flex;
+    font-size: 1.15rem;
+    color: var(--accent-strong);
+}
+
+.cart-icon .ph,
+.continue-icon .ph {
+    vertical-align: 0;
+}
+
 /* --- Cart button --------------------------------------------------------- */
 .cart {
     margin-left: auto;
 }
 
 .cart-button {
-    display: inline-flex;
-    align-items: center;
-    gap: .55rem;
-    padding: .6rem .95rem .6rem .85rem;
-    font-family: var(--font-body);
-    font-size: .95rem;
-    font-weight: 600;
-    color: var(--ink);
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: 999px;
-    cursor: pointer;
-    box-shadow: var(--shadow-sm);
-    transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s var(--ease), background .2s var(--ease);
-}
-
-.cart-button:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-    border-color: var(--accent);
-}
-
-.cart-button:active {
-    transform: translateY(0);
-}
-
-.cart-icon {
-    font-size: 1.3rem;
-    color: var(--accent-strong);
+    padding-left: .85rem;
 }
 
 .cart-count {
-    min-width: 1.5rem;
-    height: 1.5rem;
-    padding: 0 .35rem;
+    min-width: 1.3rem;
+    height: 1.3rem;
+    padding: 0 .3rem;
     display: inline-grid;
     place-items: center;
     border-radius: 999px;
     background: var(--accent-strong);
     color: var(--accent-contrast);
-    font-size: .8rem;
+    font-size: .72rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     animation: badge-pop .45s var(--ease) both;
@@ -353,60 +391,14 @@ h1:focus-visible {
     color: var(--ink-soft);
 }
 
-.account-button {
-    display: inline-flex;
-    align-items: center;
-    height: 2.6rem;
-    padding: 0 1rem;
-    font-family: var(--font-body);
-    font-size: .9rem;
-    font-weight: 600;
-    color: var(--ink);
-    text-decoration: none;
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: 999px;
-    cursor: pointer;
-    box-shadow: var(--shadow-sm);
-    transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s var(--ease);
-}
-
-.account-button:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-    border-color: var(--accent);
-}
-
-.account-button:active {
-    transform: translateY(0);
-}
-
 /* --- Theme toggle -------------------------------------------------------- */
 .theme-toggle {
-    width: 2.6rem;
-    height: 2.6rem;
-    display: inline-grid;
-    place-items: center;
+    width: var(--nav-control-size);
     padding: 0;
-    border-radius: 50%;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    color: var(--ink);
-    cursor: pointer;
-    box-shadow: var(--shadow-sm);
-    transition: transform .2s var(--ease), box-shadow .2s var(--ease),
-        border-color .2s var(--ease), background .2s var(--ease), color .2s var(--ease);
 }
 
 .theme-toggle:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-    border-color: var(--accent);
     color: var(--accent-strong);
-}
-
-.theme-toggle:active {
-    transform: translateY(0);
 }
 
 .theme-toggle-icon {
@@ -415,8 +407,8 @@ h1:focus-visible {
 }
 
 .theme-toggle-icon .ph {
-    width: 1.25rem;
-    height: 1.25rem;
+    width: 1.15rem;
+    height: 1.15rem;
 }
 
 /* Show the icon for the action the user can take: a moon in light mode (switch to dark),
@@ -994,30 +986,9 @@ h1:focus-visible {
 /* --- Continue shopping link --------------------------------------------- */
 .continue-link {
     margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: .45rem;
-    padding: .55rem 1rem;
-    border-radius: 999px;
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    color: var(--ink);
-    text-decoration: none;
-    font-weight: 600;
-    font-size: .92rem;
-    box-shadow: var(--shadow-sm);
-    transition: transform .2s var(--ease), border-color .2s var(--ease), box-shadow .2s var(--ease);
-}
-
-.continue-link:hover {
-    transform: translateY(-2px);
-    border-color: var(--accent);
-    box-shadow: var(--shadow-md);
 }
 
 .continue-icon {
-    font-size: 1.05rem;
-    color: var(--accent-strong);
     transition: transform .2s var(--ease);
 }
 
@@ -1633,6 +1604,16 @@ h1:focus-visible {
 @media (max-width: 760px) {
     .topbar-inner {
         padding: .8rem 1.1rem;
+        gap: .75rem;
+    }
+
+    .topbar-actions {
+        gap: .4rem;
+    }
+
+    .cart-button,
+    .account-button {
+        padding: 0 .8rem;
     }
 
     .cart-text {
@@ -1662,7 +1643,19 @@ h1:focus-visible {
         display: none;
     }
 
+    .continue-link {
+        width: var(--nav-control-size);
+        padding: 0;
+    }
+
     .footer-sep {
+        display: none;
+    }
+}
+
+/* Signed in on the smallest phones, the brand mark alone leaves room for every top bar control */
+@media (max-width: 380px) {
+    .brand-words {
         display: none;
     }
 }
