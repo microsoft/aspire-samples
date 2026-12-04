@@ -1,3 +1,19 @@
+#!/usr/bin/env dotnet
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.Azure@17.0.0
+#:package Aspire.Hosting.Azure.Storage@17.0.0
+#:package Aspire.Hosting.SqlServer@17.0.0
+#:package Microsoft.Extensions.Hosting@11.0.0
+#:property AssemblyName=VolumeMount.AppHost
+#:property UserSecretsId=969c2ebd-aca5-4e75-aac2-cffc93ee7e80
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
+
 var builder = DistributedApplication.CreateBuilder(args);
 
 // Inspection records live in SQL Server. The data volume keeps the database files
@@ -15,7 +31,7 @@ var storage = builder.AddAzureStorage("storage")
 
 var attachments = storage.AddBlobContainer("attachments", blobContainerName: "inspection-attachments");
 
-var migration = builder.AddDotnetProject("migration", "../VolumeMount.MigrationService/VolumeMount.MigrationService.csproj")
+var migration = builder.AddDotnetProject("migration", "../VolumeMount.MigrationService/Program.cs")
     .WithReference(sqlDatabase)
     .WaitFor(sqlDatabase);
 
