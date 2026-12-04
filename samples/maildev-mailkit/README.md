@@ -9,9 +9,9 @@ This sample shows how to build custom Aspire hosting and client integrations wit
 
 - `MailDev.Hosting` models a MailDev container, its web and SMTP endpoints, a secret SMTP password, and a deferred connection string. The dashboard shows the web endpoint as **MailDev inbox**.
 - `MailKit.Client` registers a scoped MailKit SMTP client, health checks, and MailKit's built-in tracing and metrics in a consuming service.
-- `NotificationService` is the Contoso Outfitters notifications API. It validates requests, renders HTML and plain-text emails, and sends them through the MailKit client. It also records domain traces, metrics, and structured logs.
+- `NotificationService/notifications.cs` is the file-based Contoso Outfitters notifications API. It validates requests, renders HTML and plain-text emails, and sends them through the MailKit client. It also records domain traces, metrics, and structured logs.
 - `ServiceDefaults` configures standard Aspire health checks and OpenTelemetry, including every `Contoso.*` meter and activity source.
-- `CSharpAppHost` is a compile-validated C# equivalent of the runnable TypeScript AppHost.
+- `CSharpAppHost/apphost.cs` is a file-based C# equivalent of the runnable TypeScript AppHost. The hosting/client integrations, ServiceDefaults, and tests remain projects because they are libraries or test assemblies.
 
 ## Aspire Type System
 
@@ -30,7 +30,7 @@ The TypeScript AppHost uses the generated API. It also adds dashboard links to t
 ```typescript
 const maildev = await builder.addMailDev("maildev");
 
-const notifications = await builder.addDotnetProject("notifications", "./NotificationService/NotificationService.csproj")
+const notifications = await builder.addDotnetProject("notifications", "./NotificationService/notifications.cs")
     .withHttpHealthCheck({ path: "/health" })
     .withReference(maildev)
     .waitFor(maildev);
@@ -53,7 +53,7 @@ The equivalent C# AppHost code is:
 ```csharp
 var maildev = builder.AddMailDev("maildev");
 
-builder.AddDotnetProject("notifications", "../NotificationService/NotificationService.csproj")
+builder.AddDotnetProject("notifications", "../NotificationService/notifications.cs")
     .WithHttpHealthCheck("/health")
     .WithReference(maildev)
     .WaitFor(maildev)
@@ -83,7 +83,7 @@ The AppHost model retains parameter and endpoint references instead of embedding
 
 ## Run the sample
 
-Prerequisites are .NET 10, Node.js 24 or a supported Node.js 20/22 release, Docker, and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
+Prerequisites are the .NET 11 SDK (for multi-file file-based apps), the .NET 10 runtime (the apps still target `net10.0`), Node.js 24 or a supported Node.js 20/22 release, Docker, and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
 
 ```powershell
 aspire restore
@@ -91,6 +91,8 @@ npm install
 npm run aspire:build
 aspire run
 ```
+
+For the C# AppHost, run `aspire run --apphost CSharpAppHost/apphost.cs` instead.
 
 In the Aspire dashboard, run **Send sample emails** on the **notifications** resource, then open **MailDev inbox** on the **maildev** resource to read the emails.
 
@@ -165,6 +167,8 @@ Metric tags are limited to the template, outcome, and error type. Recipients and
 
 Log messages use source-generated `[LoggerMessage]` methods in `NotificationService/Log.cs`, so `Template`, `MessageId`, `Recipient`, `ElapsedMilliseconds`, and `ErrorType` are filterable fields. Recipients are always masked (for example `d***@example.net`), and password reset tokens are never logged. Each entry links to the trace that produced it.
 
+Password reset links are logged as issued only after SMTP acceptance, never for invalid recipients or rejected messages.
+
 ## Tests
 
 ```powershell
@@ -172,7 +176,8 @@ dotnet test MailDev.Hosting.Tests/MailDev.Hosting.Tests.csproj
 dotnet test MailKit.Client.Tests/MailKit.Client.Tests.csproj
 npm run aspire:build
 npm run aspire:lint
-dotnet build CSharpAppHost/CSharpAppHost.csproj
+dotnet build CSharpAppHost/apphost.cs
+dotnet build NotificationService/notifications.cs
 ```
 
 ## Security considerations

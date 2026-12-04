@@ -1,3 +1,20 @@
+#!/usr/bin/env dotnet
+#:sdk Microsoft.NET.Sdk.Web
+#:package Microsoft.AspNetCore.OpenApi@10.0.0
+#:package Microsoft.OpenApi@2.7.5
+#:package Scalar.AspNetCore@2.16.18
+#:project ../MailKit.Client/MailKit.Client.csproj
+#:project ../ServiceDefaults/ServiceDefaults.csproj
+#:include EmailApi.cs
+#:include EmailContracts.cs
+#:include EmailSender.cs
+#:include EmailTemplates.cs
+#:include Log.cs
+#:include NotificationTelemetry.cs
+#:include SampleEmails.cs
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;

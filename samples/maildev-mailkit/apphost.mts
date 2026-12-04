@@ -8,7 +8,7 @@ const maildev = await builder.addMailDev("maildev");
 
 // The notification service sends Contoso Outfitters' transactional email through the
 // MailKit client integration, which reads the "maildev" connection string.
-const notifications = await builder.addDotnetProject("notifications", "./NotificationService/NotificationService.csproj")
+const notifications = await builder.addDotnetProject("notifications", "./NotificationService/notifications.cs")
     .withHttpHealthCheck({ path: "/health" })
     .withReference(maildev)
     .waitFor(maildev)

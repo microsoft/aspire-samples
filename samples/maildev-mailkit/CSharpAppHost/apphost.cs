@@ -1,3 +1,10 @@
+#!/usr/bin/env dotnet
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
+#:project ../MailDev.Hosting/MailDev.Hosting.csproj
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 
@@ -5,7 +12,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var maildev = builder.AddMailDev("maildev");
 
-builder.AddDotnetProject("notifications", "../NotificationService/NotificationService.csproj")
+builder.AddDotnetProject("notifications", "../NotificationService/notifications.cs")
     .WithHttpHealthCheck("/health")
     .WithReference(maildev)
     .WaitFor(maildev)
