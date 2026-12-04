@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using DatabaseContainers.ApiService;
@@ -14,11 +15,17 @@ builder.AddServiceDefaults();
 builder.AddNpgsqlDataSource("catalog");
 builder.AddMySqlDataSource("customers");
 builder.AddSqlServerClient("orders");
+builder.AddAzureCosmosContainer("reviews", configureClientOptions: (_, options) =>
+    // Serialize documents with System.Text.Json and the web defaults (camelCase), like the HTTP API, instead of Newtonsoft.Json
+    options.UseSystemTextJsonSerializerWithOptions = JsonSerializerOptions.Web);
 
 // Add services to the container.
 builder.Services.AddSingleton<OrderTelemetry>();
+builder.Services.AddSingleton<ReviewTelemetry>();
 builder.Services.AddScoped<OrderService>();
 builder.Services.AddScoped<OrderSimulator>();
+builder.Services.AddScoped<ReviewService>();
+builder.Services.AddHostedService<ReviewSeeder>();
 builder.Services.AddProblemDetails();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -46,17 +53,20 @@ builder.Services.AddOpenApi(options =>
                 | **Products** | PostgreSQL `catalog` | `postgres` |
                 | **Customers** | MySQL `customers` | `mysql` |
                 | **Orders** | SQL Server `orders` | `mssql/server` |
+                | **Reviews** | Azure Cosmos DB `feedback` (`reviews` container) | `cosmosdb/linux/azure-cosmos-emulator` |
 
-                Each database is created and seeded by an init script when its container first starts, so the API
-                serves real data as soon as the app is running. Placing an order uses all three databases. Errors are
-                returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details.
+                The relational databases are created and seeded by init scripts when their containers first start.
+                Cosmos DB has no init scripts, so Aspire creates its database and container and the API seeds the sample
+                reviews. The API serves real data as soon as the app is running. Placing an order uses the three
+                relational databases. Errors are returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details.
                 """
         };
         document.Tags = new HashSet<OpenApiTag>
         {
             new() { Name = "Products", Description = "The product catalog, stored in PostgreSQL." },
             new() { Name = "Customers", Description = "Customer accounts and loyalty tiers, stored in MySQL." },
-            new() { Name = "Orders", Description = "Orders and their lines, stored in SQL Server. Placing an order also reads MySQL and PostgreSQL." }
+            new() { Name = "Orders", Description = "Orders and their lines, stored in SQL Server. Placing an order also reads MySQL and PostgreSQL." },
+            new() { Name = "Reviews", Description = "Product reviews, stored as JSON documents in Azure Cosmos DB and partitioned by product ID. Each review's product is checked in PostgreSQL." }
         };
         return Task.CompletedTask;
     });
@@ -142,6 +152,35 @@ builder.Services.AddOpenApi(options =>
                 }
             ];
         }
+        else if (type == typeof(Review))
+        {
+            schema.Examples =
+            [
+                new JsonObject
+                {
+                    ["id"] = "3f2c9a8e-5d41-4b7a-9c3e-1a2b3c4d5e6f",
+                    ["productId"] = 1,
+                    ["author"] = "Priya R.",
+                    ["rating"] = 5,
+                    ["title"] = "Carried it across the Rockies",
+                    ["comment"] = "Three weeks on the trail and the harness never rubbed. The rain cover saved my sleeping bag twice.",
+                    ["submittedAt"] = "2026-11-26T18:42:10.5120000+00:00"
+                }
+            ];
+        }
+        else if (type == typeof(SubmitReviewRequest))
+        {
+            schema.Examples =
+            [
+                new JsonObject
+                {
+                    ["author"] = "Priya R.",
+                    ["rating"] = 5,
+                    ["title"] = "Carried it across the Rockies",
+                    ["comment"] = "Three weeks on the trail and the harness never rubbed. The rain cover saved my sleeping bag twice."
+                }
+            ];
+        }
         return Task.CompletedTask;
     });
 });
@@ -185,6 +224,7 @@ if (app.Environment.IsDevelopment())
 app.MapProductsApi();
 app.MapCustomersApi();
 app.MapOrdersApi();
+app.MapReviewsApi();
 
 app.MapDefaultEndpoints();
 

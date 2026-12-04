@@ -149,6 +149,43 @@ public static class ApiEndpoints
         return routes;
     }
 
+    public static IEndpointRouteBuilder MapReviewsApi(this IEndpointRouteBuilder routes)
+    {
+        var reviews = routes.MapGroup("")
+            .WithTags("Reviews");
+
+        reviews.MapGet("/products/{productId:int}/reviews", (
+                [Description("The ID of the product in the catalog.")] int productId,
+                ReviewService reviewService,
+                CancellationToken cancellationToken) =>
+                reviewService.GetReviewsAsync(productId, cancellationToken))
+            .WithName("ListProductReviews")
+            .WithSummary("List a product's reviews")
+            .WithDescription("""
+                Returns a product's reviews, newest first. The API checks the product in the PostgreSQL `catalog`
+                database, and then queries the product's partition of the Azure Cosmos DB `reviews` container.
+                """)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        reviews.MapPost("/products/{productId:int}/reviews", (
+                [Description("The ID of the product in the catalog.")] int productId,
+                SubmitReviewRequest request,
+                ReviewService reviewService,
+                CancellationToken cancellationToken) =>
+                reviewService.SubmitReviewAsync(productId, request, cancellationToken))
+            .WithName("SubmitProductReview")
+            .WithSummary("Review a product")
+            .WithDescription("""
+                Saves a review as a JSON document in the Azure Cosmos DB `reviews` container, in the product's partition.
+                The API checks the product in the PostgreSQL `catalog` database first.
+
+                Returns `400` for an invalid review (for example, a rating outside 1-5) and `404` for an unknown product.
+                """)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        return routes;
+    }
+
     private static ILogger CreateLogger(IEndpointRouteBuilder routes) =>
         routes.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ApiEndpoints).FullName!);
 

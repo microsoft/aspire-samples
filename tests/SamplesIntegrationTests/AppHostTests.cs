@@ -199,7 +199,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
             //    { "ginapp", ["/"] }
             //}),
             new TestEndpoints("DatabaseContainers.AppHost", new() {
-                { "apiservice", ["/alive", "/health", "/products", "/products/1", "/customers", "/customers/1", "/orders", "/orders/1", "/scalar", "/openapi/v1.json"] }
+                { "apiservice", ["/alive", "/health", "/products", "/products/1", "/customers", "/customers/1", "/orders", "/orders/1", "/products/1/reviews", "/scalar", "/openapi/v1.json"] }
             }),
             new TestEndpoints("DatabaseMigrations.AppHost", new() {
                 { "api", ["/alive", "/health", "/"] }

@@ -68,3 +68,20 @@ public record PlaceOrderRequest(
 public record PlaceOrderLine(
     [property: Description("The ID of the product in the catalog.")] int ProductId,
     [property: Description("The number of units to order (1-10).")] int Quantity);
+
+[Description("A customer review of a product, stored as a JSON document in Azure Cosmos DB.")]
+public record Review(
+    [property: Description("The review ID.")] string Id,
+    [property: Description("The ID of the reviewed product in the catalog. Reviews are partitioned by this value.")] int ProductId,
+    [property: Description("The reviewer's display name.")] string Author,
+    [property: Description("The rating, from 1 to 5 stars.")] int Rating,
+    [property: Description("A short headline for the review.")] string Title,
+    [property: Description("The review text.")] string Comment,
+    [property: Description("When the review was submitted.")] DateTimeOffset SubmittedAt);
+
+[Description("A request to review a product.")]
+public record SubmitReviewRequest(
+    [property: Description("The reviewer's display name (up to 50 characters).")] string Author,
+    [property: Description("The rating, from 1 to 5 stars.")] int Rating,
+    [property: Description("A short headline for the review (up to 100 characters).")] string Title,
+    [property: Description("The review text (up to 1,000 characters).")] string Comment);

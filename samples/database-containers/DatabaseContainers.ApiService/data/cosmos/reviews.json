@@ -1,0 +1,83 @@
+[
+  {
+    "id": "seed-01",
+    "productId": 1,
+    "author": "Priya R.",
+    "rating": 5,
+    "title": "Carried it across the Rockies",
+    "comment": "Three weeks on the trail and the harness never rubbed. The rain cover saved my sleeping bag twice.",
+    "submittedAt": "2026-09-14T16:05:00+00:00"
+  },
+  {
+    "id": "seed-02",
+    "productId": 1,
+    "author": "Marcus O.",
+    "rating": 4,
+    "title": "Roomy and well ventilated",
+    "comment": "Plenty of space for a long weekend. I'd like one more hip-belt pocket, but the back panel keeps me cool.",
+    "submittedAt": "2026-10-02T09:30:00+00:00"
+  },
+  {
+    "id": "seed-03",
+    "productId": 2,
+    "author": "Aiko T.",
+    "rating": 5,
+    "title": "My everyday hiking pack",
+    "comment": "Light, comfortable, and the hydration sleeve fits a 2-liter bladder with room to spare.",
+    "submittedAt": "2026-08-21T12:00:00+00:00"
+  },
+  {
+    "id": "seed-04",
+    "productId": 3,
+    "author": "Lars N.",
+    "rating": 5,
+    "title": "Warm without the bulk",
+    "comment": "Wore it at -10 C on a windless morning and stayed warm. It really does pack into its own pocket.",
+    "submittedAt": "2026-11-08T07:45:00+00:00"
+  },
+  {
+    "id": "seed-05",
+    "productId": 6,
+    "author": "Sofia G.",
+    "rating": 3,
+    "title": "Waterproof, but stiff at first",
+    "comment": "Dry feet through every stream crossing. They needed about 30 km to break in, so plan ahead.",
+    "submittedAt": "2026-07-30T18:20:00+00:00"
+  },
+  {
+    "id": "seed-06",
+    "productId": 8,
+    "author": "Daniel K.",
+    "rating": 4,
+    "title": "Great tent, hard to find in stock",
+    "comment": "Two doors make a big difference with two people. Pitches in five minutes once you've done it once.",
+    "submittedAt": "2026-06-11T20:10:00+00:00"
+  },
+  {
+    "id": "seed-07",
+    "productId": 13,
+    "author": "Priya R.",
+    "rating": 5,
+    "title": "The red mode is a must",
+    "comment": "Bright enough for night hikes, and the red light doesn't wake up the rest of the camp.",
+    "submittedAt": "2026-10-19T22:15:00+00:00"
+  },
+  {
+    "id": "seed-08",
+    "productId": 13,
+    "author": "Tomas R.",
+    "rating": 2,
+    "title": "Strap loosens over time",
+    "comment": "The light itself is excellent, but the head strap stretched out after a month of daily runs.",
+    "submittedAt": "2026-11-02T06:40:00+00:00"
+  },
+  {
+    "id": "seed-09",
+    "productId": 14,
+    "author": "Hannah W.",
+    "rating": 4,
+    "title": "Maps on the wrist",
+    "comment": "The topo maps got me back to the trailhead in fog. The battery lasted 11 days with GPS on for hikes.",
+    "submittedAt": "2026-09-27T15:00:00+00:00"
+  }
+]

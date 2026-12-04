@@ -65,5 +65,35 @@ Content-Type: application/json
   ]
 }
 
+### Product reviews (Azure Cosmos DB, checked against the PostgreSQL catalog)
+GET {{ApiService_HostAddress}}/products/1/reviews
+Accept: application/json
+
+### Review a product
+POST {{ApiService_HostAddress}}/products/1/reviews
+Content-Type: application/json
+
+{
+  "author": "Priya R.",
+  "rating": 5,
+  "title": "Carried it across the Rockies",
+  "comment": "Three weeks on the trail and the harness never rubbed."
+}
+
+### 400 validation problem details (the rating must be between 1 and 5)
+POST {{ApiService_HostAddress}}/products/1/reviews
+Content-Type: application/json
+
+{
+  "author": "Priya R.",
+  "rating": 6,
+  "title": "Better than perfect",
+  "comment": "Off the charts."
+}
+
+### 404 problem details (unknown product)
+GET {{ApiService_HostAddress}}/products/999/reviews
+Accept: application/json
+
 ### OpenAPI document
 GET {{ApiService_HostAddress}}/openapi/v1.json

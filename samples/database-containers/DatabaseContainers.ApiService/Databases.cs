@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
@@ -163,4 +164,56 @@ internal static partial class OrdersDb
 
     [GeneratedRegex(@"^\s*GO\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex GoSeparator();
+}
+
+/// <summary>Queries for product reviews in the Azure Cosmos DB <c>reviews</c> container, which is partitioned by product ID.</summary>
+internal static class ReviewsDb
+{
+    public static async Task<List<Review>> GetReviewsAsync(this Container reviews, int productId, CancellationToken cancellationToken)
+    {
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.productId = @productId")
+            .WithParameter("@productId", productId);
+
+        // Scoping the query to the product's partition keeps it a single-partition query
+        using var feed = reviews.GetItemQueryIterator<Review>(query, requestOptions: new() { PartitionKey = new PartitionKey(productId) });
+
+        var results = new List<Review>();
+        while (feed.HasMoreResults)
+        {
+            results.AddRange(await feed.ReadNextAsync(cancellationToken));
+        }
+
+        return [.. results.OrderByDescending(review => review.SubmittedAt)];
+    }
+
+    public static async Task<Review> AddReviewAsync(this Container reviews, Review review, CancellationToken cancellationToken) =>
+        (await reviews.CreateItemAsync(review, new PartitionKey(review.ProductId), cancellationToken: cancellationToken)).Resource;
+
+    /// <summary>Upserts the seed reviews unless the first one already exists, and returns the number of reviews written.</summary>
+    public static async Task<int> SeedReviewsAsync(this Container reviews, IReadOnlyList<Review> seed, CancellationToken cancellationToken)
+    {
+        if (seed.Count == 0)
+        {
+            return 0;
+        }
+
+        // Query for the first seed review rather than reading it, so a missing document isn't recorded as a failed (404) request
+        var query = new QueryDefinition("SELECT VALUE c.id FROM c WHERE c.id = @id").WithParameter("@id", seed[0].Id);
+        using var feed = reviews.GetItemQueryIterator<string>(query, requestOptions: new() { PartitionKey = new PartitionKey(seed[0].ProductId) });
+        while (feed.HasMoreResults)
+        {
+            if ((await feed.ReadNextAsync(cancellationToken)).Count > 0)
+            {
+                return 0;
+            }
+        }
+
+        // Upserting by fixed IDs keeps seeding idempotent if a previous attempt stopped partway
+        foreach (var review in seed)
+        {
+            await reviews.UpsertItemAsync(review, new PartitionKey(review.ProductId), cancellationToken: cancellationToken);
+        }
+
+        return seed.Count;
+    }
 }

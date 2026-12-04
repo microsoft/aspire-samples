@@ -3,6 +3,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 // Contoso Outfitters keeps each part of its business in a different database container, and each container
 // creates and seeds its own database on first start, without an ORM or a migration step:
 // the product catalog lives in PostgreSQL, customer accounts in MySQL, and orders in SQL Server.
+// Product reviews live in Azure Cosmos DB, which Aspire creates and the API seeds instead.
 
 // The PostgreSQL container is configured with an auto-generated password by default
 // and supports setting the default database name via an environment variable & running *.sql/*.sh init scripts.
@@ -53,6 +54,21 @@ var initScriptPath = Path.Join(Path.GetDirectoryName(typeof(Program).Assembly.Lo
 var ordersDb = sqlserver.AddDatabase("orders")
     .WithCreationScript(File.ReadAllText(initScriptPath));
 
+// Product reviews are JSON documents in Azure Cosmos DB, which runs locally in the Linux-based (vNext) emulator container.
+// Cosmos DB has no init scripts, so Aspire creates the database and container when the emulator is ready,
+// and the API seeds the sample reviews on its first start.
+var cosmos = builder.AddAzureCosmosDB("cosmos")
+    .RunAsEmulator(emulator => emulator
+        // Configure the container to store data in a volume so that it persists across instances.
+        .WithDataVolume()
+        .WithDataExplorer()
+        // Keep the container running between app host sessions.
+        .WithLifetime(ContainerLifetime.Persistent));
+
+// Store each product's reviews together by partitioning the container on the catalog's product ID.
+var reviews = cosmos.AddCosmosDatabase("feedback")
+    .AddContainer("reviews", "/productId");
+
 var api = builder.AddDotnetProject("apiservice", "../DatabaseContainers.ApiService/DatabaseContainers.ApiService.csproj")
     .WithReference(catalogDb)
     .WaitFor(catalogDb)
@@ -60,6 +76,8 @@ var api = builder.AddDotnetProject("apiservice", "../DatabaseContainers.ApiServi
     .WaitFor(customersDb)
     .WithReference(ordersDb)
     .WaitFor(ordersDb)
+    .WithReference(reviews)
+    .WaitFor(reviews)
     .WithHttpHealthCheck("/health")
     .WithUrls(context =>
     {
