@@ -44,7 +44,7 @@ builder.AddJavaScriptApp("angular", "AspireJavaScript.Angular", runScriptName: "
     .WithExternalHttpEndpoints()
     .WithUrlForEndpoint("http", url => url.DisplayText = "Angular tracking board")
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
-    .PublishAsDockerFile();
+    .PublishAsDockerFile(container => container.WithEntrypoint("/docker-entrypoint.sh"));
 
 builder.AddJavaScriptApp("react", "AspireJavaScript.React", runScriptName: "start")
     .WithNpm(installCommand: "ci")
@@ -55,7 +55,7 @@ builder.AddJavaScriptApp("react", "AspireJavaScript.React", runScriptName: "star
     .WithExternalHttpEndpoints()
     .WithUrlForEndpoint("http", url => url.DisplayText = "React tracking board")
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
-    .PublishAsDockerFile();
+    .PublishAsDockerFile(container => container.WithEntrypoint("/docker-entrypoint.sh"));
 
 builder.AddJavaScriptApp("vue", "AspireJavaScript.Vue")
     .WithRunScript("start")
@@ -66,7 +66,7 @@ builder.AddJavaScriptApp("vue", "AspireJavaScript.Vue")
     .WithExternalHttpEndpoints()
     .WithUrlForEndpoint("http", url => url.DisplayText = "Vue tracking board")
     .WithOtlpExporter(OtlpProtocol.HttpProtobuf)
-    .PublishAsDockerFile();
+    .PublishAsDockerFile(container => container.WithEntrypoint("/docker-entrypoint.sh"));
 
 var reactVite = builder.AddViteApp("reactvite", "AspireJavaScript.Vite")
     .WithNpm(installCommand: "ci")
