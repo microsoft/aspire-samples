@@ -1,3 +1,4 @@
+using Aspire.Hosting.ApplicationModel;
 using Azure.Provisioning.Storage;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -39,7 +40,8 @@ var functions = builder.AddAzureFunctionsProject<Projects.ImageGallery_Functions
 
 if (builder.ExecutionContext.IsRunMode)
 {
-    // The Functions project's launchSettings.json passes '--useHttps' to the local Azure Functions host.
+    // Some launchers do not forward launch profile arguments to the Functions host, so pass the
+    // HTTPS flag and the endpoint port explicitly alongside the certificate.
     // Azure Functions Core Tools can't auto-generate a certificate on the .NET build of the tools, so the
     // trusted ASP.NET Core developer certificate is exported to a password-protected PFX and handed to
     // 'func host start' via its --cert/--password options.
@@ -56,6 +58,9 @@ if (builder.ExecutionContext.IsRunMode)
         .WithHttpsDeveloperCertificate(functionsCertPassword)
         .WithHttpsCertificateConfiguration(context =>
         {
+            context.Arguments.Add("--port");
+            context.Arguments.Add(functions.Resource.GetEndpoint("https").Property(EndpointProperty.TargetPort));
+            context.Arguments.Add("--useHttps");
             context.Arguments.Add("--cert");
             context.Arguments.Add(context.PfxPath);
             context.Arguments.Add("--password");
