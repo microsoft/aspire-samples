@@ -13,7 +13,8 @@
 		"ghcr.io/devcontainers/features/python:1": {},
 		"ghcr.io/devcontainers/features/go:1": {},
 		"ghcr.io/devcontainers/features/dotnet:2": {
-			"version": "none",
+			// Adds the SDK that global.json pins next to the image's .NET 10 SDK and runtimes, which the net10.0 samples run on.
+			"version": "11.0",
 			"aspNetCoreRuntimeVersions": "10.0"
 		}
 	},
