@@ -18,6 +18,7 @@ builder.AddSqlServerDbContext<ClinicDbContext>("clinicdb");
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<AppointmentTelemetry>();
+builder.Services.AddSingleton<ClinicDatabaseStatus>();
 builder.Services.AddProblemDetails();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -37,8 +38,10 @@ builder.Services.AddOpenApi(options =>
             Version = "v1",
             Description = """
                 Book and manage clinic appointments. The SQL Server schema is owned by EF Core migrations that the
-                `migration` worker applies before this API starts. Errors are returned as
-                [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details.
+                `migration` worker applies before this API starts. While the database is being created or rebuilt (for
+                example by the Reset database command), these endpoints return `503 Service Unavailable` with a
+                `Retry-After` header. Errors are returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
+                details.
                 """
         };
         document.Tags = new HashSet<OpenApiTag>
@@ -108,12 +111,16 @@ if (app.Environment.IsDevelopment())
         app.MapPost("/dev/reset-database", async Task<IResult> (
                 [FromHeader(Name = "X-Reset-Key")] string? key,
                 ClinicDbContext db,
+                ClinicDatabaseStatus status,
                 ILogger<Program> logger) =>
             {
                 if (key is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(resetKey)))
                 {
                     return TypedResults.Unauthorized();
                 }
+
+                // Clinic routes return 503 from here until the migration worker has rebuilt and seeded the database
+                status.MarkRebuilding();
 
                 var databaseName = db.Database.GetDbConnection().Database;
                 await db.Database.EnsureDeletedAsync();

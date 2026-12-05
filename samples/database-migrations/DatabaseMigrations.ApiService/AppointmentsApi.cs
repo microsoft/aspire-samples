@@ -17,7 +17,27 @@ public static class AppointmentsApi
     {
         var logger = routes.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AppointmentsApi).FullName!);
 
-        routes.MapGet("/api/clinicians", async (ClinicDbContext db, TimeProvider clock) =>
+        // Every clinic route needs the migrated, seeded database. While the migration worker is creating or rebuilding it,
+        // answer 503 with Retry-After instead of failing (or retrying) against a missing schema. Each endpoint documents the
+        // 503 with ProducesProblem, after its own responses.
+        var clinic = routes.MapGroup("/api")
+            .AddEndpointFilter(async (context, next) =>
+            {
+                var services = context.HttpContext.RequestServices;
+                var status = services.GetRequiredService<ClinicDatabaseStatus>();
+                if (await status.IsReadyAsync(services.GetRequiredService<ClinicDbContext>(), context.HttpContext.RequestAborted))
+                {
+                    return await next(context);
+                }
+
+                context.HttpContext.Response.Headers.RetryAfter = "5";
+                return TypedResults.Problem(
+                    title: "Clinic database unavailable",
+                    detail: "The migration worker is creating or rebuilding the clinic database. Try again in a few seconds.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            });
+
+        clinic.MapGet("/clinicians", async (ClinicDbContext db, TimeProvider clock) =>
             {
                 var now = clock.GetUtcNow();
                 var clinicians = await db.Clinicians
@@ -35,9 +55,10 @@ public static class AppointmentsApi
             .WithTags("Clinicians")
             .WithName("ListClinicians")
             .WithSummary("List clinicians")
-            .WithDescription("Returns every clinician with their specialty and the number of upcoming scheduled appointments.");
+            .WithDescription("Returns every clinician with their specialty and the number of upcoming scheduled appointments.")
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
-        var appointments = routes.MapGroup("/api/appointments").WithTags("Appointments");
+        var appointments = clinic.MapGroup("/appointments").WithTags("Appointments");
 
         appointments.MapGet("/", async (
                 [Description("Only return appointments with this clinician.")] int? clinicianId,
@@ -69,7 +90,8 @@ public static class AppointmentsApi
             })
             .WithName("ListUpcomingAppointments")
             .WithSummary("List upcoming appointments")
-            .WithDescription($"Returns up to {MaxResults} upcoming appointments ordered by start time, optionally filtered by clinician and status.");
+            .WithDescription($"Returns up to {MaxResults} upcoming appointments ordered by start time, optionally filtered by clinician and status.")
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         appointments.MapGet("/{appointmentId:int}", async Task<Results<Ok<AppointmentDto>, ProblemHttpResult>> (
                 [Description("The appointment ID.")] int appointmentId,
@@ -88,7 +110,8 @@ public static class AppointmentsApi
             .WithName("GetAppointment")
             .WithSummary("Get an appointment")
             .WithDescription("Returns a single appointment with its clinician and patient.")
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         appointments.MapPost("/", async Task<Results<Created<AppointmentDto>, ValidationProblem, ProblemHttpResult>> (
                 BookAppointmentRequest request,
@@ -188,7 +211,8 @@ public static class AppointmentsApi
                 """)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         appointments.MapPost("/{appointmentId:int}/cancel", async Task<Results<Ok<AppointmentDto>, ProblemHttpResult>> (
                 [Description("The appointment ID.")] int appointmentId,
@@ -229,7 +253,8 @@ public static class AppointmentsApi
             .WithSummary("Cancel an appointment")
             .WithDescription("Cancels a scheduled appointment and frees the clinician's slot. Returns `409 Conflict` if the appointment isn't scheduled.")
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return routes;
     }
