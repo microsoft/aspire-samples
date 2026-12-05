@@ -34,6 +34,9 @@ const MOVES = {
   done: [{ to: 'in_progress', label: 'Reopen', icon: ArrowUturnLeftIcon }],
 };
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
+// Task ids start again at 1 when the API restarts. The API returns this header with the tasks and
+// rejects a change (412) whose value is from an earlier process, instead of changing a different task.
+const GENERATION_HEADER = 'Board-Generation';
 
 // No-op until telemetry.js registers a provider (run mode only).
 const tracer = trace.getTracer('taskboard-frontend');
@@ -55,19 +58,21 @@ function traced(name, attributes, action) {
   });
 }
 
-async function api(method, path, body) {
+async function api(method, path, { body, generation } = {}) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (generation) headers[GENERATION_HEADER] = generation;
   const response = await fetch(`/api${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (response.status === 204) return null;
-  const data = await response.json().catch(() => null);
+  const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     // FastAPI returns RFC 9457 problem details.
     throw new Error(data?.detail ?? `${method} ${path} failed (${response.status})`);
   }
-  return data;
+  return { data, generation: response.headers.get(GENERATION_HEADER) };
 }
 
 function parseDate(value) {
@@ -107,6 +112,8 @@ const label = (value) => value.replace('_', ' ');
 
 function App() {
   const [tasks, setTasks] = useState([]);
+  // The API process the displayed task ids came from; set together with `tasks`.
+  const [generation, setGeneration] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -119,7 +126,8 @@ function App() {
     try {
       const fresh = await api('GET', '/tasks');
       if (loadId === latestLoad.current) {
-        setTasks(fresh);
+        setTasks(fresh.data);
+        setGeneration(fresh.generation);
         setError('');
       }
     } catch (err) {
@@ -139,7 +147,8 @@ function App() {
 
   /**
    * Sends a change, then reloads the board rather than merging the response into the current list:
-   * a dashboard reseed may have replaced the board while the request was in flight.
+   * a dashboard reseed may have replaced the board while the request was in flight. It also reloads
+   * after an error, such as the 412 for task ids from before an API restart.
    */
   const change = async (send) => {
     try {
@@ -167,8 +176,10 @@ function App() {
 
   const createTask = async (draft) => {
     try {
-      const task = await change(() =>
-        traced('create task', { 'taskboard.task.priority': draft.priority }, () => api('POST', '/tasks', draft))
+      const { data: task } = await change(() =>
+        traced('create task', { 'taskboard.task.priority': draft.priority }, () =>
+          api('POST', '/tasks', { body: draft })
+        )
       );
       setStatus(`Added "${task.title}".`);
     } catch (err) {
@@ -179,11 +190,11 @@ function App() {
 
   const moveTask = (task, to) =>
     withBusy(task.id, async () => {
-      const updated = await change(() =>
+      const { data: updated } = await change(() =>
         traced(
           'move task',
           { 'taskboard.task.id': task.id, 'taskboard.transition.from': task.status, 'taskboard.transition.to': to },
-          () => api('PATCH', `/tasks/${task.id}`, { status: to })
+          () => api('PATCH', `/tasks/${task.id}`, { body: { status: to }, generation })
         )
       );
       setStatus(`Moved "${updated.title}" to ${label(to)}.`);
@@ -192,7 +203,9 @@ function App() {
   const deleteTask = (task) =>
     withBusy(task.id, async () => {
       await change(() =>
-        traced('delete task', { 'taskboard.task.id': task.id }, () => api('DELETE', `/tasks/${task.id}`))
+        traced('delete task', { 'taskboard.task.id': task.id }, () =>
+          api('DELETE', `/tasks/${task.id}`, { generation })
+        )
       );
       setStatus(`Deleted "${task.title}".`);
     });

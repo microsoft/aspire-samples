@@ -5,6 +5,7 @@ Data lives in process memory and is lost when the API restarts.
 
 import logging
 import random
+import secrets
 import threading
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
@@ -60,6 +61,9 @@ class TaskBoard:
         self._simulated: set[int] = set()  # Ids of tasks the traffic simulator created.
         self._next_id = 1
         self._lock = threading.Lock()
+        # Random per process, so clients can tell ids from before a restart apart. It doesn't change
+        # on a reseed: ids keep counting then, so an old id finds no task rather than a different one.
+        self.generation = secrets.token_hex(8)
 
     # --- Queries --------------------------------------------------------------
 

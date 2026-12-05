@@ -10,7 +10,7 @@ from telemetry import configure_opentelemetry, instrument_app
 # Configure providers before anything creates loggers or the app.
 configure_opentelemetry()
 
-from fastapi import FastAPI, Path, Query, Request, status
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -49,7 +49,9 @@ app = FastAPI(
         "columns. Served by FastAPI behind YARP at `/api`, orchestrated and observed with **Aspire**.\n\n"
         "Errors use [RFC 9457 problem details](https://www.rfc-editor.org/rfc/rfc9457) "
         "(`application/problem+json`). Data is kept in memory: it resets, and task ids start again at 1, "
-        "when the API restarts."
+        "when the API restarts. Task reads return a `Board-Generation` header that changes with every restart; "
+        "send it back on `PATCH` and `DELETE` so an id from before a restart gets `412 Precondition Failed` "
+        "instead of changing a different task."
     ),
     version="2.0.0",
     openapi_tags=[
@@ -112,6 +114,37 @@ BLOCKED_TO_DONE = {
     )
 }
 INVALID = {422: problem_response("The request failed validation.", ValidationProblemDetails)}
+
+# Task ids start again at 1 when the API restarts, so a client holding ids from an earlier process
+# could change a different task that reuses one. Reads say which process's ids they return, and
+# changes can say which ids they mean.
+GENERATION_HEADER = "Board-Generation"
+GENERATION_EXAMPLE = "3f9c2a7be41d8065"
+WITH_GENERATION = {
+    200: {
+        "headers": {
+            GENERATION_HEADER: {
+                "description": "Identifies this API process's task ids; it changes when the API restarts. "
+                f"Send it back as `{GENERATION_HEADER}` on `PATCH` and `DELETE`.",
+                "schema": {"type": "string", "example": GENERATION_EXAMPLE},
+            }
+        }
+    }
+}
+STALE_GENERATION = {
+    412: problem_response(
+        f"The `{GENERATION_HEADER}` header is from before an API restart, so the id may now belong to a "
+        "different task. Nothing changed; reload the board.",
+        example={
+            "type": "about:blank",
+            "title": "Precondition Failed",
+            "status": 412,
+            "detail": "The API restarted after you loaded the board, so task 7 may be a different task now. "
+            "Reload the board and try again.",
+            "instance": "/tasks/7",
+        },
+    )
+}
 
 
 # --- Problem details ---------------------------------------------------------
@@ -196,6 +229,27 @@ def health_check():
 TaskId = Annotated[int, Path(ge=1, description="Task id.", examples=[7])]
 
 
+def require_current_generation(
+    task_id: TaskId,
+    generation: Annotated[
+        Optional[str],
+        Header(
+            alias=GENERATION_HEADER,
+            description=f"The `{GENERATION_HEADER}` response header from the read that listed this task. "
+            "If the API has restarted since, the request fails with `412` and changes nothing. "
+            "Optional: without it the change isn't checked. The app always sends it.",
+        ),
+    ] = None,
+) -> None:
+    if generation and generation != board.generation:
+        raise HTTPException(
+            status.HTTP_412_PRECONDITION_FAILED,
+            f"The API restarted after you loaded the board, so task {task_id} may be a different task now. "
+            "Reload the board and try again.",
+            headers={GENERATION_HEADER: board.generation},
+        )
+
+
 @app.get(
     "/tasks",
     tags=["Tasks"],
@@ -203,9 +257,10 @@ TaskId = Annotated[int, Path(ge=1, description="Task id.", examples=[7])]
     description="Returns tasks in creation order. Filter by `status`, `priority`, and/or `assignee` "
     "(case-insensitive exact match) and page with `skip`/`limit`.",
     response_model=list[Task],
-    responses=INVALID,
+    responses={**WITH_GENERATION, **INVALID},
 )
 def list_tasks(
+    response: Response,
     status_filter: Annotated[Optional[Status], Query(alias="status", description="Only tasks in this column.")] = None,
     priority: Annotated[Optional[Priority], Query(description="Only tasks with this priority.")] = None,
     assignee: Annotated[
@@ -215,6 +270,7 @@ def list_tasks(
     skip: Annotated[int, Query(ge=0, description="Tasks to skip.")] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_TASKS, description="Page size.")] = MAX_TASKS,
 ):
+    response.headers[GENERATION_HEADER] = board.generation
     return board.list(status_filter, priority, assignee, skip, limit)
 
 
@@ -224,9 +280,10 @@ def list_tasks(
     summary="Get a task",
     description="Returns a single task by id.",
     response_model=Task,
-    responses={**NOT_FOUND, **INVALID},
+    responses={**WITH_GENERATION, **NOT_FOUND, **INVALID},
 )
-def get_task(task_id: TaskId):
+def get_task(task_id: TaskId, response: Response):
+    response.headers[GENERATION_HEADER] = board.generation
     return board.get(task_id)
 
 
@@ -250,9 +307,11 @@ def create_task(task: TaskCreate):
     summary="Update or move a task",
     description="Partially updates a task: only the supplied fields change. Changing `status` moves the task "
     "to another column and is recorded as a `taskboard.transition` span. Blocked tasks can't jump straight "
-    "to `done` (`409 Conflict`).",
+    f"to `done` (`409 Conflict`). Send `{GENERATION_HEADER}` so an id from before an API restart gets `412` "
+    "instead of changing a different task.",
     response_model=Task,
-    responses={**NOT_FOUND, **BLOCKED_TO_DONE, **INVALID},
+    responses={**NOT_FOUND, **BLOCKED_TO_DONE, **STALE_GENERATION, **INVALID},
+    dependencies=[Depends(require_current_generation)],
 )
 def update_task(task_id: TaskId, changes: TaskUpdate):
     return board.update(task_id, changes)
@@ -262,9 +321,11 @@ def update_task(task_id: TaskId, changes: TaskUpdate):
     "/tasks/{task_id}",
     tags=["Tasks"],
     summary="Delete a task",
-    description="Permanently removes a task from the board.",
+    description=f"Permanently removes a task from the board. Send `{GENERATION_HEADER}` so an id from before "
+    "an API restart gets `412` instead of deleting a different task.",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**NOT_FOUND, **INVALID},
+    responses={**NOT_FOUND, **STALE_GENERATION, **INVALID},
+    dependencies=[Depends(require_current_generation)],
 )
 def delete_task(task_id: TaskId):
     board.delete(task_id)

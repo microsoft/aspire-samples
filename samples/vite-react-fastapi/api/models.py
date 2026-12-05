@@ -122,7 +122,10 @@ class Task(BaseModel):
         }
     )
 
-    id: int = Field(description="Task id. Not reused while the API runs; numbering starts again at 1 after a restart.")
+    id: int = Field(
+        description="Task id. Not reused while the API runs; numbering starts again at 1 after a restart "
+        "(the `Board-Generation` header tells the two apart)."
+    )
     title: str
     assignee: Optional[str] = None
     priority: Priority
