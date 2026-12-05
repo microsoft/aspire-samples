@@ -81,7 +81,7 @@ public static class CatalogApi
         group.MapGet("items/{catalogItemId:int}/image", async Task<Results<PhysicalFileHttpResult, ProblemHttpResult>> (
                 [Description("The ID of the catalog item.")] int catalogItemId,
                 CatalogDbContext catalogDbContext,
-                IHostEnvironment environment) =>
+                IWebHostEnvironment environment) =>
             {
                 var item = await catalogDbContext.CatalogItems.FindAsync(catalogItemId);
 
@@ -90,7 +90,8 @@ public static class CatalogApi
                     return ItemNotFound(catalogItemId);
                 }
 
-                var path = Path.Combine(environment.ContentRootPath, "Images", item.PictureFileName);
+                // The Web SDK publishes wwwroot by default, so the images ship with this file-based app without project file settings
+                var path = Path.Combine(environment.WebRootPath, "Images", item.PictureFileName);
 
                 if (!File.Exists(path))
                 {
@@ -164,9 +165,19 @@ public static class CatalogApi
 
     private static Dictionary<string, string[]>? ValidatePaging(int? before, int? after, int pageSize)
     {
-        if (before is > 0 && after is > 0)
+        if (before is not null && after is not null)
         {
             return new() { [nameof(before)] = [$"Only one of '{nameof(before)}' or '{nameof(after)}' can be specified, not both."] };
+        }
+
+        if (before is < 1)
+        {
+            return new() { [nameof(before)] = [$"'{nameof(before)}' must be a positive item ID."] };
+        }
+
+        if (after is < 1)
+        {
+            return new() { [nameof(after)] = [$"'{nameof(after)}' must be a positive item ID."] };
         }
 
         if (pageSize is < 1 or > MaxPageSize)

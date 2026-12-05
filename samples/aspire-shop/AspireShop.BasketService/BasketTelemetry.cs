@@ -15,7 +15,7 @@ public sealed class BasketTelemetry
 
     private readonly Counter<long> _itemsAdded;
     private readonly Counter<long> _itemsRemoved;
-    private readonly UpDownCounter<long> _activeBaskets;
+    private readonly UpDownCounter<long> _openBasketsNetChange;
     private readonly Counter<long> _checkouts;
     private readonly Histogram<double> _orderValue;
 
@@ -33,10 +33,10 @@ public sealed class BasketTelemetry
             unit: "{item}",
             description: "Units removed from baskets.");
 
-        _activeBaskets = meter.CreateUpDownCounter<long>(
-            "aspireshop.basket.active",
+        _openBasketsNetChange = meter.CreateUpDownCounter<long>(
+            "aspireshop.basket.open.net_change",
             unit: "{basket}",
-            description: "Baskets created by this process that haven't been checked out or deleted yet.");
+            description: "Net change in open baskets since this process started: baskets created minus baskets checked out or deleted. Baskets already in Redis at startup aren't counted, so it can go below zero after a restart.");
 
         _checkouts = meter.CreateCounter<long>(
             "aspireshop.basket.checkouts",
@@ -54,7 +54,7 @@ public sealed class BasketTelemetry
     {
         if (created)
         {
-            _activeBaskets.Add(1);
+            _openBasketsNetChange.Add(1);
         }
 
         if (itemsAdded > 0)
@@ -68,11 +68,11 @@ public sealed class BasketTelemetry
         }
     }
 
-    public void BasketDeleted() => _activeBaskets.Add(-1);
+    public void BasketDeleted() => _openBasketsNetChange.Add(-1);
 
     public void CheckoutCompleted(decimal orderTotal)
     {
-        _activeBaskets.Add(-1);
+        _openBasketsNetChange.Add(-1);
         _checkouts.Add(1, Outcome("completed"));
         _orderValue.Record((double)orderTotal);
     }
@@ -81,7 +81,7 @@ public sealed class BasketTelemetry
     {
         if (basketRemoved)
         {
-            _activeBaskets.Add(-1);
+            _openBasketsNetChange.Add(-1);
         }
 
         _checkouts.Add(1, Outcome(outcome));

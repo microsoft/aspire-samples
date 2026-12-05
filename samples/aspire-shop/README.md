@@ -79,7 +79,7 @@ Keycloak sign-in is adapted from Alistair Matthews' [#1738](https://github.com/m
 | `GET` | `/api/v1/catalog/items/{catalogItemId}` | A single catalog item, including its brand and type |
 | `GET` | `/api/v1/catalog/items/{catalogItemId}/image` | The product image as a PNG |
 
-Invalid paging (for example, both `before` and `after`) returns a `400` validation problem, and an unknown item returns a `404` problem. `AspireShop.CatalogService/CatalogService.http` has a request for each case.
+Invalid paging (`before` and `after` together, a cursor below 1, or a `pageSize` outside 1 to 50) returns a `400` validation problem, and an unknown item returns a `404` problem. `AspireShop.CatalogService/CatalogService.http` has a request for each case.
 
 ### Traces
 
@@ -103,7 +103,7 @@ Invalid paging (for example, both `before` and `after`) returns a `400` validati
 | `AspireShop.Catalog` | `aspireshop.catalog.page.items` | Histogram of items per page |
 | `AspireShop.Catalog` | `aspireshop.catalog.item.lookups` | Single-item lookups, by whether the item was found |
 | `AspireShop.Basket` | `aspireshop.basket.items.added` / `aspireshop.basket.items.removed` | Units added to and removed from baskets |
-| `AspireShop.Basket` | `aspireshop.basket.active` | Up-down counter of baskets created by the service that haven't been checked out or deleted |
+| `AspireShop.Basket` | `aspireshop.basket.open.net_change` | Up-down counter of the net change in open baskets since the service started (created minus checked out or deleted). Baskets kept in Redis across a restart aren't counted, so it can go below zero |
 | `AspireShop.Basket` | `aspireshop.basket.checkouts` | Checkout attempts, by outcome (`completed`, `empty`, `not_found`) |
 | `AspireShop.Basket` | `aspireshop.basket.order.value` | Histogram of order totals, in USD |
 | `AspireShop.Frontend` | `aspireshop.frontend.catalog.page_views` | Catalog pages requested by the storefront, by page direction |

@@ -24,5 +24,13 @@ Accept: application/problem+json
 GET {{CatalogService_HostAddress}}/api/v1/catalog/items/type/all?before=1&after=9
 Accept: application/problem+json
 
+### 400 for a cursor below 1
+GET {{CatalogService_HostAddress}}/api/v1/catalog/items/type/all?after=0
+Accept: application/problem+json
+
+### 400 for a page size outside 1 to 50
+GET {{CatalogService_HostAddress}}/api/v1/catalog/items/type/all?pageSize=51
+Accept: application/problem+json
+
 ### OpenAPI document
 GET {{CatalogService_HostAddress}}/openapi/v1.json

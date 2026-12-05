@@ -35,11 +35,16 @@ public class BasketServiceClient(Basket.BasketClient client, FrontendTelemetry t
         var (basket, _) = await GetBasketAsync(buyerId);
         basket ??= new CustomerBasket(buyerId);
 
-        // Capture the current catalog price so the Basket service can total the order at checkout
+        // Capture the catalog price when the product is first added, so the Basket service can total the order at checkout.
+        // More units of the same product keep that price; only lines saved by earlier versions of the sample have none.
         if (basket.Items.FirstOrDefault(i => i.ProductId == catalogItem.Id) is { } item)
         {
             item.Quantity = Math.Min(item.Quantity + 1, BasketItem.MaxQuantity);
-            item.UnitPrice = catalogItem.Price;
+
+            if (item.UnitPrice <= 0)
+            {
+                item.UnitPrice = catalogItem.Price;
+            }
         }
         else
         {
