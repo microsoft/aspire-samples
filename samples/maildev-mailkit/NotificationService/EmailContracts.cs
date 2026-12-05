@@ -40,12 +40,12 @@ public sealed class OrderConfirmationRequest : IValidatableObject
     [Required, MinLength(1), MaxLength(50)]
     public required IReadOnlyList<OrderLine> Items { get; init; }
 
-    [Description("Shipping charged for the order, in USD.")]
-    [Range(0, 1000)]
+    [Description("Shipping charged for the order, in USD, with at most two decimal places.")]
+    [Range(0, 1000), WholeCents]
     public decimal ShippingCost { get; init; }
 
-    [Description("Sales tax charged for the order, in USD.")]
-    [Range(0, 10000)]
+    [Description("Sales tax charged for the order, in USD, with at most two decimal places.")]
+    [Range(0, 10000), WholeCents]
     public decimal Tax { get; init; }
 
     [Description("Where the order ships.")]
@@ -77,9 +77,18 @@ public sealed class OrderLine
     [Range(1, 99)]
     public int Quantity { get; init; }
 
-    [Description("Unit price in USD.")]
-    [Range(0.01, 100000)]
+    [Description("Unit price in USD, with at most two decimal places.")]
+    [Range(0.01, 100000), WholeCents]
     public decimal UnitPrice { get; init; }
+}
+
+/// <summary>
+/// Rejects USD amounts with fractions of a cent, so each line on the receipt, rounded to cents, adds up to the totals.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class WholeCentsAttribute() : ValidationAttribute("The field {0} must have at most two decimal places.")
+{
+    public override bool IsValid(object? value) => value is not decimal amount || amount == decimal.Round(amount, 2);
 }
 
 [Description("A postal address.")]

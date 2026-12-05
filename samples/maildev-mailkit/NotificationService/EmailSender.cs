@@ -14,10 +14,25 @@ public sealed record RenderedEmail(
     string Text,
     string? OrderNumber = null);
 
-/// <summary>Thrown when the SMTP server can't be reached or rejects a message.</summary>
-public sealed class EmailDeliveryException(string errorType, Exception innerException)
-    : Exception("The mail server did not accept the message.", innerException)
+/// <summary>What a failed send means for the caller, which decides whether retrying is safe.</summary>
+public enum EmailDeliveryFailure
 {
+    /// <summary>The message wasn't sent: the server was unreachable or temporarily refused it (SMTP 4xx).</summary>
+    NotSent,
+
+    /// <summary>The server permanently rejected the message (SMTP 5xx).</summary>
+    Rejected,
+
+    /// <summary>The connection failed mid-send, so the server may have accepted the message.</summary>
+    Unknown
+}
+
+/// <summary>Thrown when an email couldn't be handed to the SMTP server.</summary>
+public sealed class EmailDeliveryException(EmailDeliveryFailure failure, string errorType, Exception innerException)
+    : Exception($"Email delivery failed ({failure}).", innerException)
+{
+    public EmailDeliveryFailure Failure { get; } = failure;
+
     public string ErrorType { get; } = errorType;
 }
 
@@ -61,9 +76,11 @@ public sealed class EmailSender(
 
         telemetry.SendStarted();
         var start = timeProvider.GetTimestamp();
+        var sending = false;
         try
         {
             var client = await mailKit.GetSmtpClientAsync(cancellationToken);
+            sending = true;
             var response = await client.SendAsync(message, cancellationToken);
             var elapsed = timeProvider.GetElapsedTime(start);
 
@@ -86,7 +103,17 @@ public sealed class EmailSender(
                 activity?.SetTag("smtp.status_code", (int)smtp.StatusCode);
             }
             logger.EmailSendFailed(template, recipient, errorType);
-            throw new EmailDeliveryException(errorType, exception);
+
+            // Connecting and authenticating happen before the message leaves, and an SMTP error reply means the
+            // server refused it. Any other failure while sending can happen after the server accepted the message.
+            var failure = exception switch
+            {
+                _ when !sending => EmailDeliveryFailure.NotSent,
+                SmtpCommandException command when (int)command.StatusCode < 500 => EmailDeliveryFailure.NotSent,
+                SmtpCommandException => EmailDeliveryFailure.Rejected,
+                _ => EmailDeliveryFailure.Unknown
+            };
+            throw new EmailDeliveryException(failure, errorType, exception);
         }
         finally
         {

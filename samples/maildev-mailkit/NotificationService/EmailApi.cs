@@ -11,6 +11,8 @@ public static class EmailApi
         var group = routes.MapGroup("/api/emails")
             .WithTags("Emails")
             .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status502BadGateway)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("order-confirmations", (OrderConfirmationRequest request, EmailSender sender, CancellationToken cancellationToken) =>
@@ -140,10 +142,21 @@ public static class EmailApi
         }
         catch (EmailDeliveryException exception)
         {
+            // The status code tells the caller whether a retry is safe.
+            var (status, title, detail) = exception.Failure switch
+            {
+                EmailDeliveryFailure.Rejected => (StatusCodes.Status422UnprocessableEntity, "Message rejected",
+                    "The SMTP server permanently rejected the message. Retrying it unchanged won't help."),
+                EmailDeliveryFailure.Unknown => (StatusCodes.Status502BadGateway, "Delivery outcome unknown",
+                    "The SMTP connection failed while sending, so the message may have been delivered. Retrying could send a duplicate."),
+                _ => (StatusCodes.Status503ServiceUnavailable, "Mail server unavailable",
+                    "The message wasn't sent. Retry later.")
+            };
+
             return TypedResults.Problem(
-                title: "Mail server unavailable",
-                detail: "The SMTP server did not accept the message. Retry later.",
-                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: title,
+                detail: detail,
+                statusCode: status,
                 extensions: new Dictionary<string, object?> { ["errorType"] = exception.ErrorType });
         }
     }

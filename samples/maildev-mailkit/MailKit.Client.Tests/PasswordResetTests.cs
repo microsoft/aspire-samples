@@ -15,9 +15,11 @@ namespace MailKit.Client.Tests;
 public sealed class PasswordResetTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LogsIssuedOnlyAfterSmtpAcceptance(bool accept)
+    [InlineData("250 Message accepted", HttpStatusCode.Accepted)]
+    [InlineData("451 Try again later", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("554 Message rejected", HttpStatusCode.UnprocessableEntity)]
+    [InlineData(null, HttpStatusCode.BadGateway)] // The connection drops before the final reply.
+    public async Task LogsIssuedOnlyAfterSmtpAcceptance(string? smtpReply, HttpStatusCode expected)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -26,7 +28,7 @@ public sealed class PasswordResetTests
         smtp.Start();
         var messageReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var smtpTask = ServeSmtpAsync(smtp, accept, messageReceived, reply, cancellationToken);
+        var smtpTask = ServeSmtpAsync(smtp, smtpReply, messageReceived, reply, cancellationToken);
         var logs = new CapturedLogs();
         await using var app = CreateApp((IPEndPoint)smtp.LocalEndpoint, logs);
         await app.StartAsync(cancellationToken);
@@ -46,8 +48,8 @@ public sealed class PasswordResetTests
         using var response = await sending;
         await smtpTask;
         Assert.False(issuedBeforeAcceptance);
-        Assert.Equal(accept ? HttpStatusCode.Accepted : HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        if (accept)
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.Accepted)
         {
             var issued = Assert.Single(logs.Entries, entry => entry.Id == 1002);
             Assert.Contains("m***@example.com", issued.Message);
@@ -59,6 +61,30 @@ public sealed class PasswordResetTests
             Assert.Contains(logs.Entries, entry => entry.Id == 1001);
             Assert.DoesNotContain(logs.Entries, entry => entry.Id == 1002);
         }
+    }
+
+    [Fact]
+    public async Task UnreachableServerReturnsServiceUnavailable()
+    {
+        // Nothing listens on a stopped listener's port, so the connection is refused before anything is sent.
+        var smtp = new TcpListener(IPAddress.Loopback, 0);
+        smtp.Start();
+        var endpoint = (IPEndPoint)smtp.LocalEndpoint;
+        smtp.Stop();
+        var logs = new CapturedLogs();
+        await using var app = CreateApp(endpoint, logs);
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        using var client = CreateClient(app);
+
+        using var response = await client.PostAsJsonAsync("/api/emails/password-resets", new
+        {
+            email = "maya.chen@example.com",
+            customerName = "Maya Chen",
+            expiresInMinutes = 30
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain(logs.Entries, entry => entry.Id == 1002);
     }
 
     [Fact]
@@ -105,8 +131,8 @@ public sealed class PasswordResetTests
         return new HttpClient { BaseAddress = new Uri(address) };
     }
 
-    private static async Task ServeSmtpAsync(TcpListener listener, bool accept,
-        TaskCompletionSource messageReceived, TaskCompletionSource reply, CancellationToken cancellationToken)
+    private static async Task ServeSmtpAsync(TcpListener listener, string? reply,
+        TaskCompletionSource messageReceived, TaskCompletionSource replyAllowed, CancellationToken cancellationToken)
     {
         using var connection = await listener.AcceptTcpClientAsync(cancellationToken);
         await using var stream = connection.GetStream();
@@ -120,8 +146,11 @@ public sealed class PasswordResetTests
                 await writer.WriteLineAsync("354 Send message");
                 while (await reader.ReadLineAsync(cancellationToken) is { } line && line != ".") { }
                 messageReceived.SetResult();
-                await reply.Task.WaitAsync(cancellationToken);
-                await writer.WriteLineAsync(accept ? "250 Message accepted" : "554 Message rejected");
+                await replyAllowed.Task.WaitAsync(cancellationToken);
+                if (reply is not null)
+                {
+                    await writer.WriteLineAsync(reply);
+                }
                 return;
             }
 

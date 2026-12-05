@@ -83,7 +83,7 @@ The AppHost model retains parameter and endpoint references instead of embedding
 
 ## Run the sample
 
-Prerequisites are the .NET 11 SDK (for multi-file file-based apps), the .NET 10 runtime (the apps still target `net10.0`), Node.js 24 or a supported Node.js 20/22 release, Docker, and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
+Prerequisites are the .NET 11 SDK (for multi-file file-based apps); the .NET 10 SDK, or the .NET 10 runtime plus the ASP.NET Core 10 runtime (the apps still target `net10.0`); Node.js 24 or a supported Node.js 20/22 release; Docker; and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
 
 ```powershell
 aspire restore
@@ -107,7 +107,13 @@ In the Aspire dashboard, run **Send sample emails** on the **notifications** res
 | `GET` | `/api/emails/templates/{template}/preview` | Renders a template with sample data, without sending it |
 | `POST` | `/dev/sample-emails` | Development only: sends six emails across every template (used by the dashboard command) |
 
-Successful sends return `202 Accepted` with a receipt that holds the `Message-ID` and the masked recipient (for example `m***@example.com`). Invalid requests return `400` `ProblemDetails`: validation failures list each field under `errors`, and bodies that can't be read (a missing required property or an unknown `carrier`) are rejected before validation. An unknown template preview returns `404`, and an unreachable SMTP server returns `503`. `NotificationService/NotificationService.http` has a request for each case.
+Successful sends return `202 Accepted` with a receipt that holds the `Message-ID` and the masked recipient (for example `m***@example.com`). Invalid requests return `400` `ProblemDetails`: validation failures list each field under `errors` (prices, shipping, and tax can't include fractions of a cent), and bodies that can't be read (a missing required property or an unknown `carrier`) are rejected before validation. An unknown template preview returns `404`. `NotificationService/NotificationService.http` has a request for each of these cases.
+
+When an email can't be sent, the status code tells the caller whether a retry is safe:
+
+- `503` means the message wasn't sent, because the SMTP server was unreachable or temporarily refused it. Retry later.
+- `422` means the SMTP server permanently rejected the message. Retrying it unchanged won't help.
+- `502` means the connection failed while sending, so the server may already have accepted the message. Retrying could send a duplicate.
 
 ```http
 POST /api/emails/shipping-notifications
