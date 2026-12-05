@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Security;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using VolumeMount.Data;
 
 namespace VolumeMount.BlazorWeb.Inspections;
 
 /// <summary>Generates realistic facility-maintenance inspections with nameplate captures and reading logs.</summary>
-public sealed class SampleData(InspectionService inspections, TimeProvider timeProvider, ILogger<SampleData> logger)
+public sealed class SampleData(InspectionService inspections, InspectionDbContext db, TimeProvider timeProvider, ILogger<SampleData> logger)
 {
     private sealed record Asset(string Tag, string Name, string Manufacturer, string Model, string Rating, string Reading, string Unit, double Nominal, string Site);
 
@@ -49,6 +50,12 @@ public sealed class SampleData(InspectionService inspections, TimeProvider timeP
 
     public async Task<SeedResult> SeedAsync(CancellationToken cancellationToken = default)
     {
+        // Each sample asset gets one inspection, and assets that already have one are skipped. That makes the seed safe
+        // to retry: if a request fails partway or its response is lost, running it again only adds what's missing.
+        var tags = s_assets.Select(a => a.Tag).ToList();
+        var inspected = await db.Inspections.Where(i => tags.Contains(i.AssetTag)).Select(i => i.AssetTag).Distinct().ToListAsync(cancellationToken);
+        var existing = await db.Inspections.CountAsync(cancellationToken);
+
         var random = Random.Shared;
         var now = timeProvider.GetUtcNow();
         var created = 0;
@@ -56,6 +63,7 @@ public sealed class SampleData(InspectionService inspections, TimeProvider timeP
 
         // Oldest first so the newest inspections get the highest references
         var visits = s_assets
+            .Where(asset => !inspected.Contains(asset.Tag))
             .Select(asset => (Asset: asset, At: now.AddMinutes(-random.Next(20, 7 * 24 * 60))))
             .OrderBy(v => v.At);
 
@@ -84,9 +92,8 @@ public sealed class SampleData(InspectionService inspections, TimeProvider timeP
             uploaded += detail.Attachments.Count;
         }
 
-        var total = (await inspections.GetStorageStatusAsync(cancellationToken)).InspectionCount;
         logger.SampleDataSeeded(created, uploaded);
-        return new SeedResult(created, uploaded, total);
+        return new SeedResult(created, uploaded, existing + created);
     }
 
     private static AttachmentUpload Text(string fileName, string contentType, string content)

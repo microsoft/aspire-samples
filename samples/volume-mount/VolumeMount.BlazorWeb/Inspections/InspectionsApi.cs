@@ -88,7 +88,8 @@ public static class InspectionsApi
                 // Uploaded files are untrusted: never let the browser sniff or run scripts in them (e.g. SVG)
                 httpContext.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
                 httpContext.Response.Headers.XContentTypeOptions = "nosniff";
-                httpContext.Response.Headers.CacheControl = "private, max-age=86400, immutable";
+                // Don't cache: after a restart or a volume reset, what the browser shows must come from Blob Storage
+                httpContext.Response.Headers.CacheControl = "no-store";
                 httpContext.Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("inline") { FileNameStar = file.Attachment.FileName }.ToString();
                 return TypedResults.Stream(file.Content, file.Attachment.ContentType);
             })
@@ -121,7 +122,7 @@ public static class InspectionsApi
                 .WithTags("Development")
                 .WithName("SeedSampleData")
                 .WithSummary("Seed sample data")
-                .WithDescription("Development only. Records one inspection for each of 10 facility assets across the past week, each with a nameplate capture and a CSV reading log.");
+                .WithDescription("Development only. Records one inspection for each of 10 facility assets across the past week, each with a nameplate capture and a CSV reading log. Assets that already have an inspection are skipped, so it's safe to run again or retry after an error.");
         }
     }
 

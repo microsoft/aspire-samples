@@ -27,4 +27,10 @@ internal static partial class Log
 
     [LoggerMessage(EventId = 8, Level = LogLevel.Warning, Message = "Rejected inspection for {AssetTag}: {Reason}")]
     public static partial void InspectionRejected(this ILogger logger, string assetTag, string reason);
+
+    [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Saving the inspection for {AssetTag} reported an error, but SQL Server has its attachment rows; kept {BlobCount} blobs")]
+    public static partial void AttachmentsKeptForSavedInspection(this ILogger logger, string assetTag, int blobCount);
+
+    [LoggerMessage(EventId = 10, Level = LogLevel.Warning, Message = "Couldn't confirm whether the inspection for {AssetTag} was saved; kept {BlobCount} blobs")]
+    public static partial void AttachmentsKeptForUnconfirmedSave(this ILogger logger, Exception exception, string assetTag, int blobCount);
 }

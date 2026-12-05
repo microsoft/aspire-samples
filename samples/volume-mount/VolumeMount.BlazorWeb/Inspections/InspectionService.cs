@@ -44,7 +44,8 @@ public sealed class InspectionService(
             CreatedAt = now
         };
 
-        // Upload blobs first so a SQL row never points at a missing file; undo the uploads if the insert fails
+        // Upload blobs first so a SQL row never points at a missing file; undo the uploads if the insert didn't commit
+        var saveAttempted = false;
         try
         {
             foreach (var file in files)
@@ -53,13 +54,17 @@ public sealed class InspectionService(
             }
 
             db.Inspections.Add(inspection);
+            saveAttempted = true;
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex)
         {
             activity?.AddException(ex);
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            await DeleteBlobsAsync(inspection.Attachments);
+            if (!saveAttempted || await IsUnreferencedAsync(inspection))
+            {
+                await DeleteBlobsAsync(inspection.Attachments);
+            }
             throw;
         }
 
@@ -205,6 +210,36 @@ public sealed class InspectionService(
             BlobName = blobName,
             UploadedAt = timeProvider.GetUtcNow()
         };
+    }
+
+    /// <summary>
+    /// A save can commit and still throw, for example when the connection drops before SQL Server acknowledges the commit.
+    /// The blob names are generated before the insert, so a fresh query for them shows whether the attachment rows were saved.
+    /// If that can't be confirmed, keep the blobs: an orphaned blob is better than an inspection whose files are gone.
+    /// </summary>
+    private async Task<bool> IsUnreferencedAsync(Inspection inspection)
+    {
+        if (inspection.Attachments.Count == 0)
+        {
+            return true;
+        }
+
+        var blobNames = inspection.Attachments.Select(a => a.BlobName).ToList();
+        try
+        {
+            if (!await db.Attachments.AnyAsync(a => blobNames.Contains(a.BlobName)))
+            {
+                return true;
+            }
+
+            logger.AttachmentsKeptForSavedInspection(inspection.AssetTag, blobNames.Count);
+        }
+        catch (Exception ex)
+        {
+            logger.AttachmentsKeptForUnconfirmedSave(ex, inspection.AssetTag, blobNames.Count);
+        }
+
+        return false;
     }
 
     private async Task DeleteBlobsAsync(IEnumerable<InspectionAttachment> uploaded)
