@@ -6,7 +6,9 @@ import os
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http.models import Distance, VectorParams
 
-COLLECTION_NAME = "documents"
+# Versioned: bump the suffix whenever the stored payload changes, so the API never reads points that an older
+# version of the sample wrote (for example to a persisted Qdrant volume). Re-index after upgrading.
+COLLECTION_NAME = "documents_v2"
 # Matches text-embedding-3-small (the default embeddings model).
 EMBEDDING_DIMENSION = int(os.getenv("EMBEDDING_DIMENSION", "1536"))
 

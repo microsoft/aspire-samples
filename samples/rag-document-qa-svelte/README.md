@@ -2,7 +2,7 @@
 
 **A retrieval-augmented generation (RAG) app built with Svelte, FastAPI, Qdrant, and OpenAI, orchestrated and observed end to end with Aspire.**
 
-*Contoso Handbook Q&A* answers employee questions from the company's policy documents: time off, hybrid work, travel and expenses, IT security, and onboarding. The API splits each document into section-sized chunks, embeds them into Qdrant, retrieves the closest passages for a question, and asks the model to answer only from those passages with numbered citations. The whole path is traced with OpenTelemetry: browser → FastAPI → embeddings → vector search → chat completion. The Aspire dashboard's GenAI visualizer shows the exact prompt, the retrieved sources, and the grounded answer.
+*Contoso Handbook Q&A* answers employee questions from the company's policy documents: time off, hybrid work, travel and expenses, IT security, and onboarding. The API splits each document into section-sized chunks, embeds them into Qdrant, retrieves the closest passages for a question, and asks the model to answer only from those passages with numbered citations. The whole path is traced with OpenTelemetry: browser → FastAPI → embeddings → vector search → chat completion. The Aspire dashboard's GenAI visualizer shows the exact prompt, the retrieved sources, and the cited answer.
 
 ![Aspire dashboard GenAI visualizer for the chat gpt-4.1-mini span of the question "How much parental leave do I get?", showing the numbered handbook sources sent as context, the question, and the answer with [1] and [3] citations, plus the duration and 510 tokens (light theme)](./images/rag-document-qa-svelte-genai-light.png#gh-light-mode-only)
 ![Aspire dashboard GenAI visualizer for the chat gpt-4.1-mini span of the question "How much parental leave do I get?", showing the numbered handbook sources sent as context, the question, and the answer with [1] and [3] citations, plus the duration and 510 tokens (dark theme)](./images/rag-document-qa-svelte-genai-dark.png#gh-dark-mode-only)
@@ -30,6 +30,8 @@ When you run the app for the first time, Aspire prompts you for your OpenAI API 
 2. Open **Handbook Q&A** and ask a question, for example *"How much parental leave do I get?"*, *"What is the hotel limit for a trip to London?"*, or *"Can I paste customer data into an AI tool?"*.
 
 You can also upload your own UTF-8 `.txt` policy. Use `## Section` headings so citations point at the right section. Uploading a file with the same name replaces it. The names of the bundled sample documents are reserved, so uploads can't replace them.
+
+The API stores chunks in the `documents_v2` Qdrant collection. The AppHost's `qdrant` container has no data volume, so each run starts with an empty index. If you persist Qdrant data, re-index after you upgrade the sample: the collection's version suffix changes whenever the stored chunk format does, so the API ignores collections that older versions wrote.
 
 ### Using an OpenAI-compatible endpoint
 
@@ -119,7 +121,7 @@ In the browser, `frontend/src/telemetry.js` registers the document-load and fetc
 
 Key features:
 
-- **RAG pattern**: section-aware chunking → batched embeddings → Qdrant cosine search → a grounded chat completion that cites numbered sources. The UI marks which retrieved chunks the answer actually cited.
+- **RAG pattern**: section-aware chunking → batched embeddings → Qdrant cosine search → a chat completion that answers only from the retrieved sources and cites them by number. The UI marks which retrieved chunks the answer actually cited.
 - **OpenAI resource + two models**: `addOpenAI(...).addModel(...)` for chat and embeddings, with a secret API key parameter.
 - **GenAI observability**: [GenAI semantic-convention](https://opentelemetry.io/docs/specs/semconv/gen-ai/) spans and metrics for chat and embeddings via `opentelemetry-instrumentation-openai-v2`, plus custom `Contoso.DocumentQA` spans and metrics.
 - **End-to-end browser tracing**: one trace from the Svelte click to the model call.
@@ -139,7 +141,7 @@ Key features:
   ```text
   ask question                          (frontend, browser)
   └─ HTTP POST                          (frontend, fetch)
-     └─ POST /api/ask                   (api; rag.answer.grounded, rag.citation.count)
+     └─ POST /api/ask                   (api; rag.answer.has_citation, rag.citation.count)
         ├─ rag.retrieve                 (top_k, chunk ids, scores; one rag.retrieval.hit event per chunk)
         │  ├─ embeddings text-embedding-3-small
         │  └─ HTTP POST                 (Qdrant query)
@@ -154,7 +156,7 @@ Key features:
 - **GenAI visualizer**: select the **GenAI details** (sparkle) button on a `chat` span to see the system instructions, the numbered sources sent to the model, the question, the cited answer, and token usage. The `embeddings` spans show the embedding model and input token counts.
 - **Metrics** (`api`):
   - `gen_ai.client.token.usage` and `gen_ai.client.operation.duration`: input/output tokens and latency per chat and embeddings call.
-  - `document_qa.questions.answered` (by `rag.answer.grounded`): questions answered, and whether the answer cited a source.
+  - `document_qa.questions.answered` (by `rag.answer.has_citation`): questions answered, and whether the answer cites at least one retrieved source. This checks for a `[n]` marker, not whether the source supports the claim.
   - `document_qa.retrieval.duration` and `document_qa.retrieval.top_score`: retrieval latency and best similarity score per question.
   - `document_qa.documents.indexed` (by `rag.index.source`) and `document_qa.index.chunks`: indexing volume and the current size of the index.
   - `http.server.request.duration`: API latency by route.
@@ -162,7 +164,7 @@ Key features:
   ![Aspire dashboard metrics page charting gen_ai.client.token.usage for the api resource over five minutes of questions, with P50 and P90 token percentiles and exemplars for each chat call (light theme)](./images/rag-document-qa-svelte-metrics-light.png#gh-light-mode-only)
   ![Aspire dashboard metrics page charting gen_ai.client.token.usage for the api resource over five minutes of questions, with P50 and P90 token percentiles and exemplars for each chat call (dark theme)](./images/rag-document-qa-svelte-metrics-dark.png#gh-dark-mode-only)
 
-- **Structured logs**: each log is correlated to its trace. Answer logs carry `rag.retrieval.top_k`, `rag.retrieval.top_score`, `rag.citation.chunk_ids`, `rag.answer.grounded`, `gen_ai.request.model`, and token counts. Indexing logs carry `rag.document.name` and `rag.chunk.count`.
+- **Structured logs**: each log is correlated to its trace. Answer logs carry `rag.retrieval.top_k`, `rag.retrieval.top_score`, `rag.citation.chunk_ids`, `rag.answer.has_citation`, `gen_ai.request.model`, and token counts. Indexing logs carry `rag.document.name` and `rag.chunk.count`.
 
 > [!IMPORTANT]
 > Message content capture (`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`) records questions, retrieved document text, and answers in telemetry. The AppHost enables it only for local runs. Leave it off wherever documents or questions may contain confidential data.

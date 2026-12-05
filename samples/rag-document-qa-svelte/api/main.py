@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from opentelemetry import trace
 from pydantic import BaseModel, ConfigDict, Field
 from qdrant_client import AsyncQdrantClient
+from qdrant_client.http.models import Filter, FilterSelector
 from scalar_fastapi import get_scalar_api_reference
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -54,6 +55,8 @@ _chat_model = DEFAULT_CHAT_MODEL
 _embeddings_model = DEFAULT_EMBEDDINGS_MODEL
 _rate_buckets: dict[str, tuple[float, float]] = {}
 _rate_lock = asyncio.Lock()
+# Held for a whole sample seed and for a clear, so a clear runs before or after a complete seed, never midway.
+_seed_lock = asyncio.Lock()
 
 # Optional shared-secret auth. When RAG_API_KEY is set, mutating endpoints and /api/ask
 # require callers to send the same value via the X-API-Key header.
@@ -114,7 +117,7 @@ class Usage(BaseModel):
 
 
 class AskResponse(BaseModel):
-    """A grounded answer with citations to the source chunks."""
+    """An answer with inline citations to the retrieved source chunks."""
 
     answer: str = Field(..., description="Answer text with inline `[n]` citation markers.")
     citations: list[Citation]
@@ -296,9 +299,9 @@ app = FastAPI(
     summary="Retrieval-augmented generation over company policy documents with Qdrant, OpenAI, and Aspire.",
     description=(
         "Employees ask questions about the Contoso handbook (time off, hybrid work, travel and expenses, "
-        "IT security, onboarding) and get answers grounded in **cited source chunks**.\n\n"
+        "IT security, onboarding) and get answers that cite the retrieved **source chunks** by number.\n\n"
         "**Indexing:** each `.txt` document is split into section-aware chunks (one per `## ` heading), "
-        "embedded in a single batched call, and upserted into the Qdrant `documents` collection.\n\n"
+        f"embedded in a single batched call, and upserted into the Qdrant `{COLLECTION_NAME}` collection.\n\n"
         "**Answering:** the question is embedded, the top-k chunks are retrieved by cosine similarity, and "
         "the chat model answers using only those numbered sources, citing them as `[n]`.\n\n"
         "Every step is traced with OpenTelemetry: GenAI semantic-convention spans for embeddings and chat, "
@@ -308,7 +311,7 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
     openapi_tags=[
-        {"name": "Questions", "description": "Ask grounded questions about the indexed documents."},
+        {"name": "Questions", "description": "Ask questions about the indexed documents and get cited answers."},
         {"name": "Documents", "description": "Manage the documents in the vector index."},
         {"name": "Service", "description": "Health and service metadata."},
     ],
@@ -467,21 +470,24 @@ async def upload_document(
 )
 async def index_samples() -> IndexResponse:
     """Indexes the bundled Contoso policy documents (time off, hybrid work, travel and expenses, IT security,
-    onboarding). Safe to run repeatedly: chunk ids are deterministic, so documents are replaced, not duplicated."""
-    documents = [await _index(name, text, "sample") for name, text in rag.load_sample_documents()]
+    onboarding). Safe to run repeatedly: each document replaces its previous version, which stays searchable
+    until the new chunks are stored."""
+    async with _seed_lock:
+        documents = [await _index(name, text, "sample") for name, text in rag.load_sample_documents()]
     total = sum(d.chunks for d in documents)
     return IndexResponse(message=f"Indexed {len(documents)} sample document(s) into {total} chunk(s).",
                          documents=documents)
 
 
 async def clear_documents() -> MessageResponse:
-    """Deletes and recreates the Qdrant collection, removing every document. Available only in local runs,
-    where the AppHost sets `RAG_ENABLE_CLEAR_INDEX=true` for the dashboard's **Clear index** command."""
+    """Deletes every chunk from the Qdrant collection. The collection itself stays, so listing documents and
+    asking questions keep working. Available only in local runs, where the AppHost sets
+    `RAG_ENABLE_CLEAR_INDEX=true` for the dashboard's **Clear index** command."""
     store = _store()
-    async with rag.index_write_lock:
+    async with _seed_lock, rag.index_write_lock:
         removed = await rag.refresh_index_stats(store)
-        await store.delete_collection(COLLECTION_NAME)
-        await ensure_collection(store)
+        # A filter without conditions matches every point.
+        await store.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter()))
         await rag.refresh_index_stats(store)
     logger.info("Cleared %d chunk(s) from the index", removed, extra={"rag.chunk.count": removed})
     return MessageResponse(message=f"Removed {removed} chunk(s) from the index.")
@@ -527,16 +533,17 @@ async def ask(request: AskRequest) -> AskResponse:
     cited = rag.cited_numbers(answer, len(hits))
     usage = Usage(input_tokens=completion.usage.prompt_tokens, output_tokens=completion.usage.completion_tokens) \
         if completion.usage else Usage()
-    grounded = bool(cited)
-    rag.questions_answered.add(1, {"rag.answer.grounded": grounded})
+    # Only checks for an in-range [n] marker; it doesn't verify that the cited source supports the claim.
+    has_citation = bool(cited)
+    rag.questions_answered.add(1, {"rag.answer.has_citation": has_citation})
 
     span = trace.get_current_span()
-    span.set_attributes({"rag.answer.grounded": grounded, "rag.citation.count": len(cited)})
+    span.set_attributes({"rag.answer.has_citation": has_citation, "rag.citation.count": len(cited)})
     logger.info("Answered question with %d citation(s)", len(cited), extra={
         "rag.retrieval.top_k": request.top_k,
         "rag.retrieval.top_score": round(hits[0].score, 4),
         "rag.citation.chunk_ids": [hits[n - 1].chunk.id for n in cited],
-        "rag.answer.grounded": grounded,
+        "rag.answer.has_citation": has_citation,
         "gen_ai.request.model": _chat_model,
         "gen_ai.usage.input_tokens": usage.input_tokens,
         "gen_ai.usage.output_tokens": usage.output_tokens,
