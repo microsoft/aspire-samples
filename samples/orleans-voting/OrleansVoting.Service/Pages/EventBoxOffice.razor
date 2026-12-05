@@ -1,5 +1,3 @@
-@page "/events/{EventId}"
-
 @implements IAsyncDisposable
 
 @inject BoxOfficeService BoxOffice
@@ -230,7 +228,6 @@ else
     private EventInventorySnapshot? _inventory;
     private Reservation[] _tickets = [];
     private Guid? _ticketsReleaseVersion;
-    private string? _watchedEventId;
     private InventoryWatcher? _watcher;
     private IAsyncDisposable? _subscription;
     private string _selectedSectionId = "";
@@ -241,22 +238,10 @@ else
     private string? _rejection;
     private string? _errorMessage;
 
-    protected override async Task OnParametersSetAsync()
+    // EventPage creates a new instance for each event (it's keyed by the event ID), so the event never changes
+    protected override async Task OnInitializedAsync()
     {
-        var @event = EventCatalog.Find(EventId);
-        if (@event is not null && @event == _event)
-        {
-            return;
-        }
-
-        // Navigation can reuse this page for another event, so start over with that event's state
-        _event = @event;
-        _inventory = null;
-        _tickets = [];
-        _rejection = null;
-        _rushSummary = null;
-        _errorMessage = null;
-
+        _event = EventCatalog.Find(EventId);
         if (_event is null)
         {
             return;
@@ -275,46 +260,27 @@ else
         _selectedSectionId = _event.Sections.FirstOrDefault(s => SeatsLeft(s) > 0)?.Id ?? _event.Sections[0].Id;
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
+    protected override void OnAfterRender(bool firstRender)
     {
-        // Watch the event once the circuit is interactive (prerendering has no connection to push updates to),
-        // and switch to the new event when navigation reuses this page for another one
-        if (_watchedEventId == _event?.Id)
-        {
-            return;
-        }
-
-        var previous = _subscription;
-        _watchedEventId = _event?.Id;
-        _subscription = null;
-
-        if (_event is not null)
+        // Watch the event once the circuit is interactive (prerendering has no connection to push updates to)
+        if (firstRender && _event is not null)
         {
             _watcher = new InventoryWatcher(this);
             _subscription = BoxOffice.WatchEvent(_event.Id, _watcher);
-        }
-
-        if (previous is not null)
-        {
-            await previous.DisposeAsync();
         }
     }
 
     // The fan's reservations live in the event's inventory grain, so they survive leaving the page and coming back
     private async Task LoadTicketsAsync()
     {
-        // Note the release version first: any cancellation or reset after this point changes it, so the next
-        // pushed snapshot loads the tickets again
-        _ticketsReleaseVersion = _inventory?.ReleaseVersion;
-        var eventId = _event!.Id;
+        // Note the release version first: any cancellation or reset after this point changes it, so the next pushed
+        // snapshot loads the tickets again. It's recorded only once the tickets load, so a failed load is retried too
+        var releaseVersion = _inventory?.ReleaseVersion;
 
         try
         {
-            var tickets = await BoxOffice.GetFanReservationsAsync(eventId, Fan.FanId);
-            if (eventId == _event?.Id)
-            {
-                _tickets = tickets;
-            }
+            _tickets = await BoxOffice.GetFanReservationsAsync(_event!.Id, Fan.FanId);
+            _ticketsReleaseVersion = releaseVersion;
         }
         catch (Exception ex)
         {

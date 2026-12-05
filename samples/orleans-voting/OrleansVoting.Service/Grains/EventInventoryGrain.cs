@@ -146,7 +146,7 @@ public sealed class EventInventoryGrain(
         var seatsReleased = state.State.SoldBySection.Values.Sum();
         var reservationCount = state.State.Reservations.Count;
 
-        await state.ClearStateAsync();
+        await PersistAsync(state.ClearStateAsync);
         state.State = new();
         _recentActivity.Clear();
         _releaseVersion = Guid.NewGuid();
@@ -167,15 +167,18 @@ public sealed class EventInventoryGrain(
         return Task.CompletedTask;
     }
 
-    private async Task WriteStateAsync()
+    private Task WriteStateAsync() => PersistAsync(state.WriteStateAsync);
+
+    private async Task PersistAsync(Func<Task> persist)
     {
         try
         {
-            await state.WriteStateAsync();
+            await persist();
         }
         catch
         {
-            // Never keep a change that wasn't persisted: the next call reloads the inventory from storage
+            // Storage may or may not have applied the write or clear (Redis can apply it and the reply still be lost),
+            // so never keep serving this copy: the next call reloads the inventory from storage
             DeactivateOnIdle();
             throw;
         }
