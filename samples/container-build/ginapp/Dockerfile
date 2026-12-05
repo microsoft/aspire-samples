@@ -1,5 +1,5 @@
 # Stage 1: Build the Go program
-ARG GO_VERSION=1.25.4
+ARG GO_VERSION=1.26.11
 FROM golang:${GO_VERSION} AS builder
 WORKDIR /app
 
