@@ -155,13 +155,19 @@ internal static partial class OrdersDb
 
         await db.OpenAsync(cancellationToken);
 
+        // CREATE DATABASE can't run inside a transaction, so the batch that creates the orders database (which already exists
+        // here, since it's the database we're connected to) runs first, on its own
+        foreach (var batch in batches.Where(CreatesDatabase))
+        {
+            await db.ExecuteAsync(new CommandDefinition(batch, cancellationToken: cancellationToken));
+        }
+
         // If a batch fails or the request is canceled, disposing the transaction without committing it rolls everything back
         await using var transaction = await db.BeginTransactionAsync(cancellationToken);
 
         await db.ExecuteAsync(new CommandDefinition("DROP TABLE IF EXISTS dbo.OrderLines, dbo.Orders", transaction: transaction, cancellationToken: cancellationToken));
 
-        // The orders database already exists, so the script skips its CREATE DATABASE, which can't run inside a transaction
-        foreach (var batch in batches)
+        foreach (var batch in batches.Where(batch => !CreatesDatabase(batch)))
         {
             await db.ExecuteAsync(new CommandDefinition(batch, transaction: transaction, cancellationToken: cancellationToken));
         }
@@ -171,6 +177,8 @@ internal static partial class OrdersDb
         await transaction.CommitAsync(cancellationToken);
         return (batches.Length, orders);
     }
+
+    private static bool CreatesDatabase(string batch) => batch.Contains("CREATE DATABASE", StringComparison.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^\s*GO\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex GoSeparator();
