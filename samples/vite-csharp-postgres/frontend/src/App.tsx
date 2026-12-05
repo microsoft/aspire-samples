@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { api, traced, type Category, type InSpan, type NewRequest, type Priority, type QueueSummary, type ServiceRequest, type Status } from './api';
+import { api, ApiError, traced, type Category, type InSpan, type NewRequest, type Priority, type QueueSummary, type ServiceRequest, type Status } from './api';
 import { Icon, type IconName } from './Icon';
 
 /** The signed-in service desk agent: "Pick up" assigns requests to them. */
@@ -152,6 +152,8 @@ export default function App() {
     try {
       setNotice(await work());
     } catch (err) {
+      // Someone else changed (409) or deleted (404) the request first: reload so the queue shows it as it is now.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) await load();
       setError(errorMessage(err));
     } finally {
       setBusy((current) => {
@@ -173,8 +175,10 @@ export default function App() {
           'servicedesk.transition.to': status,
         },
         async (inSpan) => {
+          // Sending the version this row shows makes the API refuse the move (409) if someone else changed the request
+          // since, so a stale "Pick up" can't take a request another agent already has.
           const changes = action === 'pick up' ? { status, assignedTo: AGENT } : { status };
-          const updated = await inSpan(() => api.update(request.id, changes));
+          const updated = await inSpan(() => api.update(request.id, { ...changes, version: request.version }));
           applyChange((current) => current.map((r) => (r.id === request.id ? updated : r)));
           await refreshSummary(inSpan);
           if (status === 'Resolved') {
@@ -189,7 +193,7 @@ export default function App() {
   const remove = (request: ServiceRequest) =>
     withBusy(request.id, () =>
       traced('delete request', { 'servicedesk.request.id': request.id }, async (inSpan) => {
-        await inSpan(() => api.remove(request.id));
+        await inSpan(() => api.remove(request.id, request.version));
         applyChange((current) => current.filter((r) => r.id !== request.id));
         await refreshSummary(inSpan);
         return `Deleted ${ticket(request.id)}.`;
@@ -204,7 +208,8 @@ export default function App() {
       { 'servicedesk.request.category': draft.category, 'servicedesk.request.priority': draft.priority },
       async (inSpan) => {
         const created = await inSpan(() => api.raise(draft));
-        applyChange((current) => [...current, created]);
+        // A refresh that ran after the POST was saved may already show the request, and its copy is at least as new.
+        applyChange((current) => (current.some((r) => r.id === created.id) ? current : [...current, created]));
         setTab((current) => (current === 'open' || current === 'unassigned' ? current : 'open'));
         setFresh(created.id);
         setNotice(`Raised ${ticket(created.id)}: ${created.title}`);

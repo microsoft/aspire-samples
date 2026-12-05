@@ -29,7 +29,7 @@ flowchart LR
 ## What This Demonstrates
 
 - **File-based C# API**: `api/Program.cs` declares its packages and includes the supporting source files with `#:include`, without a `.csproj`. The AppHost remains file-based TypeScript (`apphost.mts`).
-- **addDotnetProject**: ASP.NET Core Minimal API with EF Core, `TypedResults`, optimistic concurrency on PostgreSQL's `xmin` row version, and RFC 9457 problem details for 400, 404 and 409
+- **addDotnetProject**: ASP.NET Core Minimal API with EF Core, `TypedResults`, optimistic concurrency on PostgreSQL's `xmin` row version (the UI sends back the `version` it shows, so a stale **Pick up** gets `409 Conflict` instead of taking a request another agent already has), and RFC 9457 problem details for 400, 404 and 409
 - **addViteApp + withOtlpExporter(HttpProtobuf)**: React + TypeScript frontend with browser telemetry (document load, fetch, and UI action spans)
 - **addPostgres**: PostgreSQL database with pgAdmin and a persistent data volume
 - **AddNpgsqlDbContext**: Connection string injection, health check, retries, and Npgsql traces and metrics

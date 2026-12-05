@@ -16,6 +16,8 @@ export interface ServiceRequest {
   dueAt: string;
   resolvedAt: string | null;
   isOverdue: boolean;
+  /** Changes on every save; sent back with a change so it only applies to the request as this page showed it. */
+  version: number;
 }
 
 export interface QueueSummary {
@@ -39,12 +41,24 @@ export interface RequestChanges {
   priority?: Priority;
   status?: Status;
   assignedTo?: string;
+  /** The version the change was decided on. The API answers 409 if someone else has changed the request since. */
+  version?: number;
 }
 
 interface ProblemDetails {
   title?: string;
   detail?: string;
   errors?: Record<string, string[]>;
+}
+
+/** A failed API call, with the problem details' message and the HTTP status code. */
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -60,7 +74,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     // The API answers errors with RFC 9457 problem details; validation problems list errors per field.
     const problem = (data ?? {}) as ProblemDetails;
     const fieldError = problem.errors ? Object.values(problem.errors).flat()[0] : undefined;
-    throw new Error(fieldError ?? problem.detail ?? problem.title ?? `${method} ${path} failed (${response.status})`);
+    throw new ApiError(fieldError ?? problem.detail ?? problem.title ?? `${method} ${path} failed (${response.status})`, response.status);
   }
   return data as T;
 }
@@ -82,7 +96,7 @@ export const api = {
   summary: () => call<QueueSummary>('GET', '/queue/summary'),
   raise: (request: NewRequest) => call<ServiceRequest>('POST', '/requests', request),
   update: (id: number, changes: RequestChanges) => call<ServiceRequest>('PATCH', `/requests/${id}`, changes),
-  remove: (id: number) => call<void>('DELETE', `/requests/${id}`),
+  remove: (id: number, version: number) => call<void>('DELETE', `/requests/${id}?version=${version}`),
 };
 
 // No-op until telemetry.ts registers a provider (run mode only).

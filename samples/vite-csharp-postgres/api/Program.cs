@@ -100,7 +100,8 @@ builder.Services.AddOpenApi(options =>
                     ["createdAt"] = "2026-11-26T08:15:00Z",
                     ["dueAt"] = "2026-11-26T12:15:00Z",
                     ["resolvedAt"] = null,
-                    ["isOverdue"] = false
+                    ["isOverdue"] = false,
+                    ["version"] = 952
                 }
             ];
         }
@@ -119,7 +120,7 @@ builder.Services.AddOpenApi(options =>
         }
         else if (type == typeof(UpdateServiceRequest))
         {
-            schema.Examples = [new JsonObject { ["status"] = "InProgress", ["assignedTo"] = "Kenji Watanabe" }];
+            schema.Examples = [new JsonObject { ["status"] = "InProgress", ["assignedTo"] = "Kenji Watanabe", ["version"] = 948 }];
         }
         else if (type == typeof(QueueSummary))
         {

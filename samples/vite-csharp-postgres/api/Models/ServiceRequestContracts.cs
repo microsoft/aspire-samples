@@ -14,7 +14,8 @@ public record ServiceRequestDto(
     [property: Description("When the request was raised (UTC).")] DateTime CreatedAt,
     [property: Description("When the request breaches its SLA (UTC).")] DateTime DueAt,
     [property: Description("When the request was resolved (UTC), if it has been.")] DateTime? ResolvedAt,
-    [property: Description("Whether the request is still open after its SLA due time.")] bool IsOverdue)
+    [property: Description("Whether the request is still open after its SLA due time.")] bool IsOverdue,
+    [property: Description("Changes whenever the request is saved. Send it back as `version` when you change or delete the request, so it only goes through if nobody else has changed the request since you read it.")] uint Version)
 {
     public static ServiceRequestDto From(ServiceRequest request, DateTime now) => new(
         request.Id,
@@ -27,7 +28,8 @@ public record ServiceRequestDto(
         request.CreatedAt,
         request.DueAt,
         request.ResolvedAt,
-        request.IsOverdue(now));
+        request.IsOverdue(now),
+        request.Version);
 }
 
 [Description("A new service desk request.")]
@@ -42,7 +44,8 @@ public record UpdateServiceRequest(
     [property: Description("A new title (1-200 characters, without line breaks or other control characters).")] string? Title = null,
     [property: Description("A new priority. Changing it doesn't move the SLA due time.")] RequestPriority? Priority = null,
     [property: Description("The next status. Allowed moves: `New` → `InProgress` (requires an assignee), `InProgress` → `Resolved` or back to `New`, and `Resolved` → `InProgress` (reopen). Anything else returns 409.")] RequestStatus? Status = null,
-    [property: Description("The agent to assign (up to 80 characters, without line breaks or other control characters). Use an empty string to unassign.")] string? AssignedTo = null);
+    [property: Description("The agent to assign (up to 80 characters, without line breaks or other control characters). Use an empty string to unassign.")] string? AssignedTo = null,
+    [property: Description("The request's `version` when you read it. If someone else has changed the request since, nothing is saved and it returns 409. Omit it to apply the changes to the current request.")] uint? Version = null);
 
 [Description("Headline numbers for the request queue.")]
 public record QueueSummary(

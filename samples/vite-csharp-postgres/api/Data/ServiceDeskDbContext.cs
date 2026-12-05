@@ -5,13 +5,15 @@ namespace Api.Data;
 
 public class ServiceDeskDbContext(DbContextOptions<ServiceDeskDbContext> options) : DbContext(options)
 {
+    public const string RequestsTable = "ServiceRequests";
+
     public DbSet<ServiceRequest> Requests => Set<ServiceRequest>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<ServiceRequest>(entity =>
         {
-            entity.ToTable("ServiceRequests");
+            entity.ToTable(RequestsTable);
             entity.HasKey(e => e.Id);
             // Ticket numbers start at SR-1001.
             entity.Property(e => e.Id).HasIdentityOptions(startValue: 1001);

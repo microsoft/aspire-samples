@@ -147,7 +147,8 @@ public static class ServiceRequestEndpoints
                 release it back to the queue (`InProgress` → `New`) or reopen it (`Resolved` → `InProgress`).
                 Any other move, such as resolving a request nobody has picked up, returns `409 Conflict`.
                 Resolving records the resolution time and whether the request met its SLA.
-                If someone else changes the request at the same time, nothing is saved and it also returns `409 Conflict`.
+                Send the `version` you last read: if someone else has changed the request since, or changes it at the
+                same time, nothing is saved and it also returns `409 Conflict`.
                 """)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -159,6 +160,7 @@ public static class ServiceRequestEndpoints
 
         requests.MapDelete("/{id:int}", async Task<Results<NoContent, ProblemHttpResult>> (
                 [Description("The request ID.")] int id,
+                [Description("The request's `version` when you read it. If someone else has changed the request since, nothing is deleted and it returns 409.")] uint? version,
                 RequestQueue queue,
                 CancellationToken cancellationToken) =>
             {
@@ -172,7 +174,7 @@ public static class ServiceRequestEndpoints
 
                 try
                 {
-                    await queue.DeleteAsync(request, cancellationToken);
+                    await queue.DeleteAsync(request, version, cancellationToken);
                 }
                 catch (DbUpdateConcurrencyException)
                 {
@@ -185,7 +187,8 @@ public static class ServiceRequestEndpoints
             .WithSummary("Delete a service request")
             .WithDescription("""
                 Permanently removes a request, for example one raised by mistake.
-                If someone else changes or deletes the request at the same time, nothing is deleted and it returns `409 Conflict`.
+                Send the `version` you last read: if someone else has changed the request since, or changes or deletes it
+                at the same time, nothing is deleted and it returns `409 Conflict`.
                 """)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -293,7 +296,7 @@ public static class ServiceRequestEndpoints
     private const string ChangedConcurrentlyTitle = "Request changed";
 
     private static string ChangedConcurrentlyDetail(int id) =>
-        $"Request SR-{id} was changed by someone else at the same time, so nothing was saved. Reload it and try again.";
+        $"Request SR-{id} has been changed by someone else since you loaded it, so nothing was saved. Reload it and try again.";
 
     // Adds an application/problem+json example to a documented error response.
     private static RouteHandlerBuilder WithProblemExample(

@@ -100,11 +100,15 @@ public sealed class RequestQueue(
 
     /// <summary>Applies the changes, including at most one status transition.</summary>
     /// <returns><see langword="null"/> when the changes were saved; otherwise why the status change conflicts with the request's state.</returns>
-    /// <exception cref="DbUpdateConcurrencyException">Someone else changed or deleted the request after it was loaded; nothing was saved.</exception>
+    /// <exception cref="DbUpdateConcurrencyException">
+    /// The request has changed since <see cref="UpdateServiceRequest.Version"/>, or someone else changed or deleted it after it was loaded; nothing was saved.
+    /// </exception>
     public async Task<string?> UpdateAsync(ServiceRequest request, UpdateServiceRequest changes, CancellationToken cancellationToken)
     {
         using var activity = ServiceDeskTelemetry.ActivitySource.StartActivity("servicedesk.update_request");
         activity.SetRequestTags(request);
+
+        EnsureVersion(activity, request, changes.Version, "update");
 
         var target = changes.Status is { } status && status != request.Status ? status : (RequestStatus?)null;
 
@@ -178,11 +182,16 @@ public sealed class RequestQueue(
         return null;
     }
 
-    /// <exception cref="DbUpdateConcurrencyException">Someone else changed or deleted the request after it was loaded; nothing was deleted.</exception>
-    public async Task DeleteAsync(ServiceRequest request, CancellationToken cancellationToken)
+    /// <param name="version">The <see cref="ServiceRequest.Version"/> the caller last read, if it sent one.</param>
+    /// <exception cref="DbUpdateConcurrencyException">
+    /// The request has changed since <paramref name="version"/>, or someone else changed or deleted it after it was loaded; nothing was deleted.
+    /// </exception>
+    public async Task DeleteAsync(ServiceRequest request, uint? version, CancellationToken cancellationToken)
     {
         using var activity = ServiceDeskTelemetry.ActivitySource.StartActivity("servicedesk.delete_request");
         activity.SetRequestTags(request);
+
+        EnsureVersion(activity, request, version, "delete");
 
         db.Requests.Remove(request);
         try
@@ -214,6 +223,11 @@ public sealed class RequestQueue(
         var openBefore = await db.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            // Make other seeds, and any request raised, changed or deleted meanwhile, wait until this one commits (reads
+            // still work). Otherwise two seeds can both delete the old queue and then both insert theirs.
+            await db.Database.ExecuteSqlRawAsync(
+                $"""LOCK TABLE "{ServiceDeskDbContext.RequestsTable}" IN SHARE ROW EXCLUSIVE MODE""", ct);
 
             var open = await db.Requests
                 .Where(r => r.Status != RequestStatus.Resolved)
@@ -325,8 +339,19 @@ public sealed class RequestQueue(
         }
     }
 
-    // The request's Version (xmin) no longer matches the database. Detach it so this DbContext can keep saving other
-    // requests (the simulator reuses it), and mark the span as failed.
+    // Refuses a change the caller decided on an older version of the request, for example picking up a request that someone
+    // else has assigned since. Once this passes, EF Core's xmin check covers changes made between loading and saving.
+    private void EnsureVersion(Activity? activity, ServiceRequest request, uint? version, string operation)
+    {
+        if (version is { } expected && expected != request.Version)
+        {
+            OnConcurrentChange(activity, request, operation);
+            throw new DbUpdateConcurrencyException($"Request SR-{request.Id} is at version {request.Version}, not {expected}.");
+        }
+    }
+
+    // Someone else changed the request first, so the caller's (or the loaded) Version doesn't match the database. Detach it
+    // so this DbContext can keep saving other requests (the simulator reuses it), and mark the span as failed.
     private void OnConcurrentChange(Activity? activity, ServiceRequest request, string operation)
     {
         db.Entry(request).State = EntityState.Detached;
