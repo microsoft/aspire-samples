@@ -48,7 +48,8 @@ app = FastAPI(
         "Create, triage, assign, and move tasks across the **To do → In progress → Blocked → Done** "
         "columns. Served by FastAPI behind YARP at `/api`, orchestrated and observed with **Aspire**.\n\n"
         "Errors use [RFC 9457 problem details](https://www.rfc-editor.org/rfc/rfc9457) "
-        "(`application/problem+json`). Data is kept in memory and resets when the API restarts."
+        "(`application/problem+json`). Data is kept in memory: it resets, and task ids start again at 1, "
+        "when the API restarts."
     ),
     version="2.0.0",
     openapi_tags=[
@@ -298,7 +299,9 @@ if DEMO_ENDPOINTS:
         tags=["Demo"],
         summary="Simulate traffic",
         description="Runs rounds of team activity (new tasks, pick-ups, blocks, completions, and one rejected "
-        "blocked → done move) so traces, metrics, and logs populate. Invoked by the **Simulate traffic** command.",
+        "blocked → done move) so traces, metrics, and logs populate. To keep the board tidy it deletes the "
+        "oldest finished tasks that it created itself, never any others. "
+        "Invoked by the **Simulate traffic** command.",
         response_model=DemoResult,
         responses=INVALID,
     )

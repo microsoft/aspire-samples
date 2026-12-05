@@ -111,16 +111,14 @@ function App() {
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(new Set());
-  // A refresh only applies if it's the latest one and no local change landed while it was in flight.
+  // Only the most recent refresh applies, so a slow response can't overwrite a newer board.
   const latestLoad = useRef(0);
-  const localChanges = useRef(0);
 
   const load = useCallback(async () => {
     const loadId = ++latestLoad.current;
-    const changesAtStart = localChanges.current;
     try {
       const fresh = await api('GET', '/tasks');
-      if (loadId === latestLoad.current && changesAtStart === localChanges.current) {
+      if (loadId === latestLoad.current) {
         setTasks(fresh);
         setError('');
       }
@@ -131,21 +129,31 @@ function App() {
     }
   }, []);
 
-  const applyChange = (update) => {
-    localChanges.current += 1;
-    setTasks(update);
-  };
-
   useEffect(() => {
     load();
+    // Pick up changes made elsewhere (dashboard commands, other tabs, an API restart) when the tab is shown again.
+    const reloadWhenVisible = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', reloadWhenVisible);
+    return () => document.removeEventListener('visibilitychange', reloadWhenVisible);
   }, [load]);
+
+  /**
+   * Sends a change, then reloads the board rather than merging the response into the current list:
+   * a dashboard reseed may have replaced the board while the request was in flight.
+   */
+  const change = async (send) => {
+    try {
+      return await send();
+    } finally {
+      await load();
+    }
+  };
 
   const withBusy = async (id, work) => {
     if (busy.has(id)) return;
     setBusy((current) => new Set(current).add(id));
     try {
       await work();
-      setError('');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -157,35 +165,35 @@ function App() {
     }
   };
 
-  const createTask = (draft) =>
-    traced('create task', { 'taskboard.task.priority': draft.priority }, () => api('POST', '/tasks', draft)).then(
-      (task) => {
-        // A refresh may already have brought the new task in.
-        applyChange((current) => [...current.filter((t) => t.id !== task.id), task]);
-        setStatus(`Added "${task.title}".`);
-        setError('');
-      },
-      (err) => {
-        setError(err.message);
-        throw err;
-      }
-    );
+  const createTask = async (draft) => {
+    try {
+      const task = await change(() =>
+        traced('create task', { 'taskboard.task.priority': draft.priority }, () => api('POST', '/tasks', draft))
+      );
+      setStatus(`Added "${task.title}".`);
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    }
+  };
 
   const moveTask = (task, to) =>
     withBusy(task.id, async () => {
-      const updated = await traced(
-        'move task',
-        { 'taskboard.task.id': task.id, 'taskboard.transition.from': task.status, 'taskboard.transition.to': to },
-        () => api('PATCH', `/tasks/${task.id}`, { status: to })
+      const updated = await change(() =>
+        traced(
+          'move task',
+          { 'taskboard.task.id': task.id, 'taskboard.transition.from': task.status, 'taskboard.transition.to': to },
+          () => api('PATCH', `/tasks/${task.id}`, { status: to })
+        )
       );
-      applyChange((current) => current.map((t) => (t.id === task.id ? updated : t)));
       setStatus(`Moved "${updated.title}" to ${label(to)}.`);
     });
 
   const deleteTask = (task) =>
     withBusy(task.id, async () => {
-      await traced('delete task', { 'taskboard.task.id': task.id }, () => api('DELETE', `/tasks/${task.id}`));
-      applyChange((current) => current.filter((t) => t.id !== task.id));
+      await change(() =>
+        traced('delete task', { 'taskboard.task.id': task.id }, () => api('DELETE', `/tasks/${task.id}`))
+      );
       setStatus(`Deleted "${task.title}".`);
     });
 

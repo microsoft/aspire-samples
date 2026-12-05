@@ -43,7 +43,7 @@ flowchart LR
 aspire run
 ```
 
-The `app` (YARP) resource uses explicit start: start it from the dashboard, then open its URL. Choose **Seed sample data** on the `api` resource to fill the board.
+The `app` (YARP) resource uses explicit start: start it from the dashboard, then open its URL. Choose **Seed sample data** on the `api` resource to fill the board; the board reloads when you switch back to its tab.
 
 ## Commands
 
@@ -55,7 +55,7 @@ aspire do docker-compose-down-dc  # Teardown deployment
 
 ## What to explore in the Aspire dashboard
 
-- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**. Its actions include **Seed sample data** (after a confirmation, replace the board with a dozen realistic tasks) and **Simulate traffic** (new tasks arrive, get picked up, blocked and completed, and one blocked → done move is rejected). Both return a JSON summary.
+- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**. Its actions include **Seed sample data** (after a confirmation, replace the board with a dozen realistic tasks) and **Simulate traffic** (new tasks arrive, get picked up, blocked and completed, and one blocked → done move is rejected; to keep the board tidy it deletes only finished tasks that it created). Both return a JSON summary.
 
   ![Aspire dashboard resources page with the api actions menu open, showing the Seed sample data and Simulate traffic commands next to the healthy api, app and frontend resources (light theme)](./images/vite-react-fastapi-dashboard-resources-light.png#gh-light-mode-only)
   ![Aspire dashboard resources page with the api actions menu open, showing the Seed sample data and Simulate traffic commands next to the healthy api, app and frontend resources (dark theme)](./images/vite-react-fastapi-dashboard-resources-dark.png#gh-dark-mode-only)
@@ -158,6 +158,6 @@ This sample is built to run and inspect locally. These are its known limitations
 - **Task content is recorded in telemetry.** Task titles and assignee names appear in span attributes (`taskboard.task.assignee`) and in structured logs; metrics use only priority and status. Don't put secrets or personal data in tasks. Before deploying, drop or redact these fields if your tasks are sensitive, and set retention and access for your telemetry backend accordingly.
 - **Relaxed certificate checks for local hops, plain http when published.** In run mode the YARP container accepts any certificate from the API (`dangerousAcceptAnyServerCertificate`) and from the dashboard's OTLP endpoint (`YARP_UNSAFE_OLTP_CERT_ACCEPT_ANY_SERVER_CERTIFICATE`), because both use the local development certificate. When published, YARP calls the API over plain http inside the Docker Compose network. Keep these settings inside the `isRunMode` block, and if the network between YARP and the API isn't trusted, serve the API over https with a trusted certificate.
 - **The API reference is public.** `/scalar`, `/openapi.json`, `/docs` and `/redoc` are served in every mode and are reachable through YARP under `/api` once deployed, and the Scalar page loads a pinned `@scalar/api-reference` script from jsDelivr. Before deploying, turn them off outside development or put them behind authentication, and self-host the script if you can't load third-party code.
-- **In-memory storage with basic caps.** Tasks are lost when the API restarts. The board holds at most 100 tasks, titles are limited to 200 characters, assignee names to 60 and list pages to 100 tasks; these are safeguards, not per-user quotas, so one client can fill the board for everyone. Before deploying, use persistent storage and add per-user quotas or rate limiting.
+- **In-memory storage with basic caps.** Tasks are lost when the API restarts, and task ids start again at 1, so a browser tab left open across a restart could change a different task that now has the same id. The app reloads the board when its tab becomes visible again and after every change, which narrows that window but doesn't close it. The board holds at most 100 tasks, titles are limited to 200 characters, assignee names to 60 and list pages to 100 tasks; these are safeguards, not per-user quotas, so one client can fill the board for everyone. Before deploying, use persistent storage with ids that are never reused, and add per-user quotas or rate limiting.
 
 For production applications, see [FastAPI security](https://fastapi.tiangolo.com/tutorial/security/), [FastAPI request body and field validation](https://fastapi.tiangolo.com/tutorial/body-fields/), and the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).

@@ -52,10 +52,12 @@ def _span_attributes(task: dict) -> dict:
 
 class TaskBoard:
     """Stored task dicts are never modified in place: updates swap in a new dict, so a snapshot
-    taken under the lock stays consistent. Ids are never reused, even after a reseed."""
+    taken under the lock stays consistent. Ids aren't reused while the process runs, even after a
+    reseed, but start again at 1 when the API restarts."""
 
     def __init__(self) -> None:
         self._tasks: dict[int, dict] = {}
+        self._simulated: set[int] = set()  # Ids of tasks the traffic simulator created.
         self._next_id = 1
         self._lock = threading.Lock()
 
@@ -89,12 +91,61 @@ class TaskBoard:
 
     # --- Commands -------------------------------------------------------------
 
-    def create(self, request: TaskCreate, created_at: datetime | None = None) -> Task:
+    def create(self, request: TaskCreate, created_at: datetime | None = None, simulated: bool = False) -> Task:
         with self._lock:
-            return _to_model(self._add(request, created_at))
+            task = self._add(request, created_at)
+            if simulated:
+                self._simulated.add(task["id"])
+            return _to_model(task)
 
     def update(self, task_id: int, changes: TaskUpdate) -> Task:
-        with tracer.start_as_current_span("taskboard.update_task") as span, self._lock:
+        with self._lock:
+            return self._update(task_id, changes)
+
+    def move(self, task_id: int, source: Status, target: Status) -> Task | None:
+        """Move a task from `source` to `target`. Returns None and changes nothing if the task is gone or
+        has left `source` since the caller saw it; the check and the move happen under one lock."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if task is None or task["status"] != source:
+                return None
+            return self._update(task_id, TaskUpdate(status=target))
+
+    def delete(self, task_id: int) -> None:
+        with self._lock:
+            self._delete(task_id)
+
+    def archive_oldest_simulated(self, keep: int) -> bool:
+        """Once more than `keep` tasks are done, delete the longest-finished one the simulator created.
+        Tasks that people or the seed command added are never archived. Returns True if one was deleted."""
+        with self._lock:
+            done = [t for t in self._tasks.values() if t["status"] == Status.done]
+            simulated = [t for t in done if t["id"] in self._simulated]
+            if len(done) <= keep or not simulated:
+                return False
+            self._delete(min(simulated, key=lambda t: t["completed_at"])["id"])
+            return True
+
+    def replace_all(self, tasks: Iterable[tuple[TaskCreate, datetime]]) -> None:
+        """Swap in a new set of tasks as one operation: other requests see the old board or the new one."""
+        with self._lock:
+            for task in self._tasks.values():
+                board_metrics.tasks.add(-1, {"taskboard.task.status": task["status"].value})
+            self._tasks.clear()
+            self._simulated.clear()
+            for request, created_at in tasks:
+                self._add(request, created_at)
+
+    # --- Internals (caller holds the lock) ------------------------------------
+
+    def _require(self, task_id: int) -> dict:
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise TaskNotFound(task_id)
+        return task
+
+    def _update(self, task_id: int, changes: TaskUpdate) -> Task:
+        with tracer.start_as_current_span("taskboard.update_task") as span:
             span.set_attribute("taskboard.task.id", task_id)
             fields = {
                 key: value
@@ -113,36 +164,6 @@ class TaskBoard:
             span.set_attributes(_span_attributes(task))
             span.set_attribute("taskboard.update.fields", sorted([*fields, *(["status"] if new_status else [])]))
             return _to_model(task)
-
-    def delete(self, task_id: int) -> None:
-        with self._lock:
-            self._delete(task_id)
-
-    def archive_oldest_done(self, keep: int) -> bool:
-        """Delete the longest-finished task once more than `keep` are done. Returns True if one was deleted."""
-        with self._lock:
-            done = [t for t in self._tasks.values() if t["status"] == Status.done]
-            if len(done) <= keep:
-                return False
-            self._delete(min(done, key=lambda t: t["completed_at"])["id"])
-            return True
-
-    def replace_all(self, tasks: Iterable[tuple[TaskCreate, datetime]]) -> None:
-        """Swap in a new set of tasks as one operation: other requests see the old board or the new one."""
-        with self._lock:
-            for task in self._tasks.values():
-                board_metrics.tasks.add(-1, {"taskboard.task.status": task["status"].value})
-            self._tasks.clear()
-            for request, created_at in tasks:
-                self._add(request, created_at)
-
-    # --- Internals (caller holds the lock) ------------------------------------
-
-    def _require(self, task_id: int) -> dict:
-        task = self._tasks.get(task_id)
-        if task is None:
-            raise TaskNotFound(task_id)
-        return task
 
     def _add(self, request: TaskCreate, created_at: datetime | None) -> dict:
         with tracer.start_as_current_span("taskboard.create_task") as span:
@@ -179,6 +200,7 @@ class TaskBoard:
             span.set_attribute("taskboard.task.id", task_id)
             task = self._require(task_id)
             del self._tasks[task_id]
+            self._simulated.discard(task_id)
             span.set_attributes(_span_attributes(task))
             board_metrics.tasks.add(-1, {"taskboard.task.status": task["status"].value})
             logger.info("Deleted task %d %r", task_id, task["title"], extra={"taskboard.task.id": task_id})
@@ -289,29 +311,29 @@ def simulate_traffic(rounds: int) -> DemoResult:
     result = DemoResult(total=0)
     rng = random.Random()
 
-    def ids(status: Status) -> list[int]:
-        return [t.id for t in board.list(status, None, None, 0, MAX_TASKS)]
+    def tasks(status: Status) -> list[Task]:
+        return board.list(status, None, None, 0, MAX_TASKS)
 
-    def move(task_ids: list[int], target: Status) -> int | None:
-        """Move a random task from `task_ids`; returns its id if the move succeeded."""
-        if not task_ids:
+    def move(candidates: list[Task], target: Status) -> Task | None:
+        """Move a random task from `candidates`, if it's still in the column it was listed in.
+        Returns the moved task, or None if nothing moved."""
+        if not candidates:
             return None
-        task_id = task_ids.pop(rng.randrange(len(task_ids)))
+        task = candidates.pop(rng.randrange(len(candidates)))
         try:
-            board.update(task_id, TaskUpdate(status=target))
+            moved = board.move(task.id, task.status, target)
         except BoardConflict:
             result.rejected += 1
             return None
-        except TaskNotFound:
-            return None
-        result.moved += 1
-        result.completed += int(target == Status.done)
-        return task_id
+        if moved:
+            result.moved += 1
+            result.completed += int(target == Status.done)
+        return moved
 
     with tracer.start_as_current_span("taskboard.simulate") as span:
         span.set_attribute("taskboard.simulate.rounds", rounds)
         for round_number in range(rounds):
-            by_status = {s: ids(s) for s in Status}
+            by_status = {s: tasks(s) for s in Status}
 
             open_titles = {t.title for t in board.list(None, None, None, 0, MAX_TASKS) if t.status != Status.done}
             title, priority = rng.choice([item for item in INCOMING if item[0] not in open_titles] or INCOMING)
@@ -322,6 +344,7 @@ def simulate_traffic(rounds: int) -> DemoResult:
                     TaskCreate(title=title, assignee=rng.choice(TEAM), priority=priority,
                                due_date=date.today() + timedelta(days=rng.randint(1, 10))),
                     created_at=_now() - timedelta(hours=rng.randint(2, 96)),
+                    simulated=True,
                 )
                 result.created += 1
             except BoardConflict:
@@ -332,18 +355,18 @@ def simulate_traffic(rounds: int) -> DemoResult:
             if rng.random() < 0.35:
                 move(by_status[Status.in_progress], Status.blocked)
             if round_number == 0:
-                # Exactly one blocked -> done move per call, rejected with 409: blocked work must be
+                # One blocked -> done move per call, rejected with 409: blocked work must be
                 # unblocked first. Block an open task when there's nothing blocked to try it on.
-                blocked = ids(Status.blocked)
+                blocked = tasks(Status.blocked)
                 if not blocked:
-                    newly_blocked = move(ids(Status.in_progress) or ids(Status.todo), Status.blocked)
+                    newly_blocked = move(tasks(Status.in_progress) or tasks(Status.todo), Status.blocked)
                     blocked = [newly_blocked] if newly_blocked else []
                 move(blocked, Status.done)
             if rng.random() < 0.5:
                 move(by_status[Status.blocked], Status.in_progress)
 
-            # Keep the board tidy: archive the oldest finished work once it grows.
-            if board.archive_oldest_done(keep=6):
+            # Keep the board tidy: archive the simulator's oldest finished tasks once the Done column grows.
+            if board.archive_oldest_simulated(keep=6):
                 result.deleted += 1
 
         result.total = board.summary().total
