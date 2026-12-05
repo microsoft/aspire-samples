@@ -187,10 +187,10 @@ public class AppHostTests(ITestOutputHelper testOutput)
                 { "react", ["/"] },
                 { "vue", ["/"] }
             }),
-            // Can't reference this AppHost directly as it's a file-based app now
-            //new TestEndpoints("AspireWithPython.AppHost", new() {
-            //    { "instrumented-python-app", ["/"] }
-            //}),
+            new TestEndpoints("AspireWithPython.AppHost", new() {
+                { "app", ["/health", "/api/products", "/api/inventory/TNT-2P-TRL", "/scalar"] },
+                { "frontend", ["/"] }
+            }),
             new TestEndpoints("ClientAppsIntegration.AppHost", new() {
                 { "apiservice", ["/alive", "/health", "/weatherforecast"] }
             }),
