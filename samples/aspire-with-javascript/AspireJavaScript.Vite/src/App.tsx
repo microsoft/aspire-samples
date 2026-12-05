@@ -67,6 +67,8 @@ function App() {
   // can't overwrite a newer filter or selection.
   const boardRequest = useRef(0);
   const detailRequest = useRef(0);
+  // The filter the rows on screen were loaded with, so a failed filter change can put the chip back.
+  const loadedFilter = useRef<ShipmentStatus | null>(null);
 
   const selectShipment = useCallback((id: string | null) => {
     const request = ++detailRequest.current;
@@ -93,6 +95,7 @@ function App() {
   const loadBoard = useCallback(
     async (status: ShipmentStatus | null) => {
       const request = ++boardRequest.current;
+      setFilter(status);
       setState("loading");
       try {
         const query = status ? `?status=${encodeURIComponent(status)}` : "";
@@ -102,6 +105,7 @@ function App() {
           () => getJson<ShipmentBoard>(`api/shipments${query}`)
         );
         if (request !== boardRequest.current) return;
+        loadedFilter.current = status;
         setBoard(result);
         setState("ready");
         if (!result.shipments.some((s) => s.id === selectedRef.current)) {
@@ -109,15 +113,21 @@ function App() {
         }
       } catch (err) {
         console.error("Failed to load shipments", err);
-        if (request === boardRequest.current) setState("error");
+        if (request !== boardRequest.current) return;
+        setFilter(loadedFilter.current);
+        setState("error");
       }
     },
     [selectShipment]
   );
 
   useEffect(() => {
-    loadBoard(filter);
-  }, [filter, loadBoard]);
+    loadBoard(null);
+  }, [loadBoard]);
+
+  const chooseFilter = (status: ShipmentStatus | null) => {
+    if (status !== filter) loadBoard(status);
+  };
 
   const counts = Object.fromEntries((board?.statusCounts ?? []).map((c) => [c.status, c.count]));
   const shipments = board?.shipments ?? [];
@@ -126,7 +136,7 @@ function App() {
     state === "loading"
       ? "Scanning the network…"
       : state === "error"
-        ? "Lost the signal to the shipments API. Hit refresh to retry."
+        ? "Lost the signal to the shipments API. Try again."
         : `Tracking ${shipments.length} ${shipments.length === 1 ? "shipment" : "shipments"}${filter ? ` · ${STATUS_LABELS[filter]}` : ""}.`;
 
   const detailText =
@@ -176,7 +186,7 @@ function App() {
         </header>
 
         <nav className="flex flex-wrap gap-2.5" aria-label="Filter by status">
-          <button type="button" className="filter-chip" aria-pressed={filter === null} onClick={() => setFilter(null)}>
+          <button type="button" className="filter-chip" aria-pressed={filter === null} onClick={() => chooseFilter(null)}>
             All <span className="filter-count">{board?.total ?? "–"}</span>
           </button>
           {STATUSES.map((s) => (
@@ -186,7 +196,7 @@ function App() {
               className="filter-chip"
               data-status={s}
               aria-pressed={filter === s}
-              onClick={() => setFilter(s)}
+              onClick={() => chooseFilter(s)}
             >
               {STATUS_LABELS[s]} <span className="filter-count">{counts[s] ?? "–"}</span>
             </button>

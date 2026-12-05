@@ -39,7 +39,7 @@ const shipments = computed(() => board.value?.shipments ?? [])
 
 const statusText = computed(() => {
   if (state.value === 'loading') return 'Loading shipments…'
-  if (state.value === 'error') return 'Couldn’t reach the shipments API. Try refreshing.'
+  if (state.value === 'error') return 'Couldn’t reach the shipments API. Try again.'
   const n = shipments.value.length
   return `${n} ${n === 1 ? 'shipment' : 'shipments'}${filter.value ? ` · ${STATUS_LABELS[filter.value]}` : ' on the move'}`
 })
@@ -67,7 +67,10 @@ async function load() {
     }
   } catch (err) {
     console.error('Failed to load shipments', err)
-    if (request === boardRequest) state.value = 'error'
+    if (request !== boardRequest) return
+    // Put the chip back on the filter the rows on screen were loaded with.
+    filter.value = board.value?.status ?? null
+    state.value = 'error'
   }
 }
 

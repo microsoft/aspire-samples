@@ -97,6 +97,19 @@ describe('AppComponent', () => {
     expect(app['selectedId']()).toBe('CTS-48214387');
   });
 
+  it('puts the chip back on the loaded filter when a filter change fails', () => {
+    const { fixture, el } = render();
+    const app = fixture.componentInstance;
+    app['setFilter']('exception');
+    httpMock.expectOne('api/shipments?status=exception').flush('down', { status: 503, statusText: 'Service Unavailable' });
+    fixture.detectChanges();
+    expect(app['filter']()).toBeNull();
+    expect(el.querySelectorAll('.shipments .shipment').length).toBe(2);
+    expect(el.querySelector('.status')?.textContent).toContain('Could not reach the shipments API');
+    app['setFilter']('exception');
+    httpMock.expectOne('api/shipments?status=exception');
+  });
+
   it('never shows the previous shipment while another one loads or fails', () => {
     const { fixture, el } = render();
     fixture.componentInstance['select']('CTS-48214101');

@@ -48,7 +48,7 @@
   </div>
   <p class="status" role="status" aria-live="polite">{{ statusText }}</p>
 
-  @if (state() === 'error') {
+  @if (state() === 'error' && !board()) {
     <div class="notice">
       <span class="notice-icon" aria-hidden="true"><mat-icon>cloud_off</mat-icon></span>
       <p class="notice-text">We couldn’t reach the shipments API right now.</p>

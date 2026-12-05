@@ -85,7 +85,8 @@ export class AppComponent implements OnInit {
         error: (err) => {
           console.error('Failed to load shipments', err);
           if (request === this.boardRequest) {
-            this.board.set(null);
+            // Put the chip back on the filter the cards on screen were loaded with.
+            this.filter.set(this.board()?.status ?? null);
             this.state.set('error');
           }
           span.setStatus({ code: SpanStatusCode.ERROR, message: String(err?.message ?? err) });
@@ -146,7 +147,7 @@ export class AppComponent implements OnInit {
       case 'loading':
         return 'Loading shipments…';
       case 'error':
-        return 'Could not reach the shipments API. Select refresh to try again.';
+        return 'Could not reach the shipments API. Try again.';
       default: {
         const shown = this.board()?.shipments.length ?? 0;
         const filter = this.filter();

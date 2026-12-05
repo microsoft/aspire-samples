@@ -18,6 +18,8 @@ function App() {
   // can't overwrite a newer filter or selection.
   const boardRequest = useRef(0);
   const detailRequest = useRef(0);
+  // The filter the rows on screen were loaded with, so a failed filter change can put the chip back.
+  const loadedFilter = useRef(null);
 
   const selectShipment = useCallback((id) => {
     const request = ++detailRequest.current;
@@ -42,6 +44,7 @@ function App() {
   const loadBoard = useCallback(
     async (status) => {
       const request = ++boardRequest.current;
+      setFilter(status);
       setState("loading");
       try {
         const query = status ? `?status=${encodeURIComponent(status)}` : "";
@@ -49,6 +52,7 @@ function App() {
           getJson(`api/shipments${query}`)
         );
         if (request !== boardRequest.current) return;
+        loadedFilter.current = status;
         setBoard(result);
         setState("ready");
         if (!result.shipments.some((s) => s.id === selectedRef.current)) {
@@ -56,15 +60,21 @@ function App() {
         }
       } catch (err) {
         console.error("Failed to load shipments", err);
-        if (request === boardRequest.current) setState("error");
+        if (request !== boardRequest.current) return;
+        setFilter(loadedFilter.current);
+        setState("error");
       }
     },
     [selectShipment]
   );
 
   useEffect(() => {
-    loadBoard(filter);
-  }, [filter, loadBoard]);
+    loadBoard(null);
+  }, [loadBoard]);
+
+  const chooseFilter = (status) => {
+    if (status !== filter) loadBoard(status);
+  };
 
   const counts = Object.fromEntries((board?.statusCounts ?? []).map((c) => [c.status, c.count]));
   const shipments = board?.shipments ?? [];
@@ -112,7 +122,7 @@ function App() {
             type="button"
             className={styles.filter}
             aria-pressed={filter === null}
-            onClick={() => setFilter(null)}
+            onClick={() => chooseFilter(null)}
           >
             All <span className={styles.count}>{board?.total ?? "–"}</span>
           </button>
@@ -123,7 +133,7 @@ function App() {
               className={styles.filter}
               data-status={s}
               aria-pressed={filter === s}
-              onClick={() => setFilter(s)}
+              onClick={() => chooseFilter(s)}
             >
               {STATUS_LABELS[s]} <span className={styles.count}>{counts[s] ?? "–"}</span>
             </button>
