@@ -16,8 +16,7 @@
     <!-- These services are referenced by path from file-based AppHosts, not by a solution. -->
     <CandidateStandaloneProjects Include="$(SamplesDir)image-gallery/api/api.csproj;
                                           $(SamplesDir)image-gallery/worker/worker.csproj;
-                                          $(SamplesDir)polyglot-task-queue/worker-csharp/worker-csharp.csproj;
-                                          $(SamplesDir)vite-csharp-postgres/api/Api.csproj" />
+                                          $(SamplesDir)polyglot-task-queue/worker-csharp/worker-csharp.csproj" />
     <!-- File-based service apps are the .cs files that start with a shebang ("#!/usr/bin/env dotnet").
          Files they pull in with #:include have no shebang, so they're not built on their own. -->
     <CandidateFileBasedServiceApps Include="$(SamplesDir)**/*.cs" Exclude="$(NodeModules);$(SamplesDir)**/bin/**;$(SamplesDir)**/obj/**;$(SamplesDir)**/apphost.cs" />

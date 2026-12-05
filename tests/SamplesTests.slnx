@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="../samples/terminals/basics-csharp/tests/Notes.Tests.csproj" />
   <Project Path="SamplesIntegrationTests/SamplesIntegrationTests.csproj" />
   <Project Path="../samples/maildev-mailkit/MailDev.Hosting.Tests/MailDev.Hosting.Tests.csproj" />
   <Project Path="../samples/maildev-mailkit/MailKit.Client.Tests/MailKit.Client.Tests.csproj" />
