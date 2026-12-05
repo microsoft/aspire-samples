@@ -28,7 +28,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
         try
         {
             await app.StartAsync().WaitAsync(StartStopTimeout);
-            await app.WaitForResourcesAsync().WaitAsync(StartStopTimeout);
+            await app.WaitForResourcesAsync(StartStopTimeout);
 
             //app.EnsureNoErrorsLogged();
         }
@@ -56,14 +56,14 @@ public class AppHostTests(ITestOutputHelper testOutput)
 
         var appHostPath = $"{appHostName}.dll";
         var appHost = await DistributedApplicationTestFactory.CreateAsync(appHostPath, testOutput);
-        var projects = appHost.Resources.OfType<ProjectResource>();
+        var projects = appHost.Resources.OfType<DotnetProjectResource>();
         await using var app = await appHost.BuildAsync().WaitAsync(BuildStopTimeout);
         Exception? testException = null;
 
         try
         {
             await app.StartAsync().WaitAsync(StartStopTimeout);
-            await app.WaitForResourcesAsync().WaitAsync(StartStopTimeout);
+            await app.WaitForResourcesAsync(StartStopTimeout);
 
             if (testEndpoints.WaitForResources?.Count > 0)
             {
