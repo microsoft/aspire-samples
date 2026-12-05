@@ -72,6 +72,8 @@ The `DatabaseMigrations.MigrationService` project contains the EF Core migration
 
 3. View the new migration files in the `Migrations` folder of the `DatabaseMigrations.MigrationService` project. The next time the app runs, the migration worker applies `AddPatientPhone` in its own `apply migration AddPatientPhone` span.
 
+    If you change the model but skip this step, `MigrateAsync` fails with a pending model changes error. The worker then exits with code `1`, and the API doesn't start.
+
 > [!NOTE]
 > To remove the unapplied migration you need to run `dotnet ef migrations remove --force`.  The `--force` switch tells the tool to avoid connecting to the database
 
@@ -88,9 +90,9 @@ If using the .NET CLI, run `dotnet run` from the `DatabaseMigrations.AppHost` di
 When the app starts up, the `DatabaseMigrations.MigrationService` background worker runs against the SQL Server container. The migration service:
 
 - Creates the `clinicdb` database if it doesn't exist.
-- Applies each pending migration one at a time.
+- Applies the pending migrations with a single `MigrateAsync` call. EF Core takes its migration lock before it reads the migration history, so a second worker can't make it revert migrations, and it fails if the model has changes that no migration captures.
 - Seeds 6 clinicians, 12 patients, and 30 upcoming appointments if the database is empty.
-- Stops itself once it's done. The dashboard shows it as **Finished** with exit code `0`, and the `api` resource starts.
+- Stops itself once it's done. The dashboard shows it as **Finished** with exit code `0`, and the `api` resource starts. If any step fails, the worker logs the error and exits with code `1`, so the `api` doesn't start.
 
 Because the SQL Server container is persistent, later runs find the schema already up to date and skip seeding. Use the **Reset database** command to see the full migration path again.
 
@@ -101,8 +103,8 @@ Because the SQL Server container is persistent, later runs find the schema alrea
 ![Aspire dashboard resources page with sqlserver, clinicdb and the api running, the migration worker stopped after finishing, and the api actions menu open on the Reset database command with its description (light theme)](./images/database-migrations-dashboard-resources-light.png#gh-light-mode-only)
 ![Aspire dashboard resources page with sqlserver, clinicdb and the api running, the migration worker stopped after finishing, and the api actions menu open on the Reset database command with its description (dark theme)](./images/database-migrations-dashboard-resources-dark.png#gh-dark-mode-only)
 
-- **migration** starts once SQL Server is ready. It applies migrations, seeds the data, and then stops. **api** waits for it with `WaitForCompletion`, so the API never serves requests against a missing or partly migrated schema.
-- On the **api** resource, run **Reset database**. After a confirmation prompt, it calls the development-only `POST /dev/reset-database` endpoint, which drops `clinicdb`, and then starts the **migration** resource again to recreate the schema and re-seed the data. The command is registered only in run mode. The AppHost generates a key for each run, passes it to the API as `RESET_DATABASE_KEY`, and the command sends it in an `X-Reset-Key` header (`PrepareRequest`). The API maps the endpoint only when it has that key and returns `401` to requests without it.
+- **migration** starts once SQL Server is ready. It applies migrations, seeds the data, and then stops. **api** waits for it with `WaitForCompletion`, so the API never serves requests against a missing or partly migrated schema. A `BackgroundService` that throws stops the host but still exits with code `0`, so the worker sets `Environment.ExitCode = 1` when it fails. That non-zero exit code is what keeps **api** from starting.
+- On the **api** resource, run **Reset database**. After a confirmation prompt, it calls the development-only `POST /dev/reset-database` endpoint, which drops `clinicdb`, and then starts the **migration** resource again to recreate the schema and re-seed the data. The command waits for that run and succeeds only if the worker exits with code `0`. If the rebuild fails, the command reports the exit code and you can run it again. Until the rebuild finishes, the API's clinic endpoints return errors because the database is missing or incomplete. The command is registered only in run mode. The AppHost generates a key for each run, passes it to the API as `RESET_DATABASE_KEY`, and the command sends it in an `X-Reset-Key` header (`PrepareRequest`). The API maps the endpoint only when it has that key and returns `401` to requests without it.
 - On the **api** resource, open **API reference (Scalar)** to try the endpoints, or **OpenAPI JSON** to view the raw document.
 
 ![Aspire dashboard details page for the migration resource showing State Finished with exit code 0, the console output from seeding, structured log counts and five migrate clinicdb traces (light theme)](./images/database-migrations-migration-finished-light.png#gh-light-mode-only)
@@ -117,7 +119,7 @@ Select the **migration** resource to see its **Finished** state, exit code, and 
 
 - **migration: migrate clinicdb**: the root span from the `ContosoClinic.Migrations` activity source. It carries `clinic.migrations.pending` and `clinic.migrations.already_applied`. Its children are:
   - `ensure database clinicdb`, which has `clinic.database.created` and an event when the database is created.
-  - One `apply migration <Name>` span per migration, with `clinic.migration.id` and `clinic.migration.name`. Each contains the SQL spans for that migration (`CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, and the `__EFMigrationsHistory` insert).
+  - One `apply migration <Name>` span per migration, with `clinic.migration.id` and `clinic.migration.name`. Each contains the SQL spans for that migration (`CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, and the `__EFMigrationsHistory` insert). The worker applies every pending migration with one `MigrateAsync` call. `MigrationTracker` starts a span from each of EF Core's `MigrationApplying` events, which the worker subscribes to with `LogTo` in `Program.cs`.
   - `seed clinic data`, with `clinic.seed.clinicians`, `clinic.seed.patients`, and `clinic.seed.appointments`, or `clinic.seed.skipped` when the data already exists.
 - **api: POST /api/appointments**: the booking request, including the clinician and patient lookups, the overlap check, and the `INSERT`. The overlap check and the `INSERT` run in one serializable transaction, so two concurrent requests for the same slot can't both succeed. Each SQL span shows `db.query.text`, `db.namespace`, and `db.system.name`.
 

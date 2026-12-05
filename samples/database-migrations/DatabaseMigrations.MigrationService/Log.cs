@@ -32,9 +32,9 @@ internal static partial class Log
 
     [LoggerMessage(EventId = 2008, Level = LogLevel.Error,
         Message = "Migration {MigrationId} failed")]
-    public static partial void MigrationFailed(this ILogger logger, Exception exception, string migrationId);
+    public static partial void MigrationFailed(this ILogger logger, Exception? exception, string migrationId);
 
     [LoggerMessage(EventId = 2009, Level = LogLevel.Critical,
-        Message = "Clinic database initialization failed; dependent services won't start")]
+        Message = "Clinic database initialization failed; exiting with code 1 so dependent services don't start")]
     public static partial void InitializationFailed(this ILogger logger, Exception exception);
 }

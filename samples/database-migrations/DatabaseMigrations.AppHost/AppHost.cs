@@ -39,7 +39,8 @@ if (builder.ExecutionContext.IsRunMode)
     var resetKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     api.WithEnvironment("RESET_DATABASE_KEY", resetKey);
 
-    // The API drops the database (dev-only endpoint), then the command restarts the migration worker to rebuild it
+    // The API drops the database (dev-only endpoint), then the command restarts the migration worker to rebuild it and
+    // waits for that run to finish
     api.WithHttpCommand("/dev/reset-database", "Reset database", commandName: "reset-database", commandOptions: new()
     {
         Description = "Drops the clinic database and re-runs the migration worker, which re-applies every migration and re-seeds the sample data.",
@@ -59,7 +60,22 @@ if (builder.ExecutionContext.IsRunMode)
             }
 
             var commands = context.Services.GetRequiredService<ResourceCommandService>();
-            return await commands.ExecuteCommandAsync(migrationService.Resource, KnownResourceCommands.StartCommand, context.CancellationToken);
+            var started = await commands.ExecuteCommandAsync(migrationService.Resource, KnownResourceCommands.StartCommand, context.CancellationToken);
+            if (!started.Success)
+            {
+                return CommandResults.Failure($"The database was dropped, but the migration worker didn't start ({started.Message}). Run Reset database again to retry.");
+            }
+
+            // Starting the worker only launches it; wait for this run to stop and check its exit code
+            var notifications = context.Services.GetRequiredService<ResourceNotificationService>();
+            var stopped = await notifications.WaitForResourceAsync(
+                migrationService.Resource.Name,
+                e => KnownResourceStates.TerminalStates.Contains(e.Snapshot.State?.Text),
+                context.CancellationToken);
+
+            return stopped.Snapshot.ExitCode == 0
+                ? CommandResults.Success()
+                : CommandResults.Failure($"The migration worker stopped with exit code {stopped.Snapshot.ExitCode?.ToString() ?? "unknown"} before the database was rebuilt. Check its logs, then run Reset database again.");
         }
     });
 }

@@ -13,6 +13,7 @@ GET {{ApiService_HostAddress}}/api/appointments/1
 Accept: application/json
 
 ### Book an appointment
+# startsAt must be in the future, at most one year ahead, and on a 15-minute boundary. Change it if this date has passed.
 POST {{ApiService_HostAddress}}/api/appointments
 Content-Type: application/json
 

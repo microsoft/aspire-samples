@@ -2,18 +2,18 @@ using System.Diagnostics;
 using DatabaseMigrations.ApiModel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace DatabaseMigrations.MigrationService;
 
 /// <summary>
-/// Creates the clinic database, applies pending EF Core migrations one at a time, seeds reference data,
-/// and then stops so the AppHost can start the API (which uses WaitForCompletion on this worker).
+/// Creates the clinic database, applies pending EF Core migrations, seeds reference data, and then stops so the AppHost can
+/// start the API (which uses WaitForCompletion on this worker). It exits with code 1 if any step fails.
 /// </summary>
 public sealed class ClinicDbInitializer(
     IServiceProvider serviceProvider,
     MigrationTelemetry telemetry,
+    MigrationTracker migrationTracker,
     ILogger<ClinicDbInitializer> logger,
     IHostApplicationLifetime hostApplicationLifetime) : BackgroundService
 {
@@ -34,16 +34,19 @@ public sealed class ClinicDbInitializer(
             await EnsureDatabaseAsync(dbContext, databaseName, cancellationToken);
             await ApplyMigrationsAsync(dbContext, databaseName, cancellationToken);
             await SeedAsync(dbContext, cancellationToken);
+            logger.MigrationCompleted(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         }
         catch (Exception ex)
         {
             activity?.AddException(ex);
             activity?.SetStatus(ActivityStatusCode.Error);
             logger.InitializationFailed(ex);
-            throw;
+
+            // A BackgroundService that throws stops the host, but the process still exits with code 0. Set a non-zero exit code
+            // so the AppHost sees the failure and WaitForCompletion keeps the API from starting.
+            Environment.ExitCode = 1;
         }
 
-        logger.MigrationCompleted(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         hostApplicationLifetime.StopApplication();
     }
 
@@ -77,6 +80,7 @@ public sealed class ClinicDbInitializer(
 
     private async Task ApplyMigrationsAsync(ClinicDbContext dbContext, string databaseName, CancellationToken cancellationToken)
     {
+        // For logs and metrics only: MigrateAsync reads the history again once it holds EF Core's migration lock
         var applied = (await dbContext.Database.GetAppliedMigrationsAsync(cancellationToken)).ToList();
         var pending = (await dbContext.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
 
@@ -86,40 +90,22 @@ public sealed class ClinicDbInitializer(
         Activity.Current?.SetTag("clinic.migrations.pending", pending.Count);
         Activity.Current?.SetTag("clinic.migrations.already_applied", applied.Count);
 
-        // Apply migrations one at a time (instead of a single MigrateAsync) so each gets its own span, log, and duration
-        var migrator = dbContext.GetService<IMigrator>();
-        var strategy = dbContext.Database.CreateExecutionStrategy();
-
-        foreach (var migrationId in pending)
+        // A single MigrateAsync with no target migration takes EF Core's migration lock, applies whatever is still pending
+        // (so it never reverts migrations that another worker applied first), and fails if the model has changes that no
+        // migration captures. MigrationTracker turns its per-migration events into spans, logs, and metrics.
+        migrationTracker.Begin(databaseName);
+        try
         {
-            var migrationName = migrationId[(migrationId.IndexOf('_') + 1)..];
-
-            using var activity = MigrationTelemetry.ActivitySource.StartActivity($"apply migration {migrationName}");
-            activity?.SetTag("db.namespace", databaseName);
-            activity?.SetTag("clinic.migration.id", migrationId);
-            activity?.SetTag("clinic.migration.name", migrationName);
-
-            var startedAt = Stopwatch.GetTimestamp();
-            try
-            {
-                await strategy.ExecuteAsync(() => migrator.MigrateAsync(migrationId, cancellationToken));
-            }
-            catch (Exception ex)
-            {
-                telemetry.MigrationApplied(migrationName, Stopwatch.GetElapsedTime(startedAt), succeeded: false);
-                activity?.AddException(ex);
-                activity?.SetStatus(ActivityStatusCode.Error);
-                logger.MigrationFailed(ex, migrationId);
-                throw;
-            }
-
-            var elapsed = Stopwatch.GetElapsedTime(startedAt);
-            telemetry.MigrationApplied(migrationName, elapsed, succeeded: true);
-            activity?.AddEvent(new("clinic.migration.applied"));
-            logger.MigrationApplied(migrationId, elapsed.TotalMilliseconds);
+            await dbContext.Database.MigrateAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            migrationTracker.End(succeeded: false, ex);
+            throw;
         }
 
-        logger.SchemaUpToDate(databaseName, pending.LastOrDefault() ?? applied.LastOrDefault());
+        migrationTracker.End(succeeded: true);
+        logger.SchemaUpToDate(databaseName, dbContext.Database.GetMigrations().LastOrDefault());
     }
 
     private async Task SeedAsync(ClinicDbContext dbContext, CancellationToken cancellationToken)

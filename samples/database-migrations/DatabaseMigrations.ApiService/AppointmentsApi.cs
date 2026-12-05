@@ -10,6 +10,7 @@ namespace DatabaseMigrations.ApiService;
 public static class AppointmentsApi
 {
     private const int MaxResults = 100;
+    private static readonly TimeSpan s_slotLength = TimeSpan.FromMinutes(15);
     private static readonly int[] s_allowedDurations = [15, 30, 45, 60, 90];
 
     public static IEndpointRouteBuilder MapClinicApi(this IEndpointRouteBuilder routes)
@@ -245,7 +246,7 @@ public static class AppointmentsApi
         {
             errors[nameof(request.StartsAt)] = ["Appointments can be booked at most one year ahead."];
         }
-        else if (request.StartsAt.Minute % 15 != 0 || request.StartsAt.Second != 0)
+        else if (request.StartsAt.UtcTicks % s_slotLength.Ticks != 0)
         {
             errors[nameof(request.StartsAt)] = ["Appointments start on a 15-minute boundary."];
         }

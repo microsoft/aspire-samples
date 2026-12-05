@@ -51,6 +51,11 @@ builder.Services.AddOpenApi(options =>
 
     options.AddSchemaTransformer((schema, context, _) =>
     {
+        // A week from today at 14:30 UTC, so the example request can be sent as-is: the API only books future,
+        // quarter-hour slots
+        var exampleDay = DateOnly.FromDateTime(context.ApplicationServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime.AddDays(7));
+        var exampleStartsAt = $"{exampleDay:O}T14:30:00+00:00";
+
         if (context.JsonTypeInfo.Type == typeof(BookAppointmentRequest))
         {
             schema.Examples =
@@ -59,7 +64,7 @@ builder.Services.AddOpenApi(options =>
                 {
                     ["clinicianId"] = 2,
                     ["patientId"] = 5,
-                    ["startsAt"] = "2026-12-01T14:30:00+00:00",
+                    ["startsAt"] = exampleStartsAt,
                     ["durationMinutes"] = 30,
                     ["reason"] = "Chest pain follow-up"
                 }
@@ -77,7 +82,7 @@ builder.Services.AddOpenApi(options =>
                     ["specialty"] = "Cardiology",
                     ["patientId"] = 5,
                     ["patientName"] = "Isabella Rossi",
-                    ["startsAt"] = "2026-12-01T14:30:00+00:00",
+                    ["startsAt"] = exampleStartsAt,
                     ["durationMinutes"] = 30,
                     ["reason"] = "Chest pain follow-up",
                     ["status"] = "Scheduled",
