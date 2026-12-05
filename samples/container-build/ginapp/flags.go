@@ -34,6 +34,11 @@ type TargetingRule struct {
 	Variant   string   `json:"variant"`
 }
 
+// equal reports whether r and other have the same attribute, values, and variant.
+func (r TargetingRule) equal(other TargetingRule) bool {
+	return r.Attribute == other.Attribute && r.Variant == other.Variant && slices.Equal(r.Values, other.Values)
+}
+
 // Allocation is one slice of a percentage rollout. A flag's allocations add up to 100.
 type Allocation struct {
 	Variant string `json:"variant"`

@@ -327,7 +327,7 @@ func changedFields(before, after Flag) []string {
 	add("enabled", before.Enabled != after.Enabled)
 	add("defaultVariant", before.DefaultVariant != after.DefaultVariant)
 	add("offVariant", before.OffVariant != after.OffVariant)
-	add("rules", fmt.Sprint(before.Rules) != fmt.Sprint(after.Rules))
+	add("rules", !slices.EqualFunc(before.Rules, after.Rules, TargetingRule.equal))
 	add("rollout", !slices.Equal(before.Rollout, after.Rollout))
 	return changed
 }

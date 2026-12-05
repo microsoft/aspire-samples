@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,13 +41,18 @@ func newAdminAPI(api *flagAPI, port int) *adminAPI {
 	}
 }
 
+// simulationSummary is the Simulate traffic command's result. Served counts the variants served per flag, and
+// Evaluations is their total. Unresolved counts, per flag and error code, the flags that the bulk endpoint answered
+// with an error instead of a variant (for example a flag that was deleted). FailedRequests counts requests that didn't
+// succeed at all, such as the retired flag's 404s.
 type simulationSummary struct {
-	Shoppers    int                       `json:"shoppers"`
-	Requests    int                       `json:"requests"`
-	Evaluations int                       `json:"evaluations"`
-	Errors      int                       `json:"errors"`
-	Served      map[string]map[string]int `json:"served"`
-	DurationMs  int64                     `json:"durationMs"`
+	Shoppers       int                       `json:"shoppers"`
+	Requests       int                       `json:"requests"`
+	FailedRequests int                       `json:"failedRequests"`
+	Evaluations    int                       `json:"evaluations"`
+	Served         map[string]map[string]int `json:"served"`
+	Unresolved     map[string]map[string]int `json:"unresolved,omitempty"`
+	DurationMs     int64                     `json:"durationMs"`
 }
 
 type shopper struct {
@@ -80,23 +86,26 @@ func (a *adminAPI) simulate(c *gin.Context) {
 	defer span.End()
 
 	start := time.Now()
-	summary := simulationSummary{Shoppers: shoppers, Served: map[string]map[string]int{}}
+	summary := simulationSummary{Shoppers: shoppers, Served: map[string]map[string]int{}, Unresolved: map[string]map[string]int{}}
+	unresolved := 0
 	var mu sync.Mutex
 	visits := make(chan shopper)
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			for s := range visits {
-				requests, served, errs := a.visit(ctx, s)
+				requests, failed, evaluations := a.visit(ctx, s)
 				mu.Lock()
 				summary.Requests += requests
-				summary.Errors += errs
-				for _, e := range served {
-					if summary.Served[e.FlagKey] == nil {
-						summary.Served[e.FlagKey] = map[string]int{}
+				summary.FailedRequests += failed
+				for _, e := range evaluations {
+					if e.ErrorCode != "" {
+						increment(summary.Unresolved, e.FlagKey, e.ErrorCode)
+						unresolved++
+					} else {
+						increment(summary.Served, e.FlagKey, e.Variant)
+						summary.Evaluations++
 					}
-					summary.Served[e.FlagKey][e.Variant]++
-					summary.Evaluations++
 				}
 				mu.Unlock()
 			}
@@ -110,15 +119,18 @@ func (a *adminAPI) simulate(c *gin.Context) {
 	summary.DurationMs = time.Since(start).Milliseconds()
 
 	span.SetAttributes(attribute.Int("featureflags.simulation.requests", summary.Requests),
+		attribute.Int("featureflags.simulation.failed_requests", summary.FailedRequests),
 		attribute.Int("featureflags.simulation.evaluations", summary.Evaluations),
-		attribute.Int("featureflags.simulation.errors", summary.Errors))
+		attribute.Int("featureflags.simulation.unresolved", unresolved))
 	a.api.logger.InfoContext(ctx, "Simulated storefront traffic", "shoppers", shoppers, "requests", summary.Requests,
-		"evaluations", summary.Evaluations, "errors", summary.Errors, "duration_ms", summary.DurationMs)
+		"failed_requests", summary.FailedRequests, "evaluations", summary.Evaluations, "unresolved", unresolved,
+		"duration_ms", summary.DurationMs)
 	c.JSON(http.StatusOK, summary)
 }
 
-// visit simulates one shopper's page view and returns the requests made, the evaluations served, and the errors.
-func (a *adminAPI) visit(ctx context.Context, s shopper) (requests int, served []Evaluation, errs int) {
+// visit simulates one shopper's page view. It returns the requests made, how many of them failed, and the flag
+// evaluations the API returned, including the ones it answered with an error code.
+func (a *adminAPI) visit(ctx context.Context, s shopper) (requests, failed int, evaluations []Evaluation) {
 	ctx, span := tracer.Start(ctx, "storefront visit", trace.WithAttributes(
 		attribute.String("featureflags.simulation.page", s.page),
 		attrContextID.String(s.TargetingKey),
@@ -130,7 +142,7 @@ func (a *adminAPI) visit(ctx context.Context, s shopper) (requests int, served [
 	call := func(path string, body any, result any) {
 		requests++
 		if err := a.post(ctx, path, body, result); err != nil {
-			errs++
+			failed++
 			span.AddEvent("request failed", trace.WithAttributes(attribute.String("url.path", path), attribute.String("error.message", err.Error())))
 		}
 	}
@@ -138,23 +150,40 @@ func (a *adminAPI) visit(ctx context.Context, s shopper) (requests int, served [
 	if flags := pageFlags[s.page]; s.page != "checkout" {
 		var response bulkEvaluation
 		call("/evaluate", bulkEvaluationRequest{Context: s.EvaluationContext, Flags: flags}, &response)
-		served = append(served, response.Flags...)
+		evaluations = append(evaluations, response.Flags...)
 	} else {
 		for _, key := range flags {
 			var e Evaluation
 			call("/flags/"+key+"/evaluate", evaluationRequest{Context: s.EvaluationContext}, &e)
 			if e.FlagKey != "" {
-				served = append(served, e)
+				evaluations = append(evaluations, e)
 			}
 		}
 	}
 	if s.Attributes["platform"] == "ios" && rand.IntN(4) == 0 {
 		call("/flags/"+retiredFlag+"/evaluate", evaluationRequest{Context: s.EvaluationContext}, nil)
 	}
-	if errs > 0 {
-		span.SetStatus(codes.Error, fmt.Sprintf("%d of %d requests failed", errs, requests))
+
+	var problems []string
+	if failed > 0 {
+		problems = append(problems, fmt.Sprintf("%d of %d requests failed", failed, requests))
 	}
-	return requests, served, errs
+	// The bulk endpoint answers 200 even when it can't resolve a flag (for example a deleted one), and reports that
+	// flag with an error code instead of a variant.
+	unresolved := 0
+	for _, e := range evaluations {
+		if e.ErrorCode != "" {
+			unresolved++
+			span.AddEvent("flag not resolved", trace.WithAttributes(attrFlagKey.String(e.FlagKey), attrErrorType.String(strings.ToLower(e.ErrorCode))))
+		}
+	}
+	if unresolved > 0 {
+		problems = append(problems, fmt.Sprintf("%d of %d flags not resolved", unresolved, len(evaluations)))
+	}
+	if len(problems) > 0 {
+		span.SetStatus(codes.Error, strings.Join(problems, "; "))
+	}
+	return requests, failed, evaluations
 }
 
 func (a *adminAPI) post(ctx context.Context, path string, body, result any) error {
@@ -205,6 +234,14 @@ func newShopper() shopper {
 		},
 		page: pick(map[string]int{"home": 40, "product": 35, "checkout": 25}),
 	}
+}
+
+// increment adds one to counts[key][value].
+func increment(counts map[string]map[string]int, key, value string) {
+	if counts[key] == nil {
+		counts[key] = map[string]int{}
+	}
+	counts[key][value]++
 }
 
 // pick returns a key with probability proportional to its weight.

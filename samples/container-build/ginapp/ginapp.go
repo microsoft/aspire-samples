@@ -16,6 +16,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Shutdown drains in-flight requests and then flushes telemetry, each with its own deadline so that a slow request
+// can't use up the flush time. Air waits longer than both together (kill_delay in .air.toml) before it force-kills the
+// app on a hot reload.
+const (
+	drainTimeout = 5 * time.Second
+	flushTimeout = 5 * time.Second
+)
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -69,12 +77,14 @@ func main() {
 		logger.Info("Shutting down; draining in-flight requests")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancelDrain()
+	if err := server.Shutdown(drainCtx); err != nil {
 		logger.Error("Graceful shutdown failed", "error", err)
 	}
-	if err := shutdownTelemetry(shutdownCtx); err != nil {
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), flushTimeout)
+	defer cancelFlush()
+	if err := shutdownTelemetry(flushCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to flush telemetry: %v\n", err)
 	}
 }

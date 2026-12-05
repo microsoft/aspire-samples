@@ -43,7 +43,7 @@ This sample includes **hot reload** for local development! The Go application us
 - **[Air](https://github.com/air-verse/air)** - A live reload tool for Go that watches for file changes and rebuilds automatically
 - **Polling-based file watching** - Configured to work reliably with Docker bind mounts on Windows
 
-When you edit a `.go` file, `openapi.json`, or `scalar.html` in the `ginapp` directory, Air automatically detects the change, rebuilds the Go binary, and restarts the app in just a few seconds—without rebuilding the entire container. Air sends `SIGINT` first, so the app drains in-flight requests and flushes its telemetry before it restarts. This provides a much faster development feedback loop compared to full container rebuilds.
+When you edit a `.go` file, `openapi.json`, or `scalar.html` in the `ginapp` directory, Air automatically detects the change, rebuilds the Go binary, and restarts the app in just a few seconds—without rebuilding the entire container. Air sends `SIGINT` first and waits up to 12 seconds (`kill_delay` in [.air.toml](./ginapp/.air.toml)) for the app to exit, so the app can drain in-flight requests and flush its telemetry (at most 5 seconds each) before it restarts. This provides a much faster development feedback loop compared to full container rebuilds.
 
 ### How it works
 
@@ -114,7 +114,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`
 - **ginapp** is a **Container** resource. Its image is built from `ginapp/Dockerfile.dev` and tagged with a content hash, and the **goversion** parameter is listed under **Parameters**.
 - Its URLs are **Feature flags API**, **API reference (Scalar)**, and **OpenAPI JSON**. The health check probes `/health`.
 - Commands (run mode only):
-  - **Simulate traffic** sends 40 storefront shoppers (home, product, and checkout page views from the US, Europe, Japan, Brazil, and Australia, on web, iOS, and Android) through the API and returns a JSON summary of the variants served. Some shoppers use an outdated iOS app that still asks for the retired `checkout.gift-wrap-upsell` flag, which produces realistic `404` errors.
+  - **Simulate traffic** sends 40 storefront shoppers (home, product, and checkout page views from the US, Europe, Japan, Brazil, and Australia, on web, iOS, and Android) through the API and returns a JSON summary of the variants served (`served`), the flags the API couldn't resolve, by error code (`unresolved`, for example after you delete a product page flag), and the requests that failed (`failedRequests`). Some shoppers use an outdated iOS app that still asks for the retired `checkout.gift-wrap-upsell` flag, which produces realistic `404` errors.
   - **Advance express-pay rollout** moves `checkout.express-pay` to its next rollout stage, after a confirmation.
   - **Reset flags** restores the seeded catalog, after a confirmation.
 

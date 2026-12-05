@@ -16,7 +16,10 @@ tmp_dir = "tmp"
   include_dir = []
   include_ext = ["go", "html", "json"]
   include_file = []
-  kill_delay = "3s"
+  # Air sends SIGINT (send_interrupt) and waits up to kill_delay for the app to exit before it force-kills it. The app
+  # needs at most 10 s to drain requests and flush telemetry (drainTimeout + flushTimeout in ginapp.go) and usually
+  # exits in milliseconds; Air restarts as soon as it does, so this upper bound doesn't slow down reloads.
+  kill_delay = "12s"
   log = "build-errors.log"
   poll = true
   poll_interval = 500
