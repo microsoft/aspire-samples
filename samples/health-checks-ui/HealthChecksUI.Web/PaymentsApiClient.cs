@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace HealthChecksUI.Web;
@@ -5,8 +6,9 @@ namespace HealthChecksUI.Web;
 /// <summary>Reads the payments gateway's public status and recent payments.</summary>
 public sealed class PaymentsApiClient(HttpClient httpClient)
 {
-    public Task<GatewayStatus?> GetStatusAsync(CancellationToken cancellationToken = default) =>
-        httpClient.GetFromJsonAsync<GatewayStatus>("/api/status", cancellationToken);
+    public async Task<GatewayStatus> GetStatusAsync(CancellationToken cancellationToken = default) =>
+        await httpClient.GetFromJsonAsync<GatewayStatus>("/api/status", cancellationToken)
+            ?? throw new JsonException("The payments API returned an empty status.");
 
     public async Task<Payment[]> GetRecentPaymentsAsync(int limit, CancellationToken cancellationToken = default) =>
         await httpClient.GetFromJsonAsync<Payment[]>($"/api/payments?limit={limit}", cancellationToken) ?? [];
@@ -15,6 +17,7 @@ public sealed class PaymentsApiClient(HttpClient httpClient)
 [JsonConverter(typeof(JsonStringEnumConverter<ComponentStatus>))]
 public enum ComponentStatus
 {
+    Pending,
     Operational,
     Degraded,
     Outage
@@ -36,7 +39,7 @@ public sealed record ComponentHealth(
     ComponentStatus Status,
     string? Description,
     int? LatencyMs,
-    double AvailabilityPercent,
+    double? AvailabilityPercent,
     IReadOnlyList<ComponentStatus> History);
 
 public sealed record StatusChange(

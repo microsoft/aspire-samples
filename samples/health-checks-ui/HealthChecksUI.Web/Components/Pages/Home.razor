@@ -35,7 +35,7 @@
             <div class="banner-body">
                 <p class="banner-title">@status.Summary</p>
                 <p class="banner-meta">
-                    @operational of @status.Components.Count dependencies operational · checked every @status.CheckIntervalSeconds s
+                    @(status.Status == ComponentStatus.Pending ? "No health check has completed yet" : $"{operational} of {status.Components.Count} dependencies operational") · checked every @status.CheckIntervalSeconds s
                     @if (status.CheckedAt is { } checkedAt)
                     {
                         <span> · updated @StatusDisplay.Utc(checkedAt)</span>
@@ -83,7 +83,7 @@
                                 </div>
                                 <div>
                                     <dt>Availability</dt>
-                                    <dd>@component.AvailabilityPercent.ToString("0.#", CultureInfo.InvariantCulture)%</dd>
+                                    <dd>@(component.AvailabilityPercent is double availability ? $"{availability.ToString("0.#", CultureInfo.InvariantCulture)}%" : "—")</dd>
                                 </div>
                                 <div>
                                     <dt>Failure status</dt>
@@ -200,8 +200,9 @@
             status = await PaymentsApi.GetStatusAsync(_disposed.Token);
             unavailable = false;
         }
-        // The resilience handler reports timeouts and an open circuit breaker as Polly's ExecutionRejectedException
-        catch (Exception ex) when (ex is HttpRequestException or Polly.ExecutionRejectedException or TaskCanceledException && !_disposed.IsCancellationRequested)
+        // The resilience handler reports timeouts and an open circuit breaker as Polly's ExecutionRejectedException, and a
+        // response that isn't a valid status throws JsonException. Either way, show the status as unavailable until a poll succeeds.
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or Polly.ExecutionRejectedException or TaskCanceledException && !_disposed.IsCancellationRequested)
         {
             status = null;
             unavailable = true;

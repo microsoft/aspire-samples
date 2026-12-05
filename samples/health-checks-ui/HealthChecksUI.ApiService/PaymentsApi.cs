@@ -35,7 +35,9 @@ public static class PaymentsApi
                 {
                     return TypedResults.Problem(
                         title: $"{ex.Dependency.DisplayName} unavailable",
-                        detail: $"{ex.Message} {ex.Dependency.ImpactWhenDown} Retry the payment later.",
+                        detail: ex.IsRetrySafe
+                            ? $"{ex.Message} {ex.Dependency.ImpactWhenDown} Retry the payment later."
+                            : $"{ex.Message} The card network may already have authorized it, so a retry could charge the card twice.",
                         statusCode: StatusCodes.Status503ServiceUnavailable,
                         extensions: new Dictionary<string, object?> { ["dependency"] = ex.Dependency.Name });
                 }
@@ -102,6 +104,7 @@ public static class PaymentsApi
             .WithDescription($"""
                 Returns the status of the gateway's dependencies for a public status page. A background health check publisher
                 checks them every {GatewayStatusMonitor.CheckInterval.TotalSeconds} seconds and keeps the last {GatewayStatusMonitor.HistoryLength} results.
+                Until the first check completes, every dependency is `Pending` and has no availability.
                 Unlike the detailed `/healthz` endpoint that HealthChecksUI polls, this response contains no exception details.
                 """);
 
@@ -127,7 +130,8 @@ public static class PaymentsApi
                     statusCode: StatusCodes.Status404NotFound);
             }
 
-            if (!Enum.TryParse<DependencyMode>(mode, ignoreCase: true, out var dependencyMode))
+            // Match the mode names only: Enum.TryParse also accepts numbers and comma-separated names, including undefined values
+            if (Enum.GetNames<DependencyMode>().FirstOrDefault(name => name.Equals(mode, StringComparison.OrdinalIgnoreCase)) is not { } modeName)
             {
                 return TypedResults.Problem(
                     title: "Unknown mode",
@@ -135,6 +139,7 @@ public static class PaymentsApi
                     statusCode: StatusCodes.Status400BadRequest);
             }
 
+            var dependencyMode = Enum.Parse<DependencyMode>(modeName);
             simulated.Mode = dependencyMode;
             logger.IncidentSimulated(simulated.Name, dependencyMode);
             return TypedResults.Ok(new DependencyModeChange(simulated.Name, dependencyMode));

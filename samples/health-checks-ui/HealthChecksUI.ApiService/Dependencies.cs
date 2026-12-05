@@ -79,6 +79,9 @@ public sealed class DependencyUnavailableException(DependencyInfo dependency, st
     : Exception(message, innerException)
 {
     public DependencyInfo Dependency { get; } = dependency;
+
+    /// <summary>False when the failure came after the card network answered, so a retry could authorize the payment twice.</summary>
+    public bool IsRetrySafe { get; init; } = true;
 }
 
 /// <summary>The gateway's dependencies, in the order the status page lists them.</summary>

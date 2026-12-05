@@ -73,7 +73,11 @@ public sealed class PaymentGateway(
             }
             catch (Exception ex) when (ex is RedisException or TimeoutException)
             {
-                throw new DependencyUnavailableException(dependencies.PaymentStore, "The payment store (Redis) is unreachable.", ex);
+                // The card network has already answered, so a retry could authorize the payment again
+                throw new DependencyUnavailableException(dependencies.PaymentStore, "The payment store (Redis) is unreachable, so the payment wasn't recorded.", ex)
+                {
+                    IsRetrySafe = false
+                };
             }
 
             outcome = status == PaymentStatus.Approved ? "approved" : "declined";

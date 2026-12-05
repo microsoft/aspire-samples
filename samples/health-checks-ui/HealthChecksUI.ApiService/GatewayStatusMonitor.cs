@@ -5,9 +5,11 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace HealthChecksUI.ApiService;
 
 [JsonConverter(typeof(JsonStringEnumConverter<ComponentStatus>))]
-[Description("A status page state: `Operational` (healthy), `Degraded`, or `Outage` (unhealthy).")]
+[Description("A status page state: `Pending` (no health check has completed yet), `Operational` (healthy), `Degraded`, or `Outage` (unhealthy).")]
 public enum ComponentStatus
 {
+    // Declared first so it sorts below every measured status when the overall status takes the worst one
+    Pending,
     Operational,
     Degraded,
     Outage
@@ -15,9 +17,9 @@ public enum ComponentStatus
 
 [Description("The current status of the payments gateway and its dependencies.")]
 public sealed record GatewayStatus(
-    [property: Description("The overall status: the worst status of any dependency.")] ComponentStatus Status,
+    [property: Description("The overall status: the worst status of any dependency, or `Pending` until the first health check completes.")] ComponentStatus Status,
     [property: Description("A one-line summary of the overall status.")] string Summary,
-    [property: Description("When the dependencies were last checked.")] DateTimeOffset? CheckedAt,
+    [property: Description("When the dependencies were last checked, or null until the first health check completes.")] DateTimeOffset? CheckedAt,
     [property: Description("How often the gateway checks its dependencies, in seconds.")] int CheckIntervalSeconds,
     [property: Description("Each dependency's status and recent check history.")] IReadOnlyList<ComponentHealth> Components,
     [property: Description("The most recent status changes, newest first.")] IReadOnlyList<StatusChange> RecentChanges);
@@ -28,10 +30,10 @@ public sealed record ComponentHealth(
     [property: Description("The dependency's display name.")] string DisplayName,
     [property: Description("Who provides the dependency.")] string Provider,
     [property: Description("Whether payments fail when this dependency is down. Non-critical dependencies have fallbacks.")] bool IsCritical,
-    [property: Description("The latest status.")] ComponentStatus Status,
+    [property: Description("The latest status, or `Pending` until the first health check completes.")] ComponentStatus Status,
     [property: Description("The latest health check description.")] string? Description,
     [property: Description("How long the latest health check took, in milliseconds.")] int? LatencyMs,
-    [property: Description("The percentage of recent checks that weren't an outage.")] double AvailabilityPercent,
+    [property: Description("The percentage of recent checks that weren't an outage, or null until the first health check completes.")] double? AvailabilityPercent,
     [property: Description("The recent check results, oldest first.")] IReadOnlyList<ComponentStatus> History);
 
 [Description("A change in a dependency's status.")]
@@ -129,16 +131,17 @@ public sealed class GatewayStatusMonitor(
                     dependency.DisplayName,
                     dependency.Provider,
                     dependency.IsCritical,
-                    hasLatest ? ToComponentStatus(latest.Status) : ComponentStatus.Operational,
+                    hasLatest ? ToComponentStatus(latest.Status) : ComponentStatus.Pending,
                     hasLatest ? latest.Description : "Waiting for the first health check.",
                     hasLatest && latest.Status != HealthStatus.Unhealthy ? (int)Math.Ceiling(latest.Duration.TotalMilliseconds) : null,
-                    history.Length == 0 ? 100 : Math.Round(100.0 * history.Count(s => s != ComponentStatus.Outage) / history.Length, 1),
+                    history.Length == 0 ? null : Math.Round(100.0 * history.Count(s => s != ComponentStatus.Outage) / history.Length, 1),
                     history);
             }).ToList();
 
-            var overall = components.Count == 0 ? ComponentStatus.Operational : components.Max(c => c.Status);
+            var overall = components.Count == 0 ? ComponentStatus.Pending : components.Max(c => c.Status);
             var summary = overall switch
             {
+                ComponentStatus.Pending => "Waiting for the first health check",
                 ComponentStatus.Outage => "Payments are disrupted",
                 ComponentStatus.Degraded => "Degraded performance",
                 _ => "All systems operational"

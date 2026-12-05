@@ -13,7 +13,8 @@
     margin-bottom: 1.75rem;
 }
 
-.status-banner[data-state="idle"] {
+/* Waiting for the first status report or health check */
+[data-state="idle"] {
     --state: var(--ink-faint);
     --state-soft: transparent;
 }

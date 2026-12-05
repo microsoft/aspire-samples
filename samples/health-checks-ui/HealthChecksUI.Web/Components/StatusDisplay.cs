@@ -10,6 +10,7 @@ public static class StatusDisplay
 
     public static string Label(ComponentStatus status) => status switch
     {
+        ComponentStatus.Pending => "Pending",
         ComponentStatus.Degraded => "Degraded",
         ComponentStatus.Outage => "Outage",
         _ => "Operational"
@@ -18,6 +19,7 @@ public static class StatusDisplay
     /// <summary>The <c>data-state</c> value the stylesheets color by.</summary>
     public static string State(ComponentStatus status) => status switch
     {
+        ComponentStatus.Pending => "idle",
         ComponentStatus.Degraded => "warn",
         ComponentStatus.Outage => "down",
         _ => "ok"
@@ -25,6 +27,7 @@ public static class StatusDisplay
 
     public static MarkupString Icon(ComponentStatus status) => status switch
     {
+        ComponentStatus.Pending => Icons.Activity,
         ComponentStatus.Degraded => Icons.CircleAlert,
         ComponentStatus.Outage => Icons.CircleX,
         _ => Icons.CircleCheck

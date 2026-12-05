@@ -29,7 +29,8 @@ The sample consists of these projects:
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), for the `#:include` directives
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, because the apps target .NET 10
 
 ## Running the app
 
@@ -78,7 +79,7 @@ The HealthChecksUI container polls each project's detailed `/healthz` endpoint e
 | `GET` | `/api/payments?limit=20` | The most recent payments, newest first (`limit` from 1 to 50) |
 | `GET` | `/api/payments/{paymentId}` | A payment processed in the last 24 hours, or a `404` problem |
 | `GET` | `/api/merchants` | The merchants that can take payments |
-| `GET` | `/api/status` | The live status of every dependency, its recent check history, and recent status changes. The status page reads it |
+| `GET` | `/api/status` | The live status of every dependency, its recent check history, and recent status changes. Until the first health check completes, every dependency is `Pending` with no availability. The status page reads it |
 
 `HealthChecksUI.ApiService/HealthChecksUI.ApiService.http` has a request for each case.
 
@@ -217,6 +218,7 @@ The AppHost also adds `WithHealthReportCheck` (in `HealthReportCheckExtensions.c
 This sample is built for local development and demos. Before you deploy it, address these known limitations:
 
 - **The payments API has no authentication, authorization, or rate limiting.** `POST /api/payments`, `GET /api/payments`, and `/api/status` accept any caller. `apiservice` has no external endpoints, so in Docker Compose and Azure Container Apps only other services in the environment can reach it. Add authentication, authorization, and rate limiting before you give `apiservice` public endpoints.
+- **Payment requests aren't idempotent.** The gateway records a payment in Redis after the card network answers, so when Redis fails at that point the card may be authorized even though the payment wasn't recorded. That `503` problem says a retry could charge the card twice, rather than asking the caller to retry. A production gateway takes an idempotency key with each payment and records the key and the outcome atomically, so a retry returns the original outcome instead of authorizing the card again.
 - **The status page is public.** The status page and its **Payments** page have no sign-in, and the Payments page lists recent payment IDs, merchants, amounts, and decline reasons. That's fine for simulated data; add authentication before you show real transaction data.
 - **The HealthChecksUI dashboard is published without authentication.** `WithExternalHttpEndpoints()` makes it public when deployed, and it shows every check's description, data, and exception message, including Redis diagnostics with internal host names. Put it behind a reverse proxy that requires sign-in, or remove `WithExternalHttpEndpoints()`.
 - **The detailed `/healthz` endpoint has no authentication.** It's served only on the dedicated health checks port, which isn't published, but any service that can reach that port inside the Docker Compose network or Azure Container Apps environment can read it. Add `RequireAuthorization` if other workloads share that network.

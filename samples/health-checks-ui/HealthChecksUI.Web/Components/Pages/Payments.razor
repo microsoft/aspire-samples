@@ -61,8 +61,8 @@
             <li class="kpi">
                 <span class="kpi-icon" aria-hidden="true">@Icons.Clock</span>
                 <p class="kpi-label">Median processing</p>
-                <p class="kpi-value">@latencies[latencies.Length / 2].ToString("0", CultureInfo.InvariantCulture) ms</p>
-                <p class="kpi-meta">p95 @latencies[(int)(latencies.Length * 0.95)].ToString("0", CultureInfo.InvariantCulture) ms</p>
+                <p class="kpi-value">@Median(latencies).ToString("0", CultureInfo.InvariantCulture) ms</p>
+                <p class="kpi-meta">p95 @Percentile(latencies, 95).ToString("0", CultureInfo.InvariantCulture) ms</p>
             </li>
             <li class="kpi">
                 <span class="kpi-icon" aria-hidden="true">@Icons.ShieldCheck</span>
@@ -125,10 +125,18 @@
         {
             payments = await PaymentsApi.GetRecentPaymentsAsync(PaymentLimit);
         }
-        catch (Exception ex) when (ex is HttpRequestException or Polly.ExecutionRejectedException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or Polly.ExecutionRejectedException)
         {
             unavailable = true;
             Logger.PaymentsUnavailable(ex);
         }
     }
+
+    // The middle value, or the mean of the two middle values for an even count
+    private static double Median(double[] sorted) => sorted.Length % 2 == 1
+        ? sorted[sorted.Length / 2]
+        : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2;
+
+    // Nearest-rank percentile: the smallest value that at least p% of the values are at or below
+    private static double Percentile(double[] sorted, int p) => sorted[(int)Math.Ceiling(p * sorted.Length / 100.0) - 1];
 }
