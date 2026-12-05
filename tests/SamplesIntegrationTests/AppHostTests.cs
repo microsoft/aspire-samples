@@ -28,7 +28,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
         try
         {
             await app.StartAsync().WaitAsync(StartStopTimeout);
-            await app.WaitForResourcesAsync().WaitAsync(StartStopTimeout);
+            await app.WaitForResourcesAsync(StartStopTimeout);
 
             //app.EnsureNoErrorsLogged();
         }
@@ -63,7 +63,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
         try
         {
             await app.StartAsync().WaitAsync(StartStopTimeout);
-            await app.WaitForResourcesAsync().WaitAsync(StartStopTimeout);
+            await app.WaitForResourcesAsync(StartStopTimeout);
 
             if (testEndpoints.WaitForResources?.Count > 0)
             {
