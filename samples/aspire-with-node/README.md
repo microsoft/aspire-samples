@@ -71,7 +71,7 @@ The `api` app exposes:
 - `GET /openapi.json` - the OpenAPI 3.1 document.
 - `GET /scalar` - the interactive Scalar API reference (`/reference` redirects here).
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`) for `400`, `404` and `502`, and include the request's `traceId`.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`) for `400`, `404` and `502`, and include the request's `traceId`. A `502` also covers an Open-Meteo response with no usable hourly forecast for a sample point, so missing data never clears a route to go.
 
 Forecasts are cached for 10 minutes per leg and window, so reloading the board or running the dashboard command stays well inside Open-Meteo's free tier (each forecast sample point counts as one call). Selecting a route sends `Cache-Control: no-cache` to re-check it with fresh forecasts. Failed or rate-limited (`429`) Open-Meteo calls are retried twice with backoff.
 

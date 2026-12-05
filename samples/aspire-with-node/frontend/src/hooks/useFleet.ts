@@ -36,8 +36,8 @@ export function useFleet() {
   const [stops, setStops] = useState<Waypoint[]>([]);
 
   // The newest request per route id. A response only updates state while it is still the newest request
-  // for its route, so a slow response for an older window, a superseded refresh, or a cancelled custom
-  // route can't overwrite newer results or clear a newer request's pending state.
+  // for its route, so a slow response for an older window, a superseded refresh, or a cancelled or edited
+  // custom route can't overwrite newer results or clear a newer request's pending state.
   const requestSeq = useRef(0);
   const latestRequest = useRef(new Map<string, number>());
   const beginRequest = useCallback((ids: string[]) => {
@@ -183,11 +183,18 @@ export function useFleet() {
     setSelectedId(CUSTOM_ROUTE_ID);
   }, []);
 
-  const addStop = useCallback((lat: number, lon: number) => {
-    setStops((current) =>
-      current.length >= MAX_STOPS ? current : [...current, { name: `Stop ${current.length + 1}`, lat, lon }],
-    );
-  }, []);
+  const addStop = useCallback(
+    (lat: number, lon: number) => {
+      if (stops.length >= MAX_STOPS) return;
+      // An assessment still in flight was for the previous stops, so drop its response.
+      beginRequest([CUSTOM_ROUTE_ID]);
+      setPending(withIds([CUSTOM_ROUTE_ID], false));
+      setStops((current) =>
+        current.length >= MAX_STOPS ? current : [...current, { name: `Stop ${current.length + 1}`, lat, lon }],
+      );
+    },
+    [beginRequest, stops.length],
+  );
 
   const clearCustomRoute = useCallback(() => {
     // Invalidate any custom assessment still in flight so its response can't restore the cancelled route.

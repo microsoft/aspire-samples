@@ -108,11 +108,18 @@ export function routeDistanceKm(waypoints: Waypoint[]): number {
   return Math.round(total);
 }
 
-/** A leg's forecast sample points: start, midpoint and end. */
+/** Wraps a longitude into [-180, 180). */
+const wrapLongitude = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+
+/**
+ * A leg's forecast sample points: start, midpoint and end. The midpoint takes the shorter way
+ * around, so a leg across the antimeridian (179° to -179°) is sampled near ±180°, not at 0°.
+ */
 export function legSamplePoints(from: Waypoint, to: Waypoint): [number, number][] {
+  const midLon = wrapLongitude(from.lon + wrapLongitude(to.lon - from.lon) / 2);
   return [
     [from.lat, from.lon],
-    [(from.lat + to.lat) / 2, (from.lon + to.lon) / 2],
+    [(from.lat + to.lat) / 2, midLon],
     [to.lat, to.lon],
   ];
 }

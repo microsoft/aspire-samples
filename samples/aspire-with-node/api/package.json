@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx --import ./src/instrumentation.ts src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "build": "tsc --noEmit"
   },
   "dependencies": {
     "@opentelemetry/api": "~1.9.1",

@@ -25,7 +25,18 @@ interface OpenMeteoLocation {
   hourly?: { time?: string[] } & Partial<Record<HourlyVariable, (number | null)[]>>;
 }
 
-/** Open-Meteo was unreachable, timed out or answered with an error. */
+// Visibility is optional (legs report minVisibilityM: null without it); the scorer needs the rest.
+const REQUIRED_VARIABLES = HOURLY_VARIABLES.filter((variable) => variable !== 'visibility');
+
+/**
+ * A point is usable when it has forecast hours and at least one value for every required
+ * variable. Without this check, missing data would score as calm weather and clear the route.
+ */
+const isUsable = ({ hourly }: OpenMeteoLocation) =>
+  Boolean(hourly?.time?.length) &&
+  REQUIRED_VARIABLES.every((variable) => hourly?.[variable]?.some((value) => value !== null));
+
+/** Open-Meteo was unreachable, timed out, or answered with an error or an unusable forecast. */
 export class UpstreamError extends Error {
   override name = 'UpstreamError';
 }
@@ -135,6 +146,11 @@ export async function fetchHourlyForecasts(
     const locations = Array.isArray(body) ? body : [body];
     if (locations.length !== points.length) {
       throw new UpstreamError(`Open-Meteo returned ${locations.length} locations for ${points.length} points`);
+    }
+    // Throwing here also keeps the unusable response out of the cache.
+    const unusable = locations.findIndex((location) => !isUsable(location));
+    if (unusable !== -1) {
+      throw new UpstreamError(`Open-Meteo returned no usable hourly forecast for point ${unusable + 1} of ${points.length}`);
     }
     outcome = 'success';
     const forecasts = locations.map(({ hourly = {} }) =>

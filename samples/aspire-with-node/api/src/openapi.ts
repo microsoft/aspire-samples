@@ -86,6 +86,8 @@ export const openApiDocument = {
       '',
       'Forecasts are cached for 10 minutes per leg and window, which keeps a full fleet assessment well inside the Open-Meteo free tier. Send `Cache-Control: no-cache` to re-check with fresh forecasts.',
       '',
+      'If Open-Meteo returns no usable hourly forecast for a sample point, the assessment fails with `502` instead of treating the missing data as clear weather.',
+      '',
       'Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a `traceId` you can paste into the Aspire dashboard.',
     ].join('\n'),
     license: { name: 'MIT', identifier: 'MIT' },
