@@ -201,7 +201,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
                 { "apiservice", ["/alive", "/health", "/products", "/products/1", "/customers", "/customers/1", "/orders", "/orders/1", "/products/1/reviews", "/scalar", "/openapi/v1.json"] }
             }),
             new TestEndpoints("DatabaseMigrations.AppHost", new() {
-                { "api", ["/alive", "/health", "/"] }
+                { "api", ["/alive", "/health", "/api/clinicians", "/api/appointments", "/openapi/v1.json"] }
             })
             {
                 WaitForResources = [new("migration", KnownResourceStates.Finished)]
