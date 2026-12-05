@@ -37,7 +37,7 @@ graph LR
 | `report` | `tasks.report` | `worker-csharp` | Turns Markdown meeting notes into a structured report: sections, highlights, action items and reading time. |
 | `extract` | `tasks.extract` | `worker-node` | Pulls invoice number, PO, dates, line items, total and vendor out of an emailed invoice. |
 
-Each worker reports `processing` on the `task_status` queue and its outcome on the `results` queue. Every worker returns the same result envelope (`headline`, `facts`, `details`), whatever its language. The API keeps the latest tasks on an in-memory board (up to 500) and pushes changes to the UI as task summaries; expanding a task on the board fetches its document and result details.
+Each worker reports `processing` on the `task_status` queue and its outcome on the `results` queue. Every worker returns the same result envelope (`headline`, `facts`, `details`), whatever its language. Every publish is mandatory and waits for RabbitMQ's confirm, so a message the broker can't route to a queue fails instead of being dropped (`POST /tasks` answers `503`). The API keeps the latest tasks on an in-memory board (up to 500), where a task's first result is final, and pushes changes to the UI as task summaries; expanding a task on the board fetches its document and result details.
 
 ## What This Demonstrates
 

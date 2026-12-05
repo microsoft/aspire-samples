@@ -91,7 +91,8 @@ async def publish(channel: AbstractChannel, queue: str, payload: dict) -> None:
     with tracer.start_as_current_span(f"publish {queue}", kind=SpanKind.PRODUCER, attributes=attributes):
         headers: dict[str, str] = {}
         propagate.inject(headers)
-        # Publisher confirms are on by default, so this waits for the broker to accept the message.
+        # The channel waits for the broker's confirm, and aio-pika publishes as mandatory, so a
+        # message RabbitMQ can't route to a queue raises (on_return_raises) instead of being dropped.
         await channel.default_exchange.publish(
             Message(
                 body,
@@ -205,8 +206,8 @@ async def handle_task(channel: AbstractChannel, task: dict, span: Span) -> None:
             "worker": WORKER,
             "completedAt": datetime.now(timezone.utc).isoformat(),
             "durationMs": duration_ms,
-            "result": result,
-            "error": error,
+            # Like the other workers, send only the field that applies: neither one is nullable.
+            **({"error": error} if error else {"result": result}),
         },
     )
 
@@ -237,7 +238,7 @@ async def main() -> None:
 
     connection = await connect_robust(os.environ["MESSAGING_URI"])
     async with connection:
-        channel = await connection.channel()
+        channel = await connection.channel(on_return_raises=True)
         await channel.set_qos(prefetch_count=PREFETCH)
         queue = await channel.declare_queue(QUEUE, durable=True)
         await channel.declare_queue(STATUS_QUEUE, durable=True)

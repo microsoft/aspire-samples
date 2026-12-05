@@ -24,6 +24,9 @@ const brokerAttributes = {
 /** @type {{ connection: import('amqplib').ChannelModel, publisher: import('amqplib').ConfirmChannel } | null} */
 let state = null;
 
+/** Why RabbitMQ returned a mandatory message it couldn't route to a queue, by message id. @type {Map<string, string>} */
+const returned = new Map();
+
 export const isConnected = () => state !== null;
 
 /** AMQP header values arrive as strings or Buffers, depending on the publisher's client library. */
@@ -69,6 +72,7 @@ export async function connect(queues, prefetch, onConnected) {
     try {
       connection = await amqp.connect(brokerUrl.href);
       const publisher = await connection.createConfirmChannel();
+      publisher.on('return', (msg) => returned.set(msg.properties.messageId, msg.fields.replyText));
       const consumer = await connection.createChannel();
       for (const queue of queues) await publisher.assertQueue(queue, { durable: true });
       await consumer.prefetch(prefetch);
@@ -95,8 +99,10 @@ export async function connect(queues, prefetch, onConnected) {
 }
 
 /**
- * Publishes a JSON message under a PRODUCER span and waits for the broker's confirm. The span's
- * context is injected into the message headers, so the consumer's span becomes its child.
+ * Publishes a JSON message under a PRODUCER span and waits for the broker's confirm. The message is
+ * mandatory: a confirm only means RabbitMQ accepted it, so if no queue matches (say, the queue was
+ * deleted), the broker returns it before confirming and this rejects instead of dropping it. The
+ * span's context is injected into the message headers, so the consumer's span becomes its child.
  * @param {string} queue
  * @param {{ taskId: string } & Record<string, unknown>} message
  * @param {{ attributes?: import('@opentelemetry/api').Attributes, links?: import('@opentelemetry/api').Link[] }} [options]
@@ -126,13 +132,20 @@ export function publish(queue, message, { attributes, links } = {}) {
           body,
           {
             persistent: true,
+            mandatory: true,
             contentType: 'application/json',
             messageId,
             correlationId: message.taskId,
             timestamp: Math.floor(Date.now() / 1000),
             headers,
           },
-          (err) => (err ? reject(err) : resolve(undefined)),
+          (err) => {
+            const unroutable = returned.get(messageId);
+            returned.delete(messageId);
+            if (err) reject(err);
+            else if (unroutable) reject(Object.assign(new Error(`RabbitMQ could not route the message to ${queue} (${unroutable})`), { name: 'UnroutableMessageError' }));
+            else resolve(undefined);
+          },
         );
       });
       return span.spanContext().traceId;

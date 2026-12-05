@@ -101,7 +101,7 @@ export async function submitTask({ type, name, data }, { source = 'api', links }
   } catch (err) {
     board.remove(task.id);
     logger.error({ taskId: task.id, taskType: type, error: /** @type {Error} */ (err).message }, `Could not queue ${type} task ${task.id}`);
-    throw brokerUnavailable();
+    throw brokerUnavailable(/** @type {Error} */ (err));
   }
 
   tasksSubmitted.add(1, { 'taskqueue.task.type': type, 'taskqueue.task.source': source });
@@ -133,7 +133,12 @@ export function onResult(message, span) {
     'taskqueue.task.outcome': message.status,
     'taskqueue.worker.name': message.worker,
   });
-  const task = board.markFinished(message);
+  const { task, duplicate } = board.markFinished(message);
+  if (duplicate) {
+    span.addEvent('task.duplicate_result', { 'taskqueue.task.id': message.taskId });
+    logger.warn({ taskId: message.taskId, worker: message.worker }, `Ignored a duplicate result for task ${message.taskId} from ${message.worker}`);
+    return;
+  }
   if (!task) {
     span.addEvent('task.unknown', { 'taskqueue.task.id': message.taskId });
     return;

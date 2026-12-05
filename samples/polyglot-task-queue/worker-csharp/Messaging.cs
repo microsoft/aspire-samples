@@ -64,8 +64,9 @@ internal static class Messaging
                 : []);
 
     // Publishes under a PRODUCER span whose context is injected into the message headers, so the
-    // API's consumer span becomes its child. The channel has publisher confirms on, so this
-    // completes once the broker has accepted the message.
+    // API's consumer span becomes its child. The channel tracks publisher confirms and the message
+    // is mandatory, so this completes once RabbitMQ has routed it to the queue, and throws a
+    // PublishException if the broker returns it (no such queue) or rejects it.
     public static async Task PublishAsync<T>(IChannel channel, AmqpTcpEndpoint broker, string queue, string taskId, T message, CancellationToken cancellationToken)
     {
         var body = JsonSerializer.SerializeToUtf8Bytes(message, JsonOptions);
@@ -89,7 +90,7 @@ internal static class Messaging
 
         try
         {
-            await channel.BasicPublishAsync(string.Empty, queue, mandatory: false, properties, body, cancellationToken);
+            await channel.BasicPublishAsync(string.Empty, queue, mandatory: true, properties, body, cancellationToken);
         }
         catch (Exception ex)
         {

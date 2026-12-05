@@ -35,8 +35,8 @@ interface Task {
   completedAt?: string;
   durationMs?: number;
   traceId?: string;
-  result?: { headline: string; facts: Fact[]; details?: Record<string, unknown> } | null;
-  error?: { type: string; message: string } | null;
+  result?: { headline: string; facts: Fact[]; details?: Record<string, unknown> };
+  error?: { type: string; message: string };
 }
 
 interface WorkerStats extends Record<TaskStatus, number> {
@@ -187,6 +187,9 @@ function App() {
   }, []);
 
   const meta = TASK_TYPES[type];
+  // The editor is read-only while its document is being queued, so clearing it afterwards can't
+  // discard anything typed in the meantime.
+  const submitting = busy === 'submit';
 
   const loadSample = () => {
     const sample = samples[type];
@@ -356,6 +359,7 @@ function App() {
                   className="input"
                   value={name}
                   maxLength={120}
+                  readOnly={submitting}
                   placeholder={samples[type]?.name ?? 'document.txt'}
                   onChange={(event) => setName(event.target.value)}
                 />
@@ -364,7 +368,7 @@ function App() {
               <div className="field">
                 <div className="field-label-row">
                   <label htmlFor="task-data">Document</label>
-                  <button type="button" className="link-button" onClick={loadSample} disabled={!samples[type]}>
+                  <button type="button" className="link-button" onClick={loadSample} disabled={!samples[type] || submitting}>
                     Use sample
                   </button>
                 </div>
@@ -374,6 +378,7 @@ function App() {
                   value={data}
                   rows={7}
                   maxLength={10_000}
+                  readOnly={submitting}
                   placeholder={`${meta.input}…`}
                   aria-describedby="task-data-help"
                   onChange={(event) => setData(event.target.value)}
@@ -385,7 +390,7 @@ function App() {
 
               <button type="submit" className="button button-primary" disabled={busy !== null || !data.trim()}>
                 <Send size={16} aria-hidden="true" />
-                {busy === 'submit' ? 'Queuing…' : 'Submit task'}
+                {submitting ? 'Queuing…' : 'Submit task'}
               </button>
             </form>
 

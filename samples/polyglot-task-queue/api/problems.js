@@ -32,8 +32,15 @@ export class ProblemError extends Error {
 export const validationProblem = (errors) =>
   new ProblemError(400, 'One or more validation errors occurred.', 'See errors for the invalid fields.', { errors });
 
-export const brokerUnavailable = () =>
-  new ProblemError(503, 'Message broker unavailable', 'RabbitMQ is not reachable, so the task could not be queued. Try again shortly.');
+/** @param {Error} [cause] why publishing the task failed */
+export const brokerUnavailable = (cause) =>
+  new ProblemError(
+    503,
+    'Message broker unavailable',
+    cause?.name === 'UnroutableMessageError'
+      ? 'RabbitMQ has no queue for this task type, so the task could not be queued.'
+      : 'RabbitMQ is not reachable, so the task could not be queued. Try again shortly.',
+  );
 
 /**
  * @param {import('express').Request} req

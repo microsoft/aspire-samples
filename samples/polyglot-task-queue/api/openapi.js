@@ -363,7 +363,7 @@ export function buildOpenApiDocument({ simulation }) {
     },
     components: {
       responses: {
-        BrokerUnavailable: { description: 'RabbitMQ is not reachable.', content: problemJson(brokerDown) },
+        BrokerUnavailable: { description: 'RabbitMQ is not reachable, or it has no queue to route the task to.', content: problemJson(brokerDown) },
       },
       schemas: {
         TaskType: {

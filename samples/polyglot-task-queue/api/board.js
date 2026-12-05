@@ -106,20 +106,25 @@ export function markProcessing({ taskId, worker, startedAt }) {
 
 /**
  * Records a worker's outcome, plus the task's turnaround (submitted -> result) metric, also for a
- * task cleared from the board while it was in flight. Duplicate results (redeliveries) count once.
+ * task cleared from the board while it was in flight. The first result wins: a duplicate (a
+ * redelivery) changes neither the metrics nor the outcome and duration on the board.
  * @param {{ taskId: string, status: 'completed' | 'failed', worker: string, completedAt: string, durationMs: number, result?: TaskResult, error?: Task['error'] }} update
+ * @returns {{ task?: Task, duplicate: boolean }} the task, unless it has left the board
  */
 export function markFinished({ taskId, status, worker, completedAt, durationMs, result, error }) {
+  const task = tasks.get(taskId);
+  if (task && (task.status === 'completed' || task.status === 'failed')) return { task, duplicate: true };
+
   const submitted = retire(taskId);
   if (submitted) {
     const turnaround = (Date.parse(completedAt) - Date.parse(submitted.createdAt)) / 1000;
     if (turnaround >= 0) taskTurnaround.record(turnaround, { 'taskqueue.task.type': submitted.type, 'taskqueue.task.outcome': status });
   }
-  const task = tasks.get(taskId);
-  if (!task) return undefined; // cleared from the board while it was in flight
-  Object.assign(task, { status, worker, completedAt, durationMs, result, error });
+  if (!task) return { duplicate: false }; // cleared from the board while it was in flight
+  // Only the field that applies: `result` and `error` are optional, never null.
+  Object.assign(task, { status, worker, completedAt, durationMs }, result && { result }, error && { error });
   changed();
-  return task;
+  return { task, duplicate: false };
 }
 
 /** The latest tasks plus totals by status and per task type (one type per worker), as pushed to the UI. */
