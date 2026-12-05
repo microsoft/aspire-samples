@@ -48,7 +48,30 @@ public sealed class SampleData(InspectionService inspections, InspectionDbContex
         ]
     };
 
-    public async Task<SeedResult> SeedAsync(CancellationToken cancellationToken = default)
+    // Only one seed runs at a time. Without this, a retry that overlaps a seed that's still running (for example after the
+    // client gave up waiting) reads the same missing assets and seeds them again. The lock is per process, which is enough
+    // for this sample's single blazorweb instance; with several replicas, guard the seed in the database instead.
+    private static readonly SemaphoreSlim s_seedLock = new(1, 1);
+
+    /// <summary>Seeds the sample assets that don't have an inspection yet. Returns <see langword="null"/> if another seed is still running.</summary>
+    public async Task<SeedResult?> TrySeedAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await s_seedLock.WaitAsync(0, cancellationToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            return await SeedAsync(cancellationToken);
+        }
+        finally
+        {
+            s_seedLock.Release();
+        }
+    }
+
+    private async Task<SeedResult> SeedAsync(CancellationToken cancellationToken)
     {
         // Each sample asset gets one inspection, and assets that already have one are skipped. That makes the seed safe
         // to retry: if a request fails partway or its response is lost, running it again only adds what's missing.

@@ -117,12 +117,15 @@ public static class InspectionsApi
 
         if (environment.IsDevelopment())
         {
-            api.MapPost("/dev/seed", async (SampleData sampleData, CancellationToken cancellationToken) =>
-                    TypedResults.Ok(await sampleData.SeedAsync(cancellationToken)))
+            api.MapPost("/dev/seed", async Task<Results<Ok<SeedResult>, ProblemHttpResult>> (SampleData sampleData, CancellationToken cancellationToken) =>
+                    await sampleData.TrySeedAsync(cancellationToken) is { } result
+                        ? TypedResults.Ok(result)
+                        : TypedResults.Problem(title: "A seed is already running", detail: "Wait for it to finish, then run the seed again to add anything that's still missing.", statusCode: StatusCodes.Status409Conflict))
                 .WithTags("Development")
                 .WithName("SeedSampleData")
                 .WithSummary("Seed sample data")
-                .WithDescription("Development only. Records one inspection for each of 10 facility assets across the past week, each with a nameplate capture and a CSV reading log. Assets that already have an inspection are skipped, so it's safe to run again or retry after an error.");
+                .WithDescription("Development only. Records one inspection for each of 10 facility assets across the past week, each with a nameplate capture and a CSV reading log. Assets that already have an inspection are skipped, so it's safe to run again or retry after an error. Only one seed runs at a time: a request that arrives while another is still running gets a 409.")
+                .ProducesProblem(StatusCodes.Status409Conflict);
         }
     }
 
