@@ -29,12 +29,21 @@ interface OpenMeteoLocation {
 const REQUIRED_VARIABLES = HOURLY_VARIABLES.filter((variable) => variable !== 'visibility');
 
 /**
- * A point is usable when it has forecast hours and at least one value for every required
- * variable. Without this check, missing data would score as calm weather and clear the route.
+ * A point is usable when it has forecast hours and every required variable has a value for
+ * each of them. The scorer reads index i of each series for `time[i]`, so the series must line
+ * up with the timestamps. Without this check, missing data would score as calm weather and
+ * clear the route.
  */
-const isUsable = ({ hourly }: OpenMeteoLocation) =>
-  Boolean(hourly?.time?.length) &&
-  REQUIRED_VARIABLES.every((variable) => hourly?.[variable]?.some((value) => value !== null));
+const isUsable = ({ hourly }: OpenMeteoLocation) => {
+  const hours = hourly?.time?.length ?? 0;
+  return (
+    hours > 0 &&
+    REQUIRED_VARIABLES.every((variable) => {
+      const values = hourly?.[variable];
+      return values?.length === hours && values.every((value) => value !== null);
+    })
+  );
+};
 
 /** Open-Meteo was unreachable, timed out, or answered with an error or an unusable forecast. */
 export class UpstreamError extends Error {
