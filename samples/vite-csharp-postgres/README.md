@@ -40,7 +40,7 @@ flowchart LR
 
 ## Running
 
-Requires the .NET 11 SDK (for `#:include`; the API targets .NET 10), the .NET 10 runtime, the Aspire CLI, Node.js, and a Docker-compatible container runtime. Run from this sample directory:
+Requires the .NET 11 SDK (for `#:include`; the API targets .NET 10), the .NET 10 SDK or the .NET 10 runtime plus the ASP.NET Core 10 runtime, the Aspire CLI, Node.js, and a Docker-compatible container runtime. Run from this sample directory:
 
 ```bash
 aspire run
