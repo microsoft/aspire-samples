@@ -8,11 +8,11 @@ public record ImageDto(
     [property: Description("The sanitized file name supplied at upload, e.g. `field-chronograph-watch.jpg`.")] string FileName,
     [property: Description("The detected image content type (`image/jpeg`, `image/png`, `image/gif` or `image/webp`).")] string ContentType,
     [property: Description("Size of the original upload in bytes.")] long Size,
-    [property: Description("Whether the thumbnail worker has generated the 300×300 catalog thumbnail.")] bool ThumbnailProcessed,
+    [property: Description("`processing` until the worker saves the catalog thumbnail, then `ready`. `failed` means every attempt failed; the \"Reprocess all thumbnails\" dashboard command retries it.")] ThumbnailStatus ThumbnailStatus,
     [property: Description("When the photo was uploaded (UTC).")] DateTime UploadedAt)
 {
     public static ImageDto FromImage(Image image) =>
-        new(image.Id, image.FileName, image.ContentType, image.Size, image.ThumbnailProcessed, image.UploadedAt);
+        new(image.Id, image.FileName, image.ContentType, image.Size, image.ThumbnailStatus, image.UploadedAt);
 }
 
 [Description("An antiforgery request token. Send it in the `RequestVerificationToken` header on uploads and deletes.")]

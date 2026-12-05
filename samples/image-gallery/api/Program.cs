@@ -28,6 +28,7 @@
 #:include Log.cs
 #:include ../shared/Extensions.cs
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Api.Data;
@@ -53,7 +54,11 @@ builder.Services.AddScoped<PhotoIngestService>();
 builder.Services.AddProblemDetails();
 
 // The web defaults accept numbers as strings, which documents every integer as "integer | string" in OpenAPI
-builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+});
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer((document, _, _) =>
@@ -64,7 +69,7 @@ builder.Services.AddOpenApi(options =>
             Version = "v1",
             Description = """
                 Upload product photos for an e-commerce catalog. Originals are stored in Azure Blob Storage, metadata in Azure SQL,
-                and a queue-triggered worker generates 300×300 catalog thumbnails. Uploads are limited to 10 MB and 40 megapixels (JPEG, PNG, GIF or WebP).
+                and a queue-triggered worker generates catalog thumbnails scaled to fit within 300×300. Uploads are limited to 10 MB and 40 megapixels (JPEG, PNG, GIF or WebP).
                 Errors are returned as [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details.
                 """
         };
@@ -89,7 +94,7 @@ builder.Services.AddOpenApi(options =>
                     ["fileName"] = "field-chronograph-watch.jpg",
                     ["contentType"] = "image/jpeg",
                     ["size"] = 42783,
-                    ["thumbnailProcessed"] = true,
+                    ["thumbnailStatus"] = "ready",
                     ["uploadedAt"] = "2026-11-23T09:41:00Z"
                 }
             ];

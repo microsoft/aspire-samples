@@ -151,7 +151,19 @@ public sealed class PhotoIngestService(
         telemetry.PhotoUploaded(photo.Format, source, size);
         logger.PhotoUploaded(image.Id, sanitizedFileName, size, photo.Format);
 
-        await RequestThumbnailAsync(image, "upload", cancellationToken);
+        // The photo is in the catalog now, so finish queuing its thumbnail even if the caller disconnects.
+        // If the queue can't be reached, show the thumbnail as failed instead of processing forever.
+        try
+        {
+            await RequestThumbnailAsync(image, "upload", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.ThumbnailRequestFailed(ex, image.Id);
+            image.ThumbnailProcessed = true;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+
         return image;
     }
 

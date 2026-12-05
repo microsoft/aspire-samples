@@ -3,7 +3,7 @@
 ![Lumina catalog photo studio with eight product photos and their generated thumbnails (light theme)](./images/image-gallery-app-light.png#gh-light-mode-only)
 ![Lumina catalog photo studio with eight product photos and their generated thumbnails (dark theme)](./images/image-gallery-app-dark.png#gh-dark-mode-only)
 
-**Lumina** is the product-photo pipeline behind an e-commerce catalog. Merchandisers upload studio shots for a home & lifestyle store; the API stores each original in Azure Blob Storage, records it in Azure SQL, and queues a request for a queue-triggered worker that renders the 300×300 thumbnails the storefront grid uses. Demonstrates event-driven Container Apps Jobs with queue-based autoscaling, managed identity authentication, and Azure SQL free tier - **can run entirely within Azure free tier limits**.
+**Lumina** is the product-photo pipeline behind an e-commerce catalog. Merchandisers upload studio shots for a home & lifestyle store; the API stores each original in Azure Blob Storage, records it in Azure SQL, and queues a request for a queue-triggered worker that renders the storefront grid's thumbnails, scaled to fit within 300×300. Demonstrates event-driven Container Apps Jobs with queue-based autoscaling, managed identity authentication, and Azure SQL free tier - **can run entirely within Azure free tier limits**.
 
 One upload produces **one distributed trace** across the upload API, the blob write, the SQL insert, the queue message (the W3C trace context travels inside the message), the worker's processing, the thumbnail write, and the SQL update. Domain metrics, source-generated structured logs, a documented OpenAPI reference, and two dashboard commands make the pipeline easy to explore in the Aspire dashboard.
 
@@ -40,10 +40,11 @@ flowchart LR
 ### Event-Driven Thumbnail Processing
 
 1. **Upload**: A merchandiser uploads a product photo → the API validates the image bytes (JPEG, PNG, GIF or WebP, up to 10 MB and 40 megapixels), saves the original to Azure Blob Storage and its metadata to Azure SQL
-2. **Queue**: The API enqueues a thumbnail request to Azure Storage Queue, carrying the upload's W3C `traceparent` in the message body
+2. **Queue**: The API enqueues a thumbnail request to Azure Storage Queue, carrying the upload's W3C `traceparent` in the message body. It finishes sending even if the uploader disconnects, and marks the thumbnail as failed if the queue can't be reached. (A production app would also write the request to an outbox table in the same transaction as the photo, so a crash between the two can't lose it.)
 3. **Trigger**: Azure monitors queue depth and automatically starts a Container Apps Job instance
 4. **Process**: Job processes messages in batches (up to 10), continues the upload's trace, generates thumbnails using SkiaSharp, and marks the photo ready in SQL
-5. **Scale Down**: After 2 empty polls (~5 seconds), job exits; new instances start automatically when messages arrive
+5. **Retry**: A failed attempt is retried when its message becomes visible again (after 5 minutes). After the third failed attempt the worker marks the thumbnail as failed and deletes the message; the gallery shows the failure, and **Reprocess all thumbnails** queues it again
+6. **Scale Down**: After 2 empty polls (~5 seconds), job exits; new instances start automatically when messages arrive
 
 ### Local Development vs Production
 
@@ -68,7 +69,7 @@ flowchart LR
 
 ## Running Locally
 
-Requires the .NET 11 SDK (for multi-file `#:include` support), the .NET 10 runtime, the Aspire CLI, Node.js, and a container runtime. The AppHost (`apphost.cs`), API (`api/Program.cs`), and worker (`worker/Program.cs`) are file-based C# apps targeting .NET 10. Package references and included source files are declared in each entry point; launch profiles live in the adjacent `.run.json` files.
+Requires the .NET 11 SDK (for multi-file `#:include` support); the .NET 10 SDK, or the .NET 10 runtime plus the ASP.NET Core 10 runtime; the Aspire CLI; Node.js; and a container runtime. The AppHost (`apphost.cs`), API (`api/Program.cs`), and worker (`worker/Program.cs`) are file-based C# apps targeting .NET 10. Package references and included source files are declared in each entry point; launch profiles live in the adjacent `.run.json` files.
 
 The worker uses the Web SDK only to provide the ASP.NET Core framework needed by `shared/Extensions.cs`; it still runs a background host, not a web server.
 
@@ -87,7 +88,7 @@ No Azure resources required - uses Azurite emulator and SQL Server container. Op
 
 - **frontend** links to the **Catalog photo studio**. **api** links to **API reference (Scalar)** and **OpenAPI JSON**. **storage** (Azurite) and **sql** (SQL Server) run as local containers.
 - **Upload sample photos** (highlighted on the `api` row) calls the development-only `POST /api/operations/sample-photos`. It runs eight bundled product photos through the same pipeline as a browser upload and returns `{"uploaded":8,"photos":[...]}`.
-- **Reprocess all thumbnails** asks for confirmation, then calls `POST /api/operations/reprocess-thumbnails`. It marks every photo as processing, re-queues a thumbnail request for each one, and returns `{"queued":8}`. Run it a few times to populate the worker's metrics.
+- **Reprocess all thumbnails** asks for confirmation, then calls `POST /api/operations/reprocess-thumbnails`. It re-queues a thumbnail request for every photo and returns `{"queued":8}`. Photos keep their current thumbnail until the worker replaces it, and failed photos show as processing again, so this is also how you retry a failed thumbnail. Run it a few times to populate the worker's metrics.
 - Both commands add an `X-Lumina-Operation` header in `PrepareRequest`. The operations return `400` without it, so another web page can't trigger them with a plain form post. To call them from Scalar or curl, set the header to any value.
 
 ### Traces
@@ -135,13 +136,13 @@ Open **API reference (Scalar)** on the `api` resource (served at `/scalar` in De
 | --- | --- | --- |
 | `GET` | `/api/images` | List catalog photos, newest first (`skip`, `take` up to 100) |
 | `POST` | `/api/images` | Upload a product photo (multipart, max 10 MB and 40 megapixels); `400` for invalid images, `413` when too large |
-| `GET` | `/api/images/{id}` | Get a photo's metadata and thumbnail status |
+| `GET` | `/api/images/{id}` | Get a photo's metadata and thumbnail status (`processing`, `ready` or `failed`) |
 | `GET` | `/api/images/{id}/blob` | Download the original photo |
-| `GET` | `/api/images/{id}/thumbnail` | Download the 300×300 catalog thumbnail (`404` until it's ready) |
+| `GET` | `/api/images/{id}/thumbnail` | Download the catalog thumbnail, scaled to fit within 300×300 (`404` until it's ready) |
 | `DELETE` | `/api/images/{id}` | Delete the photo, its thumbnail and its record |
 | `GET` | `/api/antiforgery` | Get the antiforgery token required by uploads and deletes |
 | `POST` | `/api/operations/sample-photos` | Development only: upload the bundled sample photos (requires the `X-Lumina-Operation` header) |
-| `POST` | `/api/operations/reprocess-thumbnails` | Development only: re-queue every thumbnail (requires the `X-Lumina-Operation` header) |
+| `POST` | `/api/operations/reprocess-thumbnails` | Development only: re-queue every thumbnail, including failed ones (requires the `X-Lumina-Operation` header) |
 
 ## Deploying to Azure
 

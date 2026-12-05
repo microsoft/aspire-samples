@@ -5,6 +5,7 @@ using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Queues;
 using Azure.Storage.Queues.Models;
+using Microsoft.EntityFrameworkCore;
 using SkiaSharp;
 using Worker.Data;
 using Worker.Models;
@@ -149,10 +150,22 @@ public class ThumbnailWorker(
 
             if (message.DequeueCount >= MaxRetryCount)
             {
-                logger.MessageDiscarded(message.MessageId, MaxRetryCount);
+                await MarkThumbnailFailedAsync(request.ImageId, cancellationToken);
+                logger.MessageDiscarded(request.ImageId, MaxRetryCount, message.MessageId);
                 await queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
             }
         }
+    }
+
+    // The catalog shows a processed photo without a thumbnail as failed, and "Reprocess all thumbnails" retries it.
+    // A photo that still has a thumbnail from an earlier run keeps it.
+    private async Task MarkThumbnailFailedAsync(int imageId, CancellationToken cancellationToken)
+    {
+        using var scope = serviceProvider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ImageDbContext>();
+        await db.Images
+            .Where(i => i.Id == imageId && i.ThumbnailUrl == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.ThumbnailProcessed, true), cancellationToken);
     }
 
     private async Task ProcessMessageAsync(ThumbnailRequest request, QueueMessage message, QueueClient queueClient, CancellationToken cancellationToken)

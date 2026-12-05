@@ -31,4 +31,7 @@ internal static partial class Log
 
     [LoggerMessage(10, LogLevel.Error, "Catalog database initialization failed")]
     public static partial void DatabaseInitializationFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(11, LogLevel.Error, "Couldn't queue a thumbnail request for photo {ImageId}; marked its thumbnail as failed")]
+    public static partial void ThumbnailRequestFailed(this ILogger logger, Exception exception, int imageId);
 }

@@ -7,6 +7,7 @@ import {
   SunIcon,
   MoonIcon,
   ExclamationCircleIcon,
+  ExclamationTriangleIcon,
   ClockIcon,
   CheckBadgeIcon,
   ArrowPathIcon,
@@ -22,7 +23,7 @@ interface Image {
   fileName: string
   contentType: string
   size: number
-  thumbnailProcessed: boolean
+  thumbnailStatus: 'processing' | 'ready' | 'failed'
   uploadedAt: string
 }
 
@@ -85,6 +86,7 @@ function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const lastFocusedRef = useRef<HTMLElement | null>(null)
+  const latestFetchRef = useRef(0)
 
   // Fetch antiforgery token and images on mount
   useEffect(() => {
@@ -119,20 +121,23 @@ function App() {
   // Poll quickly while thumbnails are processing, and slowly otherwise so photos added
   // from the Aspire dashboard commands show up without a reload.
   useEffect(() => {
-    const hasPendingThumbnails = images.some(img => !img.thumbnailProcessed)
+    const hasPendingThumbnails = images.some(img => img.thumbnailStatus === 'processing')
     const interval = setInterval(fetchImages, hasPendingThumbnails ? 2000 : 8000)
     return () => clearInterval(interval)
   }, [images])
 
   // Keep the last good list when a request fails (for example a problem details response
-  // while SQL is unavailable); the next poll retries.
+  // while SQL is unavailable); the next poll retries. Polls and the refreshes after an upload
+  // or delete can overlap, so only the newest request updates the list: a slower, older
+  // response would bring back a photo that was just deleted.
   const fetchImages = async () => {
+    const fetchId = ++latestFetchRef.current
     try {
       const response = await fetch('/api/images')
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const data: unknown = await response.json()
       if (!Array.isArray(data)) throw new Error('Expected an array of photos')
-      setImages(data as Image[])
+      if (fetchId === latestFetchRef.current) setImages(data as Image[])
     } catch (error) {
       console.error('Failed to fetch images:', error)
     }
@@ -287,13 +292,16 @@ function App() {
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
   }
 
-  const processingCount = images.filter(img => !img.thumbnailProcessed).length
-  const readyCount = images.length - processingCount
+  const processingCount = images.filter(img => img.thumbnailStatus === 'processing').length
+  const failedCount = images.filter(img => img.thumbnailStatus === 'failed').length
+  const readyCount = images.length - processingCount - failedCount
   const statusMessage = uploading
     ? `Uploading, ${uploadProgress} percent complete.`
     : processingCount > 0
       ? `${processingCount} thumbnail${processingCount === 1 ? '' : 's'} still processing.`
-      : ''
+      : failedCount > 0
+        ? `${failedCount} thumbnail${failedCount === 1 ? '' : 's'} failed.`
+        : ''
 
   return (
     <>
@@ -316,10 +324,12 @@ function App() {
           </div>
 
           <div className={styles.topbarActions}>
-            <span className={styles.statPill}>
+            <span className={`${styles.statPill} ${processingCount === 0 && failedCount > 0 ? styles.statPillFailed : ''}`}>
               {processingCount > 0
                 ? <><ArrowPathIcon aria-hidden="true" className={styles.spinning} />{processingCount} processing</>
-                : <><CheckBadgeIcon aria-hidden="true" />All thumbnails ready</>}
+                : failedCount > 0
+                  ? <><ExclamationTriangleIcon aria-hidden="true" />{failedCount} failed</>
+                  : <><CheckBadgeIcon aria-hidden="true" />All thumbnails ready</>}
             </span>
             <button
               type="button"
@@ -341,7 +351,7 @@ function App() {
               <h1 className={styles.introTitle} id="intro-title">Product photos</h1>
               <p className={styles.introLead}>
                 Upload studio shots for the spring home &amp; lifestyle catalog. Originals land in Blob Storage
-                and a queue-triggered worker renders the 300&times;300 storefront thumbnails.
+                and a queue-triggered worker renders storefront thumbnails scaled to fit within 300&times;300.
               </p>
               <ol className={styles.pipeline} aria-label="Processing pipeline">
                 {pipeline.map(({ label, icon: Icon }) => (
@@ -422,6 +432,12 @@ function App() {
                   <dt>In queue</dt>
                   <dd>{processingCount}</dd>
                 </div>
+                {failedCount > 0 && (
+                  <div className={`${styles.stat} ${styles.statFailed}`}>
+                    <dt>Failed</dt>
+                    <dd>{failedCount}</dd>
+                  </div>
+                )}
               </dl>
             )}
           </div>
@@ -441,11 +457,17 @@ function App() {
                   <button
                     type="button"
                     className={styles.thumb}
-                    onClick={() => image.thumbnailProcessed && openLightbox(image)}
-                    disabled={!image.thumbnailProcessed}
-                    aria-label={image.thumbnailProcessed ? `View ${image.fileName} full size` : `${image.fileName}, thumbnail processing`}
+                    onClick={() => image.thumbnailStatus === 'ready' && openLightbox(image)}
+                    disabled={image.thumbnailStatus !== 'ready'}
+                    aria-label={
+                      image.thumbnailStatus === 'ready'
+                        ? `View ${image.fileName} full size`
+                        : image.thumbnailStatus === 'failed'
+                          ? `${image.fileName}, thumbnail failed. Run Reprocess all thumbnails in the Aspire dashboard to retry.`
+                          : `${image.fileName}, thumbnail processing`
+                    }
                   >
-                    {image.thumbnailProcessed ? (
+                    {image.thumbnailStatus === 'ready' ? (
                       <>
                         <img src={`/api/images/${image.id}/thumbnail`} alt={productName(image.fileName)} />
                         <span className={styles.thumbBadge}>
@@ -453,6 +475,14 @@ function App() {
                           Ready
                         </span>
                       </>
+                    ) : image.thumbnailStatus === 'failed' ? (
+                      <div className={`${styles.processing} ${styles.failed}`}>
+                        <ExclamationTriangleIcon aria-hidden="true" />
+                        <span>Thumbnail failed</span>
+                        <span className={styles.failedHint}>
+                          Run <strong>Reprocess all thumbnails</strong> in the Aspire dashboard to retry
+                        </span>
+                      </div>
                     ) : (
                       <div className={styles.processing}>
                         <span className={styles.spinner} aria-hidden="true" />

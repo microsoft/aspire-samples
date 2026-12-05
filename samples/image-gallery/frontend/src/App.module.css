@@ -87,6 +87,10 @@
   color: var(--accent);
 }
 
+.statPillFailed svg {
+  color: var(--danger);
+}
+
 .iconButton {
   display: grid;
   place-items: center;
@@ -189,6 +193,16 @@
 .statActive dt,
 .statActive dd {
   color: var(--accent-strong);
+}
+
+.statFailed {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.statFailed dt,
+.statFailed dd {
+  color: var(--danger-strong);
 }
 
 .pipeline {
@@ -432,6 +446,26 @@
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.9s linear infinite;
+}
+
+.failed {
+  gap: 0.4rem;
+  padding: 0 1.25rem;
+  text-align: center;
+  color: var(--danger-strong);
+}
+
+.failed svg {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 0.2rem;
+}
+
+.failedHint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-wrap: balance;
 }
 
 @keyframes spin {

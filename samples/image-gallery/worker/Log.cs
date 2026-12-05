@@ -20,8 +20,8 @@ internal static partial class Log
     [LoggerMessage(6, LogLevel.Error, "Thumbnail generation failed for queue message {MessageId} (attempt {DequeueCount})")]
     public static partial void ThumbnailFailed(this ILogger logger, Exception exception, string messageId, long dequeueCount);
 
-    [LoggerMessage(7, LogLevel.Warning, "Queue message {MessageId} exceeded {MaxRetryCount} attempts and was discarded")]
-    public static partial void MessageDiscarded(this ILogger logger, string messageId, int maxRetryCount);
+    [LoggerMessage(7, LogLevel.Warning, "Gave up on photo {ImageId} after {MaxRetryCount} attempts; marked its thumbnail as failed and discarded queue message {MessageId}")]
+    public static partial void MessageDiscarded(this ILogger logger, int imageId, int maxRetryCount, string messageId);
 
     [LoggerMessage(8, LogLevel.Warning, "Photo {ImageId} no longer exists; skipping thumbnail")]
     public static partial void PhotoMissing(this ILogger logger, int imageId);

@@ -61,7 +61,7 @@ var api = builder.AddDotnetProject("api", "./api/Program.cs", options => options
     })
     .WithHttpCommand("/api/operations/reprocess-thumbnails", "Reprocess all thumbnails", commandName: "reprocess-thumbnails", commandOptions: new()
     {
-        Description = "Marks every photo as processing and re-queues a thumbnail request for each one.",
+        Description = "Re-queues a thumbnail request for every photo. Existing thumbnails stay visible until they're replaced, and failed thumbnails are retried.",
         ConfirmationMessage = "Regenerate thumbnails for every photo in the catalog?",
         IconName = "ArrowSync",
         PrepareRequest = SendOperationHeader,
