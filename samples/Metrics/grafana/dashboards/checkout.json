@@ -305,7 +305,7 @@
     {
       "type": "stat",
       "title": "Open carts",
-      "description": "checkout.carts.active: carts that haven't been checked out or abandoned yet.",
+      "description": "checkout.carts.active: carts that haven't been checked out, abandoned, or expired yet.",
       "fieldConfig": {
         "defaults": {
           "color": {

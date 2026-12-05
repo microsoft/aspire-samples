@@ -3,18 +3,37 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace MetricsApp.Checkout;
 
-/// <summary>Keeps carts in memory. A real checkout service would use a distributed cache or database.</summary>
-public sealed class CartStore(CheckoutTelemetry telemetry, TimeProvider timeProvider)
+/// <summary>
+/// Keeps carts in memory and expires carts that haven't changed for <see cref="IdleTimeout"/>, so carts that shoppers
+/// leave open don't pile up. A real checkout service would use a distributed cache or database with expiry.
+/// </summary>
+public sealed class CartStore : IDisposable
 {
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
+
+    private static readonly TimeSpan s_expiryInterval = TimeSpan.FromMinutes(1);
+
     private readonly ConcurrentDictionary<Guid, Cart> _carts = new();
+    private readonly CheckoutTelemetry _telemetry;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<CartStore> _logger;
+    private readonly ITimer _expiryTimer;
+
+    public CartStore(CheckoutTelemetry telemetry, TimeProvider timeProvider, ILogger<CartStore> logger)
+    {
+        _telemetry = telemetry;
+        _timeProvider = timeProvider;
+        _logger = logger;
+        _expiryTimer = timeProvider.CreateTimer(_ => RemoveIdleCarts(), null, s_expiryInterval, s_expiryInterval);
+    }
 
     public int Count => _carts.Count;
 
     public Cart Create()
     {
-        var cart = new Cart(Guid.NewGuid(), timeProvider.GetUtcNow());
+        var cart = new Cart(Guid.NewGuid(), _timeProvider.GetUtcNow());
         _carts[cart.Id] = cart;
-        telemetry.CartOpened();
+        _telemetry.CartOpened();
         return cart;
     }
 
@@ -27,9 +46,24 @@ public sealed class CartStore(CheckoutTelemetry telemetry, TimeProvider timeProv
             return false;
         }
 
-        telemetry.CartClosed();
+        _telemetry.CartClosed();
         return true;
     }
+
+    private void RemoveIdleCarts()
+    {
+        var idleSince = _timeProvider.GetUtcNow() - IdleTimeout;
+        foreach (var (cartId, cart) in _carts)
+        {
+            // Remove() also decrements checkout.carts.active, so the metric drops when a cart expires
+            if (cart.TryLockIfIdle(idleSince) && Remove(cartId))
+            {
+                _logger.CartExpired(cartId, cart.ToDto().ItemCount, cart.UpdatedAt);
+            }
+        }
+    }
+
+    public void Dispose() => _expiryTimer.Dispose();
 }
 
 public sealed class Cart(Guid id, DateTimeOffset createdAt)
@@ -65,6 +99,21 @@ public sealed class Cart(Guid id, DateTimeOffset createdAt)
         lock (_lock)
         {
             _locked = false;
+        }
+    }
+
+    /// <summary>Locks the cart for expiry if it hasn't changed since <paramref name="idleSince"/> and isn't locked already.</summary>
+    public bool TryLockIfIdle(DateTimeOffset idleSince)
+    {
+        lock (_lock)
+        {
+            if (_locked || UpdatedAt >= idleSince)
+            {
+                return false;
+            }
+
+            _locked = true;
+            return true;
         }
     }
 

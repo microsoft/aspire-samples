@@ -45,7 +45,7 @@ public sealed class CheckoutTelemetry
         _activeCarts = meter.CreateUpDownCounter<long>(
             "checkout.carts.active",
             unit: "{cart}",
-            description: "Carts that haven't been checked out or abandoned yet.");
+            description: "Carts that haven't been checked out, abandoned, or expired yet.");
 
         _itemsAdded = meter.CreateCounter<long>(
             "checkout.cart.items.added",

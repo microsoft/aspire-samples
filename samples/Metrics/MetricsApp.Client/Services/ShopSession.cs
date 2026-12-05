@@ -1,3 +1,5 @@
+using Polly;
+
 namespace MetricsApp.Client.Services;
 
 /// <summary>The shopper's cart and checkout state. Kept for the app's lifetime so it survives signing in.</summary>
@@ -32,7 +34,7 @@ public sealed class ShopSession(CheckoutClient client)
         {
             Products ??= await client.GetProductsAsync();
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             Error = $"Couldn't load the catalog: {ex.Message}";
         }
@@ -70,7 +72,7 @@ public sealed class ShopSession(CheckoutClient client)
 
             Cart = updated;
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             Error = $"Couldn't update the cart: {ex.Message}";
         }
@@ -108,7 +110,7 @@ public sealed class ShopSession(CheckoutClient client)
                 Error = error;
             }
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             Error = $"Checkout failed: {ex.Message}";
         }

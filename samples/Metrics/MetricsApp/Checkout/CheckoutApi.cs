@@ -29,7 +29,7 @@ public static class CheckoutApi
             })
             .WithName("CreateCart")
             .WithSummary("Create a cart")
-            .WithDescription("Creates an empty cart and returns it. Carts are anonymous; only checkout requires a signed-in customer.");
+            .WithDescription($"Creates an empty cart and returns it. Carts are anonymous; only checkout requires a signed-in customer. A cart expires after {CartStore.IdleTimeout.TotalMinutes} minutes without changes.");
 
         carts.MapGet("/{cartId:guid}", Results<Ok<CartDto>, ProblemHttpResult> (
                 [Description("The cart ID.")] Guid cartId,
@@ -195,7 +195,7 @@ public static class CheckoutApi
 
     private static ProblemHttpResult CartNotFound(Guid cartId) => TypedResults.Problem(
         title: "Cart not found",
-        detail: $"No open cart exists with ID {cartId}. It may have been checked out or abandoned.",
+        detail: $"No open cart exists with ID {cartId}. It may have been checked out, abandoned, or expired.",
         statusCode: StatusCodes.Status404NotFound);
 
     private static ProblemHttpResult CartLocked(Guid cartId) => TypedResults.Problem(

@@ -85,7 +85,7 @@
             // Offered by the service in Development only, where it creates the demo customer
             _demoUser = await Checkout.GetDemoUserAsync();
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             // Without the demo customer the form simply starts empty
         }

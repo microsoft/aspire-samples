@@ -45,17 +45,19 @@ public sealed record CartDto(
     [property: Description("Sum of the line totals, in USD, before shipping and tax.")] decimal Subtotal,
     [property: Description("When the cart was last changed.")] DateTimeOffset UpdatedAt);
 
+// [JsonRequired] returns 400 when the body omits a field, instead of binding it to 0 (which would remove the product)
+// or to the first enum value
 [Description("The quantity to set for a product in a cart.")]
 public sealed record CartItemUpdate(
-    [property: Description("Number of units (0-10). 0 removes the product from the cart."), Range(0, CartItemUpdate.MaxQuantity)] int Quantity)
+    [property: Description("Number of units (0-10). 0 removes the product from the cart."), Range(0, CartItemUpdate.MaxQuantity), JsonRequired] int Quantity)
 {
     public const int MaxQuantity = 10;
 }
 
 [Description("Payment and shipping choices for checkout.")]
 public sealed record CheckoutRequest(
-    [property: Description("How the customer pays.")] PaymentMethod PaymentMethod,
-    [property: Description("How the order is shipped.")] ShippingMethod ShippingMethod);
+    [property: Description("How the customer pays."), JsonRequired] PaymentMethod PaymentMethod,
+    [property: Description("How the order is shipped."), JsonRequired] ShippingMethod ShippingMethod);
 
 [Description("A placed order.")]
 public sealed record OrderConfirmation(
@@ -88,7 +90,7 @@ public sealed record CheckoutOverview(
     [property: Description("Revenue from placed orders, in USD.")] decimal Revenue,
     [property: Description("Average order value, in USD.")] decimal AverageOrderValue,
     [property: Description("Checkout attempts whose payment was declined.")] int PaymentsDeclined,
-    [property: Description("Carts that haven't been checked out or abandoned yet.")] int OpenCarts,
+    [property: Description("Carts that haven't been checked out, abandoned, or expired yet.")] int OpenCarts,
     [property: Description("When the simulated card issuer outage ends, or null when card payments are healthy.")] DateTimeOffset? CardOutageEndsAt,
     [property: Description("The most recent checkout attempts, newest first.")] IReadOnlyList<RecentCheckout> RecentCheckouts);
 

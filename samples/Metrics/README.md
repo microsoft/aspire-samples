@@ -23,7 +23,7 @@ The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live ord
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample is written in C# and targets .NET 10. It requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`) and the .NET 10 runtime.
+- This sample is written in C# and targets .NET 10. It requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`) to build, and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, to run.
 
 ## Running the sample
 
@@ -66,14 +66,14 @@ For more information about using Grafana dashboards, see the [Grafana documentat
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/catalog` | The products you can add to a cart |
-| `POST` | `/api/carts` | Create an anonymous cart |
+| `POST` | `/api/carts` | Create an anonymous cart (it expires after 30 minutes without changes) |
 | `GET` | `/api/carts/{cartId}` | A cart's lines and subtotal |
 | `PUT` | `/api/carts/{cartId}/items/{sku}` | Set a product's quantity (0–10; 0 removes it) |
 | `DELETE` | `/api/carts/{cartId}` | Abandon a cart |
 | `POST` | `/api/carts/{cartId}/checkout` | Place an order (requires a bearer token from `POST /api/login`) |
 | `GET` | `/api/orders/overview` | Totals since the service started and the latest checkouts |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for an invalid quantity or an unknown payment or shipping method, `402` for a declined payment, `404` for an unknown cart or product, and `409` for checking out an empty cart or touching a cart while it's being checked out. The ASP.NET Core Identity endpoints (`/api/login` and others) are listed under **Account**.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for a missing or invalid quantity, payment method, or shipping method, `402` for a declined payment, `404` for an unknown cart or product, and `409` for checking out an empty cart or touching a cart while it's being checked out. The ASP.NET Core Identity endpoints (`/api/login` and others) are listed under **Account**.
 
 ### Traces
 
@@ -96,7 +96,7 @@ The `Contoso.Checkout` meter (`MetricsApp/Checkout/CheckoutTelemetry.cs`) has th
 | `checkout.orders` | Counter (`{order}`) | Checkout attempts, by `checkout.outcome` (`completed`, `payment_declined`, `empty_cart`) and `checkout.payment.method` |
 | `checkout.order.value` | Histogram (`USD`) | Value of placed orders, by payment and shipping method |
 | `checkout.duration` | Histogram (`s`) | Server-side checkout time, by outcome and payment method |
-| `checkout.carts.active` | Up-down counter (`{cart}`) | Carts that haven't been checked out or abandoned yet |
+| `checkout.carts.active` | Up-down counter (`{cart}`) | Carts that haven't been checked out, abandoned, or expired yet. A cart expires after 30 minutes without changes |
 | `checkout.cart.items.added` | Counter (`{item}`) | Units added to carts, by `checkout.product.category` |
 
 Tags are limited to bounded values. Cart, order, and customer IDs only appear on spans and logs. The histograms are recorded inside the checkout span, so their exemplars link back to the trace. The app also exports the built-in ASP.NET Core metrics, including the .NET 10 authentication, authorization, and Identity meters (`aspnetcore.authorization.attempts`, `aspnetcore.identity.sign_in.sign_ins`).
@@ -127,7 +127,7 @@ This sample is built for local development. Before you deploy it or reuse its co
 - **Simulation endpoints**: `POST /dev/simulate-checkouts` and `POST /dev/card-issuer-outage` back the dashboard commands. They're mapped only in Development and don't require authentication, so any local process, or a web page you visit, can call them. Keep them out of every other environment.
 - **Anonymous carts**: anyone who knows a cart ID can read, change, or abandon the cart, and any signed-in customer can check it out. Tie carts to a session or customer.
 - **Public order data**: the **Live orders** console and `GET /api/orders/overview` don't require sign-in and show store-wide revenue, declined payments, and recent order IDs and totals. Protect them with an authorization policy.
-- **Unbounded in-memory state**: carts are kept in process memory with no limit or expiry, and no endpoint is rate limited. Use a store with expiry and add rate limiting.
+- **Unbounded in-memory state**: carts are kept in process memory with no size limit (idle carts expire after 30 minutes), and no endpoint is rate limited. Use a shared store with expiry and add rate limiting.
 - **Observability containers**: Grafana allows anonymous access with the Editor role, Prometheus accepts OTLP writes from anyone who can reach it, and the collector's OTLP receivers accept unauthenticated telemetry and forward it to the Aspire dashboard with the dashboard's API key. In run mode they're only reachable from your machine. Before deploying, turn off anonymous access in Grafana and set up sign-in, keep Prometheus and the collector on an internal network, and keep the pinned images current.
 - **Collector certificate checks**: the collector skips certificate validation (`insecure_skip_verify: true`) when it sends telemetry to the Aspire dashboard, because the development certificate is issued for `localhost`. Use a trusted certificate and remove the setting outside local development.
 - **Telemetry content**: spans carry `checkout.customer.id`, the Identity user ID. If you connect a real payment provider, never record card numbers, security codes, expiry dates, email addresses, or raw provider responses in spans, logs, or metric tags.

@@ -164,7 +164,7 @@
         {
             _grafanaUrl = await Checkout.GetGrafanaUrlAsync();
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             // The Grafana link is optional
         }
@@ -200,8 +200,10 @@
             _overview = await Checkout.GetOverviewAsync();
             _error = null;
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
+            // The resilience handler reports a timeout or an open circuit as ExecutionRejectedException rather than
+            // HttpRequestException. Show either one and let the next tick try again, so polling keeps going.
             _error = $"Error: couldn't reach the checkout service ({ex.Message}).";
         }
     }

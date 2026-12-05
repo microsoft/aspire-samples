@@ -25,6 +25,9 @@ internal static partial class Log
         Message = "Placed order {OrderId} from cart {CartId}: {ItemCount} items totaling {OrderTotal} USD, paid by {PaymentMethod} with {ShippingMethod} shipping")]
     public static partial void OrderPlaced(this ILogger logger, string orderId, Guid cartId, int itemCount, decimal orderTotal, PaymentMethod paymentMethod, ShippingMethod shippingMethod);
 
+    [LoggerMessage(EventId = 1007, Level = LogLevel.Information, Message = "Expired cart {CartId} with {ItemCount} items, unchanged since {UpdatedAt:u}")]
+    public static partial void CartExpired(this ILogger logger, Guid cartId, int itemCount, DateTimeOffset updatedAt);
+
     [LoggerMessage(EventId = 2001, Level = LogLevel.Warning,
         Message = "Simulating a card issuer outage until {OutageEndsAt:u}: card payments are slow and often declined")]
     public static partial void CardIssuerOutageStarted(this ILogger logger, DateTimeOffset outageEndsAt);
