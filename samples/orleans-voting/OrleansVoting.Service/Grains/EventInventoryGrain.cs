@@ -37,10 +37,20 @@ public sealed class EventInventoryGrain(
 
     public Task<EventInventorySnapshot> GetSnapshot() => Task.FromResult(CreateSnapshot());
 
-    public async Task<ReservationResult> Reserve(string fanId, string sectionId, int quantity)
+    public async Task<ReservationResult> Reserve(string fanId, string sectionId, int quantity, string? idempotencyKey)
     {
         var section = _event.FindSection(sectionId) ?? throw new ArgumentException($"Section '{sectionId}' doesn't exist.", nameof(sectionId));
         ArgumentOutOfRangeException.ThrowIfLessThan(quantity, 1);
+
+        // A retry whose key already made a reservation gets that reservation back without taking more seats.
+        // The caller checks that the retry asked for the same seats.
+        if (idempotencyKey is not null
+            && state.State.ReservationIdsByIdempotencyKey.TryGetValue(idempotencyKey, out var originalId)
+            && state.State.Reservations.TryGetValue(originalId, out var original))
+        {
+            return new(ReservationOutcome.Confirmed, original, section.Capacity - state.State.SoldBySection.GetValueOrDefault(section.Id),
+                state.State.SeatsByFan.GetValueOrDefault(fanId), Replayed: true);
+        }
 
         using var activity = BoxOfficeTelemetry.ActivitySource.StartActivity("allocate seats");
         activity?.SetTag("orleansticketing.event.id", _event.Id);
@@ -80,6 +90,13 @@ public sealed class EventInventoryGrain(
         state.State.SeatsByFan[fanId] = heldByFan + quantity;
         state.State.Reservations[reservation.Id] = reservation;
         state.State.Revenue += reservation.Total;
+
+        if (idempotencyKey is not null)
+        {
+            // Saved in the same write as the seats, so a retry finds it even if this reply is lost or the grain moves to another silo
+            state.State.ReservationIdsByIdempotencyKey[idempotencyKey] = reservation.Id;
+        }
+
         await WriteStateAsync();
 
         var remaining = available - quantity;
@@ -132,6 +149,12 @@ public sealed class EventInventoryGrain(
         state.State.SoldBySection[reservation.SectionId] -= reservation.Quantity;
         state.State.SeatsByFan[reservation.FanId] -= reservation.Quantity;
         state.State.Revenue -= reservation.Total;
+
+        if (state.State.ReservationIdsByIdempotencyKey.FirstOrDefault(e => e.Value == reservation.Id).Key is { } idempotencyKey)
+        {
+            state.State.ReservationIdsByIdempotencyKey.Remove(idempotencyKey);
+        }
+
         await WriteStateAsync();
         _releaseVersion = Guid.NewGuid();
 

@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using OrleansVoting.BoxOffice;
 using OrleansVoting.Grains;
 
@@ -8,6 +10,8 @@ namespace OrleansVoting.Api;
 
 public static class BoxOfficeApi
 {
+    public const string IdempotencyKeyHeader = "Idempotency-Key";
+
     public static RouteGroupBuilder MapBoxOfficeApi(this IEndpointRouteBuilder routes)
     {
         var events = routes.MapGroup("/api/events");
@@ -39,9 +43,12 @@ public static class BoxOfficeApi
             .WithDescription("Returns an event with live availability for each section, plus the number of reservations held, the attempts turned away, and the Orleans silo that hosts the event's inventory grain.")
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        events.MapPost("{eventId}/reservations", async Task<Results<Created<ReservationResponse>, ValidationProblem, ProblemHttpResult>> (
+        events.MapPost("{eventId}/reservations", async Task<Results<Created<ReservationResponse>, Ok<ReservationResponse>, ValidationProblem, ProblemHttpResult>> (
                 [Description("The event ID, for example `midnight-arcade-seattle`.")] string eventId,
                 ReservationRequest request,
+                [FromHeader(Name = IdempotencyKeyHeader), StringLength(64, MinimumLength = 1), RegularExpression("^[A-Za-z0-9_-]+$")]
+                [Description("A new key, such as a UUID, for each reservation: up to 64 letters, digits, hyphens, or underscores. A retry with the same key and body returns the original reservation.")]
+                string? idempotencyKey,
                 BoxOfficeService boxOffice,
                 HttpContext httpContext) =>
             {
@@ -50,13 +57,20 @@ public static class BoxOfficeApi
                     return EventNotFound(eventId);
                 }
 
-                if (Validate(@event, request) is { } errors)
+                if (Validate(@event, request, idempotencyKey) is { } errors)
                 {
                     return TypedResults.ValidationProblem(errors, title: "Invalid reservation request");
                 }
 
                 var section = @event.FindSection(request.SectionId)!;
-                var result = await boxOffice.ReserveAsync(@event, section, request.FanId, request.Quantity);
+                var result = await boxOffice.ReserveAsync(@event, section, request.FanId, request.Quantity, idempotencyKey);
+
+                if (result is { Replayed: true, Reservation: { } original })
+                {
+                    return original.FanId == request.FanId && original.SectionId == section.Id && original.Quantity == request.Quantity
+                        ? TypedResults.Ok(ToResponse(@event, original))
+                        : IdempotencyKeyReused();
+                }
 
                 if (result.Reservation is { } reservation)
                 {
@@ -77,12 +91,18 @@ public static class BoxOfficeApi
                 Reserves seats in one section of an event. The request goes through the fan's grain, which throttles bursts,
                 to the event's inventory grain, which handles one reservation at a time so seats are never double-sold.
 
+                To retry safely, send an `Idempotency-Key` header with a new key, such as a UUID, for each reservation.
+                A retry with the same key and body returns `200 OK` with the original reservation instead of reserving
+                more seats. The event's inventory grain keeps the key until the reservation is cancelled.
+
                 Returns `201 Created` with the reservation, or a problem details response: `404` for an unknown event,
                 `409` when the section is sold out, has too few seats left, or the fan would exceed 8 seats for the event,
+                `422` when the `Idempotency-Key` was already used with a different request,
                 and `429` (with `Retry-After`) when the fan sends requests too quickly.
                 """)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         events.MapGet("{eventId}/reservations/{reservationId}", async Task<Results<Ok<ReservationResponse>, ProblemHttpResult>> (
@@ -156,29 +176,40 @@ public static class BoxOfficeApi
         return dev;
     }
 
-    private static Dictionary<string, string[]>? Validate(EventDefinition @event, ReservationRequest request)
+    private static Dictionary<string, string[]>? Validate(EventDefinition @event, ReservationRequest request, string? idempotencyKey)
     {
         var errors = new Dictionary<string, string[]>();
 
-        if (request.FanId is not { Length: >= 3 and <= 64 } fanId || !fanId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        if (!IsIdentifier(request.FanId, minLength: 3))
         {
-            errors[nameof(request.FanId)] = ["'fanId' must be 3 to 64 letters, digits, hyphens, or underscores."];
+            errors["fanId"] = ["'fanId' must be 3 to 64 letters, digits, hyphens, or underscores."];
         }
 
         if (@event.FindSection(request.SectionId ?? "") is null)
         {
-            errors[nameof(request.SectionId)] = [$"'{request.SectionId}' isn't a section of this event. Choose one of: {string.Join(", ", @event.Sections.Select(s => s.Id))}."];
+            errors["sectionId"] = [$"'{request.SectionId}' isn't a section of this event. Choose one of: {string.Join(", ", @event.Sections.Select(s => s.Id))}."];
         }
 
         if (request.Quantity is < 1 or > EventInventoryGrain.MaxSeatsPerFan)
         {
-            errors[nameof(request.Quantity)] = [$"'quantity' must be between 1 and {EventInventoryGrain.MaxSeatsPerFan}."];
+            errors["quantity"] = [$"'quantity' must be between 1 and {EventInventoryGrain.MaxSeatsPerFan}."];
         }
 
-        return errors.Count > 0 ? errors.ToDictionary(e => JsonName(e.Key), e => e.Value) : null;
+        if (idempotencyKey is not null && !IsIdentifier(idempotencyKey, minLength: 1))
+        {
+            errors[IdempotencyKeyHeader] = [$"The '{IdempotencyKeyHeader}' header must be 1 to 64 letters, digits, hyphens, or underscores."];
+        }
 
-        static string JsonName(string name) => char.ToLowerInvariant(name[0]) + name[1..];
+        return errors.Count > 0 ? errors : null;
+
+        static bool IsIdentifier(string? value, int minLength) =>
+            value is not null && value.Length >= minLength && value.Length <= 64 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
     }
+
+    private static ProblemHttpResult IdempotencyKeyReused() => TypedResults.Problem(
+        title: "Idempotency key already used",
+        detail: $"This {IdempotencyKeyHeader} was already used for a reservation with a different fan, section, or quantity. Send a new key for a new reservation.",
+        statusCode: StatusCodes.Status422UnprocessableEntity);
 
     private static ProblemHttpResult ReservationRejected(EventDefinition @event, SectionDefinition section, ReservationRequest request, ReservationResult result)
     {

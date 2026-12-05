@@ -64,18 +64,18 @@ For more information about using Orleans, see the [Orleans documentation](https:
 
 ### API reference
 
-![Scalar API reference for the Grain Tickets Box Office API showing the Reserve seats operation with its request body schema and limits, the 201, 400, 404, 409 and 429 responses, and an example reservation (light theme)](./images/orleans-voting-scalar-light.png#gh-light-mode-only)
-![Scalar API reference for the Grain Tickets Box Office API showing the Reserve seats operation with its request body schema and limits, the 201, 400, 404, 409 and 429 responses, and an example reservation (dark theme)](./images/orleans-voting-scalar-dark.png#gh-dark-mode-only)
+![Scalar API reference for the Grain Tickets Box Office API showing the Reserve seats operation with the optional Idempotency-Key header and its limits, a curl example that sends it, the 200, 201, 400, 404, 409, 422 and 429 responses, and an example reservation (light theme)](./images/orleans-voting-scalar-light.png#gh-light-mode-only)
+![Scalar API reference for the Grain Tickets Box Office API showing the Reserve seats operation with the optional Idempotency-Key header and its limits, a curl example that sends it, the 200, 201, 400, 404, 409, 422 and 429 responses, and an example reservation (dark theme)](./images/orleans-voting-scalar-dark.png#gh-dark-mode-only)
 
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/events` | Events on sale, with live availability |
 | `GET` | `/api/events/{eventId}` | An event with live availability for each section, plus its reservations, turned-away attempts, revenue, and the silo that hosts its inventory grain |
-| `POST` | `/api/events/{eventId}/reservations` | Reserve seats in one section (`fanId`, `sectionId`, and `quantity` from 1 to 8) |
+| `POST` | `/api/events/{eventId}/reservations` | Reserve seats in one section (`fanId`, `sectionId`, and `quantity` from 1 to 8), with an optional `Idempotency-Key` header that makes retries safe |
 | `GET` | `/api/events/{eventId}/reservations/{reservationId}` | A reservation |
 | `DELETE` | `/api/events/{eventId}/reservations/{reservationId}` | Cancel a reservation and release its seats |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for an invalid request, `404` for an unknown event or reservation, `409` when a section is sold out, has too few seats left, or the fan would hold more than 8 seats for the event (the `outcome` and `seatsRemaining` extensions say which), and `429` with a `Retry-After` header when one fan sends requests too quickly. `OrleansVoting.Service/OrleansVoting.Service.http` has a request for each case.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `400` for an invalid request, `404` for an unknown event or reservation, `409` when a section is sold out, has too few seats left, or the fan would hold more than 8 seats for the event (the `outcome` and `seatsRemaining` extensions say which), `422` when an `Idempotency-Key` was already used with a different request, and `429` with a `Retry-After` header when one fan sends requests too quickly. `OrleansVoting.Service/OrleansVoting.Service.http` has a request for each case.
 
 ### Traces
 
@@ -86,7 +86,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details: `
 - **Contention**: during a rush, compare the client and server `IEventInventoryGrain/Reserve` spans. The gap between them is the time the call waited behind other fans, because the grain handles one reservation at a time.
 - **allocate seats**: the inventory grain's span carries `orleansticketing.event.id`, `orleansticketing.section.id`, `orleansticketing.seat.tier`, `orleansticketing.fan.id`, `orleansticketing.reservation.quantity`, `orleansticketing.reservation.outcome`, and, when it succeeds, `orleansticketing.reservation.id`. It records `inventory.checked` (seats available and seats the fan already holds), `seats.allocated`, and `section.sold_out` events, and its children are the Orleans `write storage` span and the Redis `EVAL` that persist the sale, or the turned-away count when the fan is turned away.
 - **Live updates**: `IEventWatcher/OnInventoryChanged` spans show the grain pushing the new availability to every open box office page, on any silo.
-- **reserve seats**: the span around each reservation in the app, with the outcome, the seats remaining, and the total.
+- **reserve seats**: the span around each reservation in the app, with the outcome, the seats remaining, and the total. When an API request sends an `Idempotency-Key`, the span records it as `orleansticketing.reservation.idempotency_key`, and a retry that gets its original reservation back is marked `orleansticketing.reservation.replayed` and has no **allocate seats** span.
 
 ### Metrics
 
@@ -103,7 +103,7 @@ The `OrleansTicketing.BoxOffice` meter has these instruments:
 | `orleansticketing.boxoffice.reservations.in_flight` | Up-down counter of reservations waiting for an inventory grain, which spikes when fans contend for the same event |
 | `orleansticketing.boxoffice.seats.available` | Observable gauge of the seats still available, by seat tier, across the events whose inventory grains are active in the silo |
 
-Metric tags are limited to the outcome and the seat tier. Event, fan, and reservation IDs only appear on spans and logs. The duration histogram records inside the `reserve seats` span, so its exemplars link to the trace that produced each point. The `Microsoft.Orleans` meter adds the cluster's own metrics, such as grain activations and messaging.
+Metric tags are limited to the outcome and the seat tier. Event, fan, and reservation IDs only appear on spans and logs, and idempotency keys only on spans. A retry that gets its original reservation back isn't counted again. The duration histogram records inside the `reserve seats` span, so its exemplars link to the trace that produced each point. The `Microsoft.Orleans` meter adds the cluster's own metrics, such as grain activations and messaging.
 
 ### Structured logs
 
@@ -118,7 +118,7 @@ This sample is built for local development and leaves out things a production bo
 
 - **No sign-in**: the box office UI, its Blazor hub, and the `/api/events` endpoints have no authentication, so anyone who can reach the app can list events, reserve seats, look up a reservation (including the fan who holds it), and cancel it. Reservation IDs are random, but they're the only thing needed to view or cancel a reservation. Add authentication, and check that a reservation belongs to the signed-in fan before returning or cancelling it.
 - **Fan IDs are whatever the caller says**: the API takes `fanId` from the request body and each browser tab makes up its own, so anyone can act as any fan. The 8-seat limit and the burst throttle (`429`) are keyed by fan ID, so they show off grain state rather than protect the box office, and nothing limits requests per client. Take the fan ID from the signed-in user and add [ASP.NET Core rate limiting](https://learn.microsoft.com/aspnet/core/performance/rate-limit) before deploying.
-- **Retrying a reservation can reserve twice**: `POST /api/events/{eventId}/reservations` isn't idempotent. If a reservation succeeds but the `201` response is lost (a dropped connection or a client timeout) and the caller retries, the inventory grain reserves another set of seats, up to the fan's 8-seat limit. The box office UI and the rush simulator call the grains directly and never retry. Have callers send an idempotency key (for example, an `Idempotency-Key` header), store it with the reservation in the inventory grain, and return the original reservation when the same key comes back.
+- **Retries are only safe with an `Idempotency-Key`**: `POST /api/events/{eventId}/reservations` takes an optional `Idempotency-Key` header (up to 64 letters, digits, hyphens, or underscores, such as a UUID). The inventory grain saves the key in the same storage write as the reservation, so a retry after a lost `201` gets the original reservation back with `200 OK` instead of reserving more seats, and the same key with a different body gets `422`. Keys are scoped to the event and forgotten when their reservation is cancelled, so the saved keys never outnumber the reservations held. A request without a key isn't idempotent. The box office UI and the rush simulator call the grains directly and never retry.
 - **Fan IDs are visible and recorded in telemetry**: fan IDs appear in the live sales feed that every visitor sees, in reservation responses and problem details, in span attributes (`orleansticketing.fan.id`), and in structured logs (`FanId`). Don't use names, email addresses, or other personal data as fan IDs.
 - **Internal details are shown on purpose**: the page footer, the event page, and `GET /api/events/{eventId}` show the Orleans silo address (internal IP and port), revenue, and turned-away counts, and the box office pages show the exception message when a grain call fails. Remove them before exposing the app publicly.
 - **Development-only endpoints and demo buttons**: `POST /dev/simulate-rush` and `POST /dev/reset` (behind the dashboard commands), the box office's **Simulate on-sale rush** and **Reset event** buttons, `/scalar`, `/openapi/v1.json`, `/health`, and `/alive` exist only when `ASPNETCORE_ENVIRONMENT` is `Development`. The `/dev` endpoints have no authentication or antiforgery protection, so another page open in your browser could call them while the sample runs. Keep deployed environments on `Production`, the default.

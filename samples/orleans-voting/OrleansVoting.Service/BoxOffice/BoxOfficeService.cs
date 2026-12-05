@@ -24,7 +24,7 @@ public sealed partial class BoxOfficeService(IGrainFactory grains, BoxOfficeTele
     public Task ResetAsync(string eventId) =>
         grains.GetGrain<IEventInventoryGrain>(eventId).Reset();
 
-    public async Task<ReservationResult> ReserveAsync(EventDefinition @event, SectionDefinition section, string fanId, int quantity)
+    public async Task<ReservationResult> ReserveAsync(EventDefinition @event, SectionDefinition section, string fanId, int quantity, string? idempotencyKey = null)
     {
         using var activity = BoxOfficeTelemetry.ActivitySource.StartActivity("reserve seats");
         activity?.SetTag("orleansticketing.event.id", @event.Id);
@@ -32,6 +32,7 @@ public sealed partial class BoxOfficeService(IGrainFactory grains, BoxOfficeTele
         activity?.SetTag("orleansticketing.seat.tier", BoxOfficeTelemetry.TierName(section.Tier));
         activity?.SetTag("orleansticketing.fan.id", fanId);
         activity?.SetTag("orleansticketing.reservation.quantity", quantity);
+        activity?.SetTag("orleansticketing.reservation.idempotency_key", idempotencyKey);
 
         var start = Stopwatch.GetTimestamp();
         telemetry.ReservationStarted();
@@ -39,7 +40,7 @@ public sealed partial class BoxOfficeService(IGrainFactory grains, BoxOfficeTele
         ReservationResult result;
         try
         {
-            result = await grains.GetGrain<IFanGrain>(fanId).Reserve(@event.Id, section.Id, quantity);
+            result = await grains.GetGrain<IFanGrain>(fanId).Reserve(@event.Id, section.Id, quantity, idempotencyKey);
         }
         catch (Exception ex)
         {
@@ -47,6 +48,15 @@ public sealed partial class BoxOfficeService(IGrainFactory grains, BoxOfficeTele
             activity?.AddException(ex);
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             throw;
+        }
+
+        if (result.Replayed)
+        {
+            // A retry that got its original reservation back reserved nothing, so keep it out of the reservation metrics and logs
+            telemetry.ReservationReplayed();
+            activity?.SetTag("orleansticketing.reservation.replayed", true);
+            activity?.SetTag("orleansticketing.reservation.id", result.Reservation?.Id);
+            return result;
         }
 
         var elapsed = Stopwatch.GetElapsedTime(start);

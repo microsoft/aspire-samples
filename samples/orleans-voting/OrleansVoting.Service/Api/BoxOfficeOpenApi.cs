@@ -30,6 +30,16 @@ public static class BoxOfficeOpenApi
             return Task.CompletedTask;
         });
 
+        options.AddOperationTransformer((operation, _, _) =>
+        {
+            if (operation.Parameters?.FirstOrDefault(p => p.Name == BoxOfficeApi.IdempotencyKeyHeader) is OpenApiParameter idempotencyKey)
+            {
+                idempotencyKey.Example = "3f2b8c1e-9d4a-4e7b-a6c5-0f1e2d3c4b5a";
+            }
+
+            return Task.CompletedTask;
+        });
+
         options.AddSchemaTransformer((schema, context, _) =>
         {
             var type = context.JsonTypeInfo.Type;

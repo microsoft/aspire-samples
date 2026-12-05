@@ -8,7 +8,7 @@ namespace OrleansVoting.BoxOffice;
 /// <summary>
 /// Domain traces and metrics for the box office. ServiceDefaults registers the "OrleansTicketing.*" meters and
 /// activity sources with OpenTelemetry. Metric tags are limited to the reservation outcome and seat tier; event,
-/// fan, and reservation IDs only appear on spans and logs.
+/// fan, and reservation IDs only appear on spans and logs, and idempotency keys only on spans.
 /// </summary>
 public sealed class BoxOfficeTelemetry
 {
@@ -77,6 +77,8 @@ public sealed class BoxOfficeTelemetry
     }
 
     public void ReservationFailed() => _reservationsInFlight.Add(-1);
+
+    public void ReservationReplayed() => _reservationsInFlight.Add(-1);
 
     public void ReportInventory(string eventId, IReadOnlyDictionary<SeatTier, int> availableByTier) =>
         _availableByEvent[eventId] = availableByTier;

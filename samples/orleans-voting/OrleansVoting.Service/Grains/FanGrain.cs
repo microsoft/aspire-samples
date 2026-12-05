@@ -8,7 +8,7 @@ namespace OrleansVoting.Grains;
 /// </summary>
 public interface IFanGrain : IGrainWithStringKey
 {
-    Task<ReservationResult> Reserve(string eventId, string sectionId, int quantity);
+    Task<ReservationResult> Reserve(string eventId, string sectionId, int quantity, string? idempotencyKey);
 }
 
 public sealed class FanGrain : Grain, IFanGrain
@@ -20,14 +20,14 @@ public sealed class FanGrain : Grain, IFanGrain
     private readonly Stopwatch _sinceLastRequest = new();
     private double _throttleScore;
 
-    public Task<ReservationResult> Reserve(string eventId, string sectionId, int quantity)
+    public Task<ReservationResult> Reserve(string eventId, string sectionId, int quantity, string? idempotencyKey)
     {
         if (Throttle() is { } retryAfter)
         {
             return Task.FromResult(new ReservationResult(ReservationOutcome.Throttled, null, SeatsRemaining: 0, SeatsHeldByFan: 0, retryAfter));
         }
 
-        return GrainFactory.GetGrain<IEventInventoryGrain>(eventId).Reserve(this.GetPrimaryKeyString(), sectionId, quantity);
+        return GrainFactory.GetGrain<IEventInventoryGrain>(eventId).Reserve(this.GetPrimaryKeyString(), sectionId, quantity, idempotencyKey);
     }
 
     private TimeSpan? Throttle()

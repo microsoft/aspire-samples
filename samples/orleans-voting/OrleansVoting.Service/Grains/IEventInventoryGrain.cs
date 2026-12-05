@@ -8,7 +8,11 @@ namespace OrleansVoting.Grains;
 public interface IEventInventoryGrain : IGrainWithStringKey
 {
     Task<EventInventorySnapshot> GetSnapshot();
-    Task<ReservationResult> Reserve(string fanId, string sectionId, int quantity);
+    /// <summary>
+    /// Reserves seats. When <paramref name="idempotencyKey"/> already made a reservation that's still held, returns that
+    /// reservation with <see cref="ReservationResult.Replayed"/> set instead of reserving more seats.
+    /// </summary>
+    Task<ReservationResult> Reserve(string fanId, string sectionId, int quantity, string? idempotencyKey);
     Task<Reservation?> GetReservation(string reservationId);
     /// <summary>Returns the reservations a fan holds for the event, newest first.</summary>
     Task<Reservation[]> GetFanReservations(string fanId);
@@ -49,7 +53,7 @@ public sealed record Reservation(
 
 [GenerateSerializer, Immutable, Alias("OrleansTicketing.ReservationResult")]
 public sealed record ReservationResult(
-    ReservationOutcome Outcome, Reservation? Reservation, int SeatsRemaining, int SeatsHeldByFan, TimeSpan? RetryAfter = null)
+    ReservationOutcome Outcome, Reservation? Reservation, int SeatsRemaining, int SeatsHeldByFan, TimeSpan? RetryAfter = null, bool Replayed = false)
 {
     public int RetryAfterSeconds => Math.Max(1, (int)Math.Ceiling(RetryAfter?.TotalSeconds ?? 1));
 }
@@ -94,4 +98,7 @@ public sealed class EventInventoryState
     [Id(2)] public Dictionary<string, int> SeatsByFan { get; set; } = [];
     [Id(3)] public int TurnedAway { get; set; }
     [Id(4)] public decimal Revenue { get; set; }
+
+    /// <summary>The reservation each idempotency key made. A key goes away with its reservation, so there are never more keys than reservations.</summary>
+    [Id(5)] public Dictionary<string, string> ReservationIdsByIdempotencyKey { get; set; } = [];
 }

@@ -18,6 +18,28 @@ Content-Type: application/json
   "quantity": 2
 }
 
+### Reserve seats with an Idempotency-Key (201 Created; send it again to get 200 OK with the same reservation)
+POST {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations
+Content-Type: application/json
+Idempotency-Key: 3f2b8c1e-9d4a-4e7b-a6c5-0f1e2d3c4b5a
+
+{
+  "fanId": "fan-2c9e04",
+  "sectionId": "lower-bowl",
+  "quantity": 2
+}
+
+### 422 problem details: the same Idempotency-Key with a different body
+POST {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations
+Content-Type: application/json
+Idempotency-Key: 3f2b8c1e-9d4a-4e7b-a6c5-0f1e2d3c4b5a
+
+{
+  "fanId": "fan-2c9e04",
+  "sectionId": "lower-bowl",
+  "quantity": 4
+}
+
 ### Look up a reservation (use the id from the previous response)
 GET {{BoxOffice_HostAddress}}/api/events/midnight-arcade-seattle/reservations/GT-4C1E8B92D07A
 Accept: application/json
