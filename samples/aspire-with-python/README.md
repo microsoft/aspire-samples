@@ -18,7 +18,7 @@ The sample consists of three resources:
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
 - [Python](https://www.python.org/) - at least version 3.13
 - [Node.js](https://nodejs.org) - at least version 22.21.1
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), as selected by `samples/global.json`, plus the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, to run the AppHost (it targets `net10.0`)
 
 ## Running the app
 
