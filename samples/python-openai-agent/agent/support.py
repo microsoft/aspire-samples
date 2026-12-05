@@ -171,7 +171,8 @@ def _get_order_status(span: Span, order_id: str) -> tuple[dict[str, Any], str]:
     span.set_attribute("order.status", order["status"])
     result = {"order_id": order_id, **order}
     if order["status"] == "delivered":
-        result["days_since_delivery"] = (_today - date.fromisoformat(order["delivered_on"])).days
+        # Measure from today, not the seeding date, so orders keep aging while the process runs.
+        result["days_since_delivery"] = (date.today() - date.fromisoformat(order["delivered_on"])).days
     return result, "success"
 
 

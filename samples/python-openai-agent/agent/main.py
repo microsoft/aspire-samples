@@ -382,13 +382,11 @@ async def _get_or_create_session(session_id: str) -> tuple[Session, bool]:
         return session, True
 
 
-def _fail_turn(span: trace.Span, history: list[dict[str, Any]], ex: Exception) -> None:
+def _fail_turn(span: trace.Span, ex: Exception) -> None:
     span.record_exception(ex)
     span.set_status(Status(StatusCode.ERROR, type(ex).__name__))
     span.set_attribute("error.type", type(ex).__name__)
     logger.error("Model call failed: %s", ex, extra={"error.type": type(ex).__name__})
-    if history and history[-1]["role"] == "user":
-        history.pop()
 
 
 @app.post(
@@ -411,16 +409,16 @@ async def chat(request: ChatRequest) -> ChatResponse:
     if is_new:
         logger.info("Conversation started", extra={"gen_ai.conversation.id": request.session_id})
 
-    # Concurrent requests for the same session_id run one complete turn at a time (history update,
-    # model and tool calls, then commit or rollback), so they can't interleave or roll back each other.
+    # Concurrent requests for the same session_id run one complete turn at a time, so each turn
+    # starts from the history the previous one committed.
     async with session.lock:
         return await _run_turn(session, request)
 
 
 async def _run_turn(session: Session, request: ChatRequest) -> ChatResponse:
-    session.turns += 1
-    history = session.history
-    history.append({"role": "user", "content": request.message})
+    # Stage the turn on a copy of the history and commit it only once the model has answered, so a provider
+    # error, a malformed completion, or a cancelled request leaves the conversation exactly as it was.
+    history = [*session.history, {"role": "user", "content": request.message}]
     if len(history) > MAX_HISTORY_PER_SESSION:
         # Drop an even count so user/assistant pairs stay aligned.
         drop = len(history) - MAX_HISTORY_PER_SESSION
@@ -477,11 +475,11 @@ async def _run_turn(session: Session, request: ChatRequest) -> ChatResponse:
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
             answer = reply.content or "Sorry, I couldn't complete that request. Please try rephrasing."
         except openai.RateLimitError as ex:
-            _fail_turn(span, history, ex)
+            _fail_turn(span, ex)
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                                 "The model provider is throttling requests. Try again shortly.") from ex
         except openai.OpenAIError as ex:
-            _fail_turn(span, history, ex)
+            _fail_turn(span, ex)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The model provider returned an error.") from ex
 
         span.set_attributes({
@@ -495,7 +493,9 @@ async def _run_turn(session: Session, request: ChatRequest) -> ChatResponse:
                 "finish_reason": "stop",
             }]))
 
-    history.append({"role": "assistant", "content": answer})
+    # The tool round trips stay in `messages`; the conversation keeps the user's message and the final answer.
+    session.history = [*history, {"role": "assistant", "content": answer}]
+    session.turns += 1
     logger.info(
         "Agent turn completed with %d tool call(s)", len(tool_calls),
         extra={
