@@ -18,6 +18,29 @@ public class AppHostTests(ITestOutputHelper testOutput)
     private static readonly TimeSpan StartStopTimeout = TimeSpan.FromSeconds(120);
 
     [Fact]
+    public async Task VolumeMountFileBasedAppHostBuildsResourceModel()
+    {
+        Assert.Contains("VolumeMount.AppHost.dll",
+            GetSamplesAppHostAssemblyPaths().Select(Path.GetFileName));
+
+        var appHost = await DistributedApplicationTestFactory.CreateAsync("VolumeMount.AppHost.dll", testOutput);
+        await using var app = await appHost.BuildAsync().WaitAsync(BuildStopTimeout);
+
+        var projects = appHost.Resources.OfType<DotnetProjectResource>().ToList();
+        var migration = Assert.Single(projects, resource => resource.Name == "migration");
+        Assert.EndsWith(Path.Combine("VolumeMount.MigrationService", "Program.cs"),
+            migration.GetProjectMetadata().ProjectPath);
+
+        var web = Assert.Single(projects, resource => resource.Name == "blazorweb");
+        Assert.EndsWith(Path.Combine("VolumeMount.BlazorWeb", "VolumeMount.BlazorWeb.csproj"),
+            web.GetProjectMetadata().ProjectPath);
+
+        var mounts = appHost.Resources.SelectMany(resource => resource.Annotations.OfType<ContainerMountAnnotation>());
+        Assert.Contains(mounts, mount => mount.Type == ContainerMountType.Volume && mount.Target == "/var/opt/mssql");
+        Assert.Contains(mounts, mount => mount.Type == ContainerMountType.Volume && mount.Target == "/data");
+    }
+
+    [Fact]
     public async Task FileBasedOrleansAppHostResolvesServiceProject()
     {
         var appHost = await DistributedApplicationTestFactory.CreateAsync("OrleansVoting.AppHost.dll", testOutput);

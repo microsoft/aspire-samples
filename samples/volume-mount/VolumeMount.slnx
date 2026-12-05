@@ -1,7 +1,12 @@
 <Solution>
-  <Project Path="VolumeMount.AppHost/VolumeMount.AppHost.csproj" />
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+    <File Path="VolumeMount.AppHost/apphost.cs" />
+    <File Path="VolumeMount.AppHost/apphost.run.json" />
+    <File Path="VolumeMount.MigrationService/Program.cs" />
+    <File Path="VolumeMount.MigrationService/InspectionDbInitializer.cs" />
+  </Folder>
   <Project Path="VolumeMount.BlazorWeb/VolumeMount.BlazorWeb.csproj" />
   <Project Path="VolumeMount.Data/VolumeMount.Data.csproj" />
-  <Project Path="VolumeMount.MigrationService/VolumeMount.MigrationService.csproj" />
   <Project Path="VolumeMount.ServiceDefaults/VolumeMount.ServiceDefaults.csproj" />
 </Solution>

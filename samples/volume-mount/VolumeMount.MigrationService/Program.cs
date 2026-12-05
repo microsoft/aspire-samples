@@ -1,19 +1,23 @@
-using Microsoft.AspNetCore.Identity;
-using VolumeMount.BlazorWeb.Data;
+#!/usr/bin/env dotnet
+#:sdk Microsoft.NET.Sdk.Worker
+#:package Aspire.Microsoft.EntityFrameworkCore.SqlServer@17.0.0
+#:project ../VolumeMount.Data/VolumeMount.Data.csproj
+#:project ../VolumeMount.ServiceDefaults/VolumeMount.ServiceDefaults.csproj
+#:include InspectionDbInitializer.cs
+#:property AssemblyName=VolumeMount.MigrationService
+#:property TargetFramework=net10.0
+#:property PublishAot=false
+
+using VolumeMount.Data;
 using VolumeMount.MigrationService;
 
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.AddServiceDefaults();
 
-builder.Services.AddHostedService<ApplicationDbInitializer>();
+builder.Services.AddHostedService<InspectionDbInitializer>();
 
-builder.AddSqlServerDbContext<ApplicationDbContext>("sqldb");
-
-// Match the Identity store schema version configured by the web app so the
-// EF model lines up with the migrations snapshot and MigrateAsync can apply.
-builder.Services.Configure<IdentityOptions>(options =>
-    options.Stores.SchemaVersion = IdentitySchemaVersions.Version3);
+builder.AddSqlServerDbContext<InspectionDbContext>("sqldb");
 
 var host = builder.Build();
 
