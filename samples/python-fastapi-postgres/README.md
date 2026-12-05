@@ -90,7 +90,7 @@ The FastAPI application provides the following endpoints:
 - `GET /customers?status=&segment=&country=&q=&limit=25&offset=0` - List customers with filters and paging (returns `items` plus the `total` number of matches)
 - `GET /customers/{id}` - Get a customer (`404` if it doesn't exist)
 - `POST /customers` - Create a customer (`201` with a `Location` header, `409` for a duplicate email, `422` for invalid input)
-- `PATCH /customers/{id}` - Update some fields, for example move a lead to `active` or raise its lifetime value
+- `PATCH /customers/{id}` - Update some fields, for example move a lead to `active` or raise its lifetime value. Omitted fields keep their values; a `null` value or an empty object returns `422`
 - `DELETE /customers/{id}` - Delete a customer
 - `GET /customers/summary` - Counts by status and segment, plus total lifetime value
 - `GET /health` - Health check with a database round trip (`503` when PostgreSQL is unreachable)
@@ -105,7 +105,7 @@ Every error is returned as `application/problem+json`. Interactive API documenta
 
 ## What to explore in the Aspire dashboard
 
-- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**, and `postgres` links to **Manage (pgAdmin)**. The `api` actions include **Seed sample customers** (replace every customer with 24 accounts, after a confirmation) and **Simulate traffic** (searches, inbound leads, conversions, upsells, and churn, plus one duplicate sign-up rejected with `409` and one stale `404` lookup). Both return a JSON summary.
+- **Resources**: the `api` resource links to **API reference (Scalar)** and **OpenAPI JSON**, and `postgres` links to **Manage (pgAdmin)**. The `api` actions include **Seed sample customers** (replace every customer with 24 accounts, after a confirmation; the replacements get new ids, so old links return `404`) and **Simulate traffic** (searches, inbound leads, conversions, upsells, and churn, plus one duplicate sign-up rejected with `409` and one stale `404` lookup). Both return a JSON summary.
 
   ![Aspire dashboard resources page with the api actions menu open on the Seed sample customers and Simulate traffic commands, next to the healthy api, postgres and db resources (light theme)](./images/python-fastapi-postgres-dashboard-resources-light.png#gh-light-mode-only)
   ![Aspire dashboard resources page with the api actions menu open on the Seed sample customers and Simulate traffic commands, next to the healthy api, postgres and db resources (dark theme)](./images/python-fastapi-postgres-dashboard-resources-dark.png#gh-dark-mode-only)

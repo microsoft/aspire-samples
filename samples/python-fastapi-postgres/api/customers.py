@@ -103,17 +103,21 @@ async def list_customers(
             "customers.page.offset": offset,
         })
 
+        # One statement, so the total and the page come from the same snapshot even while other requests
+        # write. The LEFT JOIN still returns the total (on a row of NULLs) when the page is empty.
+        query = sql.SQL(
+            "SELECT page.*, matches.total FROM (SELECT count(*) AS total FROM customers{where}) AS matches "
+            "LEFT JOIN (SELECT {columns} FROM customers{where} ORDER BY id LIMIT %s OFFSET %s) AS page ON true "
+            "ORDER BY page.id"
+        ).format(columns=COLUMNS, where=where)
         async with connection() as conn:
-            count = await conn.execute(sql.SQL("SELECT count(*) AS total FROM customers{}").format(where), params)
-            total = (await count.fetchone())["total"]
-            page = await conn.execute(
-                sql.SQL("SELECT {} FROM customers{} ORDER BY id LIMIT %s OFFSET %s").format(COLUMNS, where),
-                [*params, limit, offset],
-            )
-            rows = await page.fetchall()
+            cur = await conn.execute(query, [*params, *params, limit, offset])
+            rows = await cur.fetchall()
 
-        span.set_attributes({"customers.page.returned": len(rows), "customers.page.total": total})
-        return CustomerPage(items=[Customer(**row) for row in rows], total=total, limit=limit, offset=offset)
+        total = rows[0]["total"]
+        items = [Customer(**row) for row in rows if row["id"] is not None]
+        span.set_attributes({"customers.page.returned": len(items), "customers.page.total": total})
+        return CustomerPage(items=items, total=total, limit=limit, offset=offset)
 
 
 async def get_customer(customer_id: int) -> Customer:
@@ -211,7 +215,7 @@ async def create_customer(request: CustomerCreate) -> Customer:
 async def update_customer(customer_id: int, changes: CustomerUpdate) -> Customer:
     with tracer.start_as_current_span("customers.update") as span:
         span.set_attribute("customer.id", customer_id)
-        fields = changes.model_dump(mode="json", exclude_none=True)
+        fields = changes.model_dump(mode="json", exclude_unset=True)
         span.set_attribute("customers.update.fields", sorted(fields))
         assignments = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in fields)
         query = sql.SQL(

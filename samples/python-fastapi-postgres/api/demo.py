@@ -100,7 +100,9 @@ async def seed_sample_customers() -> DemoResult:
             await conn.execute("LOCK TABLE customers IN ACCESS EXCLUSIVE MODE")
             cur = await conn.execute("SELECT status, count(*) AS customers FROM customers GROUP BY status")
             replaced = await cur.fetchall()
-            await conn.execute("TRUNCATE customers RESTART IDENTITY")
+            # Keep the identity sequence: replacements get new ids, so a stale link or an in-flight update
+            # gets a 404 instead of reaching a different customer.
+            await conn.execute("TRUNCATE customers CONTINUE IDENTITY")
             async with conn.cursor() as insert:
                 await insert.executemany(
                     "INSERT INTO customers (name, email, company, segment, status, country, lifetime_value, "
@@ -149,7 +151,11 @@ async def simulate_traffic(rounds: int) -> DemoResult:
         return page.items
 
     async def change(customer, **fields) -> None:
-        await update_customer(customer.id, CustomerUpdate(**fields))
+        try:
+            await update_customer(customer.id, CustomerUpdate(**fields))
+        except CustomerNotFound:
+            result.not_found += 1  # Deleted (or reseeded) since it was listed.
+            return
         result.status_changes += int("status" in fields)
 
     with tracer.start_as_current_span("customers.simulate") as span:
@@ -194,8 +200,9 @@ async def simulate_traffic(rounds: int) -> DemoResult:
 
             if round_number == 0:
                 try:
-                    # A bookmarked link to an account that was merged away.
-                    await get_customer(10_000 + rng.randint(1, 999))
+                    # A bookmarked link to an account that no longer exists. Ids are never reused, so pick one
+                    # far beyond any this database will assign.
+                    await get_customer(rng.randint(1_000_000_000, 2_147_483_647))
                 except CustomerNotFound:
                     result.not_found += 1
 

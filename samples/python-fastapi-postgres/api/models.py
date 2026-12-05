@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import MISSING, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_PAGE_SIZE = 100
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
@@ -33,18 +33,18 @@ class _CustomerFields(BaseModel):
 
     @field_validator("name", "company", check_fields=False)
     @classmethod
-    def _text(cls, value: Optional[str]) -> Optional[str]:
-        return None if value is None else _strip_required(value)
+    def _text(cls, value: str) -> str:
+        return _strip_required(value)
 
     @field_validator("email", check_fields=False)
     @classmethod
-    def _email(cls, value: Optional[str]) -> Optional[str]:
-        return None if value is None else value.strip().lower()
+    def _email(cls, value: str) -> str:
+        return value.strip().lower()
 
     @field_validator("country", check_fields=False)
     @classmethod
-    def _country(cls, value: Optional[str]) -> Optional[str]:
-        return None if value is None else value.upper()
+    def _country(cls, value: str) -> str:
+        return value.upper()
 
 
 class CustomerCreate(_CustomerFields):
@@ -79,30 +79,33 @@ class CustomerCreate(_CustomerFields):
 
 
 class CustomerUpdate(_CustomerFields):
-    """Partial update: only the supplied fields change."""
+    """Partial update: only the supplied fields change. Omit a field to keep its value; null isn't accepted."""
 
     model_config = ConfigDict(
         json_schema_extra={
+            "minProperties": 1,
             "examples": [
                 {"status": "active", "lifetime_value": 48000},
                 {"segment": "mid_market", "company": "Fabrikam Holdings"},
-            ]
+            ],
         }
     )
 
-    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    email: Optional[str] = Field(default=None, min_length=3, max_length=254, pattern=EMAIL_PATTERN)
-    company: Optional[str] = Field(default=None, min_length=1, max_length=120)
-    segment: Optional[Segment] = None
-    status: Optional[CustomerStatus] = Field(
-        default=None, description="Move the customer through the lifecycle (recorded as a status change)."
+    # MISSING tells "omitted" (keep the value) apart from an explicit null, which fails validation with
+    # 422 because no field is nullable. It also keeps null out of the OpenAPI schema.
+    name: str | MISSING = Field(default=MISSING, min_length=1, max_length=100)
+    email: str | MISSING = Field(default=MISSING, min_length=3, max_length=254, pattern=EMAIL_PATTERN)
+    company: str | MISSING = Field(default=MISSING, min_length=1, max_length=120)
+    segment: Segment | MISSING = MISSING
+    status: CustomerStatus | MISSING = Field(
+        default=MISSING, description="Move the customer through the lifecycle (recorded as a status change)."
     )
-    country: Optional[str] = Field(default=None, pattern=COUNTRY_PATTERN)
-    lifetime_value: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    country: str | MISSING = Field(default=MISSING, pattern=COUNTRY_PATTERN)
+    lifetime_value: float | MISSING = Field(default=MISSING, ge=0, le=10_000_000)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "CustomerUpdate":
-        if not self.model_dump(exclude_none=True):
+        if not self.model_fields_set:
             raise ValueError("Provide at least one field to update.")
         return self
 
@@ -202,7 +205,8 @@ class DemoResult(BaseModel):
     created: int = 0
     status_changes: int = 0
     rejected: int = Field(default=0, description="Duplicate-email creates rejected with 409.")
-    not_found: int = Field(default=0, description="Lookups of customers that don't exist (404).")
+    not_found: int = Field(default=0, description="Customers that weren't found (404): the stale link, plus any "
+                           "removed while the simulation ran.")
     total: int = Field(description="Customers in the database afterwards.")
 
 

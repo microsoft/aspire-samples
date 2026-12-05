@@ -283,8 +283,9 @@ async def create_customer(customer: CustomerCreate, response: Response):
     "/customers/{customer_id}",
     tags=["Customers"],
     summary="Update a customer",
-    description="Partially updates a customer: only the supplied fields change. Changing `status` is recorded "
-    "as a `customer.status_changed` span event, and raising `lifetime_value` books the difference as revenue. "
+    description="Partially updates a customer: only the supplied fields change. Send at least one field, and "
+    "omit a field to keep its value (`null` isn't accepted). Changing `status` is recorded as a "
+    "`customer.status_changed` span event, and raising `lifetime_value` books the difference as revenue. "
     "Changing `email` to one that's already registered returns `409 Conflict`.",
     response_model=Customer,
     responses={**NOT_FOUND, **DUPLICATE_EMAIL, **INVALID, **UNAVAILABLE},
@@ -312,6 +313,7 @@ if DEMO_ENDPOINTS:
         tags=["Demo"],
         summary="Seed sample customers",
         description="Replaces every customer with 24 realistic accounts across segments, statuses, and countries. "
+        "The new accounts get new ids (ids are never reused), so links to replaced customers return `404`. "
         "Invoked by the **Seed sample customers** command in the Aspire dashboard.",
         response_model=DemoResult,
     )
