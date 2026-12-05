@@ -1,5 +1,4 @@
-#pragma warning disable ASPIREAZURE002
-
+#!/usr/bin/env dotnet
 #:package Aspire.Hosting.AppHost@17.0.0
 #:package Aspire.Hosting.Azure.Storage@17.0.0
 #:package Aspire.Hosting.Azure.Sql@17.0.0
@@ -7,6 +6,10 @@
 #:package Aspire.Hosting.Azure.AppContainers@17.0.0
 #:package Aspire.Hosting.Dotnet@17.0.0
 #:property PublishAot=false
+#:property TargetFramework=net10.0
+#:property AssemblyName=Lumina.AppHost
+
+#pragma warning disable ASPIREAZURE002
 
 using Aspire.Hosting.Azure;
 using Azure.Provisioning.AppContainers;
@@ -28,8 +31,8 @@ var sql = builder.AddAzureSqlServer("sql")
     .RunAsContainer(c => c.WithLifetime(ContainerLifetime.Persistent))
     .AddDatabase("imagedb");
 
-// API: Upload images, queue thumbnail jobs, serve metadata
-var api = builder.AddDotnetProject("api", "./api/api.csproj")
+// API: Upload product photos, queue thumbnail jobs, serve metadata
+var api = builder.AddDotnetProject("api", "./api/Program.cs", options => options.LaunchProfileName = "https")
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints()
     .WaitFor(sql)
@@ -43,12 +46,26 @@ var api = builder.AddDotnetProject("api", "./api/api.csproj")
             u.DisplayLocation = UrlDisplayLocation.DetailsOnly;
         }
 
-        context.Urls.Add(new()
-        {
-            Url = "/scalar",
-            DisplayText = "API Reference",
-            Endpoint = context.GetEndpoint("https")
-        });
+        // Scalar and the OpenAPI document are mapped in Development only
+        var endpoint = context.GetEndpoint("https");
+        context.Urls.Add(new() { Url = "/scalar", DisplayText = "API reference (Scalar)", Endpoint = endpoint });
+        context.Urls.Add(new() { Url = "/openapi/v1.json", DisplayText = "OpenAPI JSON", Endpoint = endpoint });
+    })
+    .WithHttpCommand("/api/operations/sample-photos", "Upload sample photos", commandName: "upload-sample-photos", commandOptions: new()
+    {
+        Description = "Uploads eight studio product photos through the full pipeline: Blob Storage, SQL, the thumbnails queue and the worker.",
+        IconName = "ImageAdd",
+        IsHighlighted = true,
+        PrepareRequest = SendOperationHeader,
+        ResultMode = HttpCommandResultMode.Json
+    })
+    .WithHttpCommand("/api/operations/reprocess-thumbnails", "Reprocess all thumbnails", commandName: "reprocess-thumbnails", commandOptions: new()
+    {
+        Description = "Re-queues a thumbnail request for every photo. Existing thumbnails stay visible until they're replaced, and failed thumbnails are retried.",
+        ConfirmationMessage = "Regenerate thumbnails for every photo in the catalog?",
+        IconName = "ArrowSync",
+        PrepareRequest = SendOperationHeader,
+        ResultMode = HttpCommandResultMode.Json
     })
     .PublishAsAzureContainerApp((infra, app) =>
     {
@@ -58,7 +75,7 @@ var api = builder.AddDotnetProject("api", "./api/api.csproj")
 
 // Worker: Container Apps Job for queue-triggered thumbnail generation
 // Event-driven: starts when messages arrive, exits within ~5 seconds when queue is empty
-var worker = builder.AddDotnetProject("worker", "./worker/worker.csproj")
+var worker = builder.AddDotnetProject("worker", "./worker/Program.cs")
     .WithReference(blobs)
     .WithReference(queues)
     .WithReference(sql)
@@ -103,9 +120,16 @@ else
 var frontend = builder.AddViteApp("frontend", "./frontend")
     .WithEndpoint("http", e => e.Port = 9080)
     .WithReference(api)
-    .WithUrl("", "Image Gallery");
+    .WithUrl("", "Catalog photo studio");
 
 // Publish: Embed frontend build output in API container
 api.PublishWithContainerFiles(frontend, "wwwroot");
 
 builder.Build().Run();
+
+// The API only runs /api/operations requests that carry this header, which a cross-site form post can't send.
+static Task SendOperationHeader(HttpCommandRequestContext context)
+{
+    context.Request.Headers.Add("X-Lumina-Operation", "dashboard");
+    return Task.CompletedTask;
+}

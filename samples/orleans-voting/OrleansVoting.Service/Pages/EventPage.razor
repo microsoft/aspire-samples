@@ -1,0 +1,9 @@
+@page "/events/{EventId}"
+
+@* A new EventBoxOffice for each event: navigating to another event disposes the previous one, so calls it still has
+   in flight finish on a component that's no longer shown instead of changing the new event's page *@
+<EventBoxOffice @key="EventId" EventId="@EventId" />
+
+@code {
+    [Parameter] public string EventId { get; set; } = "";
+}

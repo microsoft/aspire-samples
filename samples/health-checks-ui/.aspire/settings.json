@@ -1,3 +1,3 @@
 {
-  "appHostPath": "../HealthChecksUI.AppHost/HealthChecksUI.AppHost.csproj"
+  "appHostPath": "../HealthChecksUI.AppHost/apphost.cs"
 }

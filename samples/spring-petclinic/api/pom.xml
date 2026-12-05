@@ -51,6 +51,12 @@
 			<artifactId>springdoc-openapi-starter-webmvc-scalar</artifactId>
 			<version>3.1.1</version>
 		</dependency>
+		<!-- Domain spans and metrics. The OpenTelemetry Java agent bridges this API to its SDK at runtime;
+		     without the agent (for example in tests) every call is a no-op. -->
+		<dependency>
+			<groupId>io.opentelemetry</groupId>
+			<artifactId>opentelemetry-api</artifactId>
+		</dependency>
 
 		<dependency>
 			<groupId>org.postgresql</groupId>
@@ -80,6 +86,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- An in-memory metric reader, so tests can check the Petclinic.Api meter's values. -->
+		<dependency>
+			<groupId>io.opentelemetry</groupId>
+			<artifactId>opentelemetry-sdk-testing</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

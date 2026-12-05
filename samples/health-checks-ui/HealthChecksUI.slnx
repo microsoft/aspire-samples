@@ -2,8 +2,15 @@
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
   </Folder>
-  <Project Path="HealthChecksUI.ApiService/HealthChecksUI.ApiService.csproj" />
-  <Project Path="HealthChecksUI.AppHost/HealthChecksUI.AppHost.csproj" />
+  <Folder Name="/AppHost/">
+    <File Path="HealthChecksUI.AppHost/apphost.cs" />
+    <File Path="HealthChecksUI.AppHost/HealthChecksUIExtensions.cs" />
+    <File Path="HealthChecksUI.AppHost/HealthChecksUIResource.cs" />
+    <File Path="HealthChecksUI.AppHost/HealthReportCheckExtensions.cs" />
+  </Folder>
+  <Folder Name="/API service/">
+    <File Path="HealthChecksUI.ApiService/*.cs" />
+  </Folder>
   <Project Path="HealthChecksUI.ServiceDefaults/HealthChecksUI.ServiceDefaults.csproj" />
   <Project Path="HealthChecksUI.Web/HealthChecksUI.Web.csproj" />
 </Solution>

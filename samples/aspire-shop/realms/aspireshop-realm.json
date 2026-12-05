@@ -1,0 +1,51 @@
+{
+  "realm": "aspireshop",
+  "displayName": "Aspire Shop",
+  "enabled": true,
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "clients": [
+    {
+      "clientId": "storefront",
+      "name": "Aspire Shop storefront",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${STOREFRONT_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "${STOREFRONT_BROWSER_URL}",
+      "redirectUris": [
+        "${STOREFRONT_BROWSER_URL}/signin-oidc",
+        "${STOREFRONT_URL}/signin-oidc"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${STOREFRONT_BROWSER_URL}/signout-callback-oidc##${STOREFRONT_URL}/signout-callback-oidc"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "shopper",
+      "email": "shopper@aspireshop.dev",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Shopper",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "shopper",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

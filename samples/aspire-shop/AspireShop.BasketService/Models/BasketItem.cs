@@ -4,6 +4,8 @@ namespace AspireShop.BasketService.Models;
 
 public class BasketItem : IValidatableObject
 {
+    public const int MaxQuantity = 99;
+
     public string? Id { get; set; }
     public int ProductId { get; set; }
     public decimal UnitPrice { get; set; }
@@ -14,7 +16,7 @@ public class BasketItem : IValidatableObject
     {
         List<ValidationResult>? results = null;
 
-        if (Quantity < 1)
+        if (Quantity is < 1 or > MaxQuantity)
         {
             results = [ new("Invalid number of units", [ "Quantity" ]) ];
         }

@@ -40,6 +40,17 @@ public class AppHostTests(ITestOutputHelper testOutput)
         Assert.Contains(mounts, mount => mount.Type == ContainerMountType.Volume && mount.Target == "/data");
     }
 
+    [Fact]
+    public async Task FileBasedOrleansAppHostResolvesServiceProject()
+    {
+        var appHost = await DistributedApplicationTestFactory.CreateAsync("OrleansVoting.AppHost.dll", testOutput);
+        await using var app = await appHost.BuildAsync().WaitAsync(BuildStopTimeout);
+
+        var boxOffice = Assert.Single(appHost.Resources.OfType<DotnetProjectResource>());
+        var projectPath = boxOffice.GetProjectMetadata().ProjectPath;
+        Assert.True(File.Exists(projectPath), $"Box office project was not found at {projectPath}.");
+    }
+
     [Theory]
     [MemberData(nameof(AppHostAssemblies))]
     public async Task AppHostRunsCleanly(string appHostPath)
@@ -199,48 +210,47 @@ public class AppHostTests(ITestOutputHelper testOutput)
         new([
             new TestEndpoints("AspireShop.AppHost", new() {
                 { "catalogdbmanager", ["/alive", "/health"] },
-                { "catalogservice", ["/alive", "/health"] },
+                { "catalogservice", ["/alive", "/health", "/scalar", "/openapi/v1.json", "/api/v1/catalog/items/type/all"] },
                 // Can't send non-gRPC requests over non-TLS connection to the BasketService unless client is manually configured to use HTTP/2
                 //{ "basketservice", ["/alive", "/health"] },
                 { "frontend", ["/alive", "/health", "/"] }
             }),
             new TestEndpoints("AspireJavaScript.AppHost", new() {
-                { "weatherapi", ["/alive", "/health", "/api/weatherforecast", "/scalar"] },
+                { "shipmentsapi", ["/alive", "/health", "/api/shipments", "/api/shipments/CTS-48214101", "/scalar"] },
                 { "angular", ["/"] },
                 { "react", ["/"] },
                 { "vue", ["/"] }
             }),
-            // Can't reference this AppHost directly as it's a file-based app now
-            //new TestEndpoints("AspireWithPython.AppHost", new() {
-            //    { "instrumented-python-app", ["/"] }
-            //}),
+            new TestEndpoints("AspireWithPython.AppHost", new() {
+                { "app", ["/health", "/api/products", "/api/inventory/TNT-2P-TRL", "/scalar"] },
+                { "frontend", ["/"] }
+            }),
             new TestEndpoints("ClientAppsIntegration.AppHost", new() {
                 { "apiservice", ["/alive", "/health", "/weatherforecast"] }
             }),
-            // Can't reference this AppHost directly as it's a file-based app now
-            //new TestEndpoints("ContainerBuild.AppHost", new() {
-            //    { "ginapp", ["/"] }
-            //}),
+            new TestEndpoints("ContainerBuild.AppHost", new() {
+                { "ginapp", ["/health", "/flags", "/scalar", "/openapi.json"] }
+            }),
             new TestEndpoints("DatabaseContainers.AppHost", new() {
-                { "apiservice", ["/alive", "/health", "/todos", "/todos/1", "/catalog", "/catalog/1", "/addressbook", "/addressbook/1", "/scalar"] }
+                { "apiservice", ["/alive", "/health", "/products", "/products/1", "/customers", "/customers/1", "/orders", "/orders/1", "/products/1/reviews", "/scalar", "/openapi/v1.json"] }
             }),
             new TestEndpoints("DatabaseMigrations.AppHost", new() {
-                { "api", ["/alive", "/health", "/"] }
+                { "api", ["/alive", "/health", "/api/clinicians", "/api/appointments", "/openapi/v1.json"] }
             })
             {
                 WaitForResources = [new("migration", KnownResourceStates.Finished)]
             },
             new TestEndpoints("HealthChecksUI.AppHost", new() {
-                { "apiservice", ["/alive", "/health", "/weatherforecast"] },
-                { "webfrontend", ["/alive", "/health", "/", "/weather"] },
+                { "apiservice", ["/alive", "/health", "/api/status", "/api/payments", "/scalar", "/openapi/v1.json"] },
+                { "webfrontend", ["/alive", "/health", "/", "/payments"] },
                 { "healthchecksui", ["/"] }
             }),
             new TestEndpoints("MetricsApp.AppHost", new() {
-                { "app", ["/alive", "/health", "/swagger"] },
+                { "app", ["/alive", "/health", "/scalar", "/openapi/v1.json", "/api/catalog", "/api/orders/overview"] },
                 { "grafana", ["/"] }
             }),
             new TestEndpoints("OrleansVoting.AppHost", new() {
-                { "voting-fe", ["/alive", "/health", "/", "/api/votes"] }
+                { "boxoffice", ["/alive", "/health", "/", "/events/midnight-arcade-seattle", "/api/events", "/api/events/midnight-arcade-seattle", "/scalar", "/openapi/v1.json"] }
             }),
             new TestEndpoints("VolumeMount.AppHost", new() {
                 { "blazorweb", ["/alive", "/health", "/"] }
@@ -251,11 +261,15 @@ public class AppHostTests(ITestOutputHelper testOutput)
             new TestEndpoints("ImageGallery.AppHost", new() {
                 { "frontend", ["/alive", "/health", "/"] }
             }),
+            new TestEndpoints("Lumina.AppHost", new() {
+                { "api", ["/alive", "/health", "/api/images", "/openapi/v1.json", "/scalar"] },
+                { "frontend", ["/"] }
+            }),
         ]);
 
     private static IEnumerable<string> GetSamplesAppHostAssemblyPaths()
     {
-        // All the AppHost projects are referenced by this project so we can find them by looking for all their assemblies in the base directory
+        // Project references and BuildFileBasedAppHosts place the sample AppHost assemblies in the base directory.
         return Directory.GetFiles(AppContext.BaseDirectory, "*.AppHost.dll")
             .Where(fileName => !fileName.EndsWith("Aspire.Hosting.AppHost.dll", StringComparison.OrdinalIgnoreCase));
     }

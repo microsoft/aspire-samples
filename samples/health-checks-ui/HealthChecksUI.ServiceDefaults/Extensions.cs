@@ -1,5 +1,6 @@
 ﻿using HealthChecks.UI.Client;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -14,6 +15,10 @@ public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
+
+    // Each service publishes its domain telemetry as "Contoso.<Service>" (e.g. "Contoso.Payments", "Contoso.StatusPage"),
+    // so a wildcard registers every Meter and ActivitySource.
+    private const string DomainTelemetryNames = "Contoso.*";
 
     public static IHostApplicationBuilder AddServiceDefaults(this IHostApplicationBuilder builder)
     {
@@ -48,23 +53,27 @@ public static class Extensions
             {
                 metrics.AddAspNetCoreInstrumentation()
                        .AddHttpClientInstrumentation()
-                       .AddRuntimeInstrumentation();
+                       .AddRuntimeInstrumentation()
+                       .AddMeter(DomainTelemetryNames);
             })
             .WithTracing(tracing =>
             {
-                if (builder.Environment.IsDevelopment())
-                {
-                    // We want to view all traces in development
-                    tracing.SetSampler(new AlwaysOnSampler());
-                }
+                // Record every trace, but honor unsampled parents, which Aspire's OTEL_TRACES_SAMPLER=always_on doesn't. The
+                // health check requests filtered out below are unsampled, so the dependency probes they run (such as Redis PING
+                // commands) stay out of the traces too.
+                tracing.SetSampler(new ParentBasedSampler(new AlwaysOnSampler()));
+
+                var healthChecksUIPaths = GetPathToHostsMap(builder.Configuration["HEALTHCHECKSUI_URLS"]).Keys;
 
                 tracing
                     .AddSource(builder.Environment.ApplicationName)
+                    .AddSource(DomainTelemetryNames)
                     .AddAspNetCoreInstrumentation(tracing =>
-                        // Don't trace requests to the health endpoint to avoid filling the dashboard with noise
+                        // Don't trace requests to the health endpoints to avoid filling the dashboard with noise
                         tracing.Filter = httpContext =>
                             !(httpContext.Request.Path.StartsWithSegments(HealthEndpointPath)
-                              || httpContext.Request.Path.StartsWithSegments(AlivenessEndpointPath))
+                              || httpContext.Request.Path.StartsWithSegments(AlivenessEndpointPath)
+                              || healthChecksUIPaths.Any(path => httpContext.Request.Path.StartsWithSegments(path)))
                     )
                     .AddHttpClientInstrumentation();
             });
@@ -125,32 +134,39 @@ public static class Extensions
 
         // Add the health checks endpoint for the HealthChecksUI
         var healthChecksUrls = app.Configuration["HEALTHCHECKSUI_URLS"];
-        if (!string.IsNullOrWhiteSpace(healthChecksUrls))
+        var healthChecksPort = app.Configuration.GetValue<int?>("HEALTHCHECKSUI_PORT");
+        if (!string.IsNullOrWhiteSpace(healthChecksUrls) && healthChecksPort is { } port)
         {
             var pathToHostsMap = GetPathToHostsMap(healthChecksUrls);
 
             foreach (var path in pathToHostsMap.Keys)
             {
-                // Ensure that the HealthChecksUI endpoint is only accessible from configured hosts, e.g. localhost:12345, hub.docker.internal, etc.
-                // as it contains more detailed information about the health of the app including the types of dependencies it has.
+                // The HealthChecksUI endpoint contains more detailed information about the health of the app, including the types
+                // of dependencies it has, so it's only served on the dedicated health checks port. It isn't output cached, so the
+                // port check below runs for every request.
 
-                healthChecks.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
-                    // This ensures that the HealthChecksUI endpoint is only accessible from the configured health checks URLs.
+                app.MapHealthChecks(path, new() { ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse })
+                    .WithRequestTimeout(policyName: "HealthChecks")
+                    // Route only requests for the configured health checks URLs, e.g. localhost:12345, host.docker.internal:12345, etc.
                     // See this documentation to learn more about restricting access to health checks endpoints via routing:
                     // https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks?view=aspnetcore-8.0#use-health-checks-routing
-                    .RequireHost(pathToHostsMap[path]);
+                    .RequireHost(pathToHostsMap[path])
+                    // RequireHost matches the Host header, which the client sets, so also check the port the request arrived on
+                    .AddEndpointFilter((context, next) => context.HttpContext.Connection.LocalPort == port
+                        ? next(context)
+                        : ValueTask.FromResult<object?>(TypedResults.NotFound()));
             }
         }
 
         return app;
     }
 
-    private static Dictionary<string, string[]> GetPathToHostsMap(string healthChecksUrls)
+    private static Dictionary<string, string[]> GetPathToHostsMap(string? healthChecksUrls)
     {
         // Given a value like "localhost:12345/healthz;hub.docker.internal:12345/healthz" return a dictionary like:
         // { { "healthz", [ "localhost:12345", "hub.docker.internal:12345" ] } }
 
-        var uris = healthChecksUrls.Split(';', StringSplitOptions.RemoveEmptyEntries)
+        var uris = (healthChecksUrls ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(url => new Uri(url, UriKind.Absolute))
             .GroupBy(uri => uri.AbsolutePath, uri => uri.Authority)
             .ToDictionary(g => g.Key, g => g.ToArray());
