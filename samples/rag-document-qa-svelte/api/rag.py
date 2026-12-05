@@ -11,9 +11,9 @@ from time import perf_counter
 from openai import AsyncOpenAI, OpenAIError
 from opentelemetry import metrics, trace
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.http.models import FieldCondition, Filter, FilterSelector, HasIdCondition, MatchValue, PointStruct
+from qdrant_client.http.models import FieldCondition, Filter, FilterSelector, MatchAny, MatchValue, PointStruct
 
-from qdrant_setup import COLLECTION_NAME
+from qdrant_setup import CATALOG_COLLECTION_NAME, COLLECTION_NAME
 from telemetry import INSTRUMENTATION_NAME, capture_message_content
 
 logger = logging.getLogger("document_qa.rag")
@@ -25,8 +25,8 @@ SAMPLE_DOCS_DIR = Path(__file__).parent / "sample_docs"
 SAMPLE_DOCUMENT_NAMES = frozenset(p.name.lower() for p in SAMPLE_DOCS_DIR.glob("*.txt"))
 MAX_CHUNK_CHARS = 1500
 
-# Serializes index writes. Otherwise two uploads of the same document (or an upload and a clear) can
-# interleave their upsert and delete calls and leave the document with chunks from both versions, or none.
+# Serializes index writes. Otherwise an upload's cleanup (or a clear) could delete the chunks of a concurrent
+# upload of the same document before that upload switches its catalog entry to them.
 index_write_lock = asyncio.Lock()
 
 SYSTEM_PROMPT = (
@@ -147,9 +147,15 @@ async def refresh_index_stats(qdrant: AsyncQdrantClient) -> int:
     return _index_chunks
 
 
+async def list_catalog(qdrant: AsyncQdrantClient) -> list[dict]:
+    """One entry per indexed document: `filename`, `title`, `chunks`, and the active `version`."""
+    points, _ = await qdrant.scroll(CATALOG_COLLECTION_NAME, limit=10_000)
+    return [p.payload for p in points]
+
+
 async def index_document(openai: AsyncOpenAI, embeddings_model: str, qdrant: AsyncQdrantClient,
                          filename: str, text: str, source: str) -> list[Chunk]:
-    """Chunk, embed (one batched call), and upsert a document, replacing any previous version."""
+    """Chunk, embed (one batched call), and store a document as a new version, then make that version active."""
     with tracer.start_as_current_span("rag.index_document") as span:
         chunks = chunk_document(filename, text)
         span.set_attributes({
@@ -168,23 +174,40 @@ async def index_document(openai: AsyncOpenAI, embeddings_model: str, qdrant: Asy
             model=embeddings_model, input=[f"{c.title} > {c.section}\n{c.text}" for c in chunks])
         if len(response.data) != len(chunks):
             raise OpenAIError(f"Expected {len(chunks)} embeddings but received {len(response.data)}.")
+        # Every upload is a new version. Readers ignore its chunks until the catalog entry points at it.
+        version = uuid.uuid4().hex
         points = [
             PointStruct(id=str(uuid.uuid4()), vector=item.embedding, payload={
                 "chunk_id": c.id, "filename": c.document, "title": c.title,
-                "section": c.section, "chunk_index": c.index, "text": c.text,
+                "section": c.section, "chunk_index": c.index, "text": c.text, "version": version,
             })
             for c, item in zip(chunks, response.data)
         ]
-        # Store the new version under fresh point ids first, then delete the document's other points.
-        # If the upsert fails or is cancelled, the previous version stays in the index.
         async with index_write_lock:
             await qdrant.upsert(COLLECTION_NAME, points=points)
-            await qdrant.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter(
-                must=[FieldCondition(key="filename", match=MatchValue(value=filename))],
-                must_not=[HasIdCondition(has_id=[p.id for p in points])])))
-        span.add_event("rag.document.indexed", {"rag.chunk.ids": [c.id for c in chunks]})
+            # The switch is a single-point write, so readers see the previous version or this one, never both.
+            # If anything up to here fails or is cancelled, the previous version stays active.
+            await qdrant.upsert(CATALOG_COLLECTION_NAME, points=[PointStruct(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, filename)), vector={}, payload={
+                    "filename": filename, "title": chunks[0].title, "chunks": len(chunks), "version": version,
+                })])
+            span.add_event("rag.document.indexed", {"rag.chunk.ids": [c.id for c in chunks],
+                                                    "rag.document.version": version})
+            documents_indexed.add(1, {"rag.index.source": source})
+            # The upload has succeeded. Deleting the document's other versions is only cleanup: if it fails or
+            # is cancelled, readers still ignore those chunks, and the next upload of this document or a clear
+            # deletes them.
+            try:
+                await qdrant.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter(
+                    must=[FieldCondition(key="filename", match=MatchValue(value=filename))],
+                    must_not=[FieldCondition(key="version", match=MatchValue(value=version))])))
+            except Exception as ex:
+                span.record_exception(ex)
+                logger.warning("Indexed %r, but couldn't delete its previous version: %s", filename, ex, extra={
+                    "rag.document.name": filename, "rag.document.version": version,
+                    "error.type": type(ex).__name__,
+                })
 
-    documents_indexed.add(1, {"rag.index.source": source})
     await refresh_index_stats(qdrant)
     logger.info("Indexed %r into %d chunk(s)", filename, len(chunks), extra={
         "rag.document.name": filename, "rag.chunk.count": len(chunks), "rag.index.source": source,
@@ -208,9 +231,13 @@ async def retrieve(openai: AsyncOpenAI, embeddings_model: str, qdrant: AsyncQdra
         if capture_message_content():
             span.set_attribute("rag.retrieval.query", question)
 
+        # Search only each document's active version, so a replacement in progress (or one whose cleanup
+        # failed) can't put chunks from two versions of a document into one answer.
+        versions = [entry["version"] for entry in await list_catalog(qdrant)]
         embedding = await openai.embeddings.create(model=embeddings_model, input=question)
-        result = await qdrant.query_points(COLLECTION_NAME, query=embedding.data[0].embedding,
-                                           limit=top_k, with_payload=True)
+        result = await qdrant.query_points(
+            COLLECTION_NAME, query=embedding.data[0].embedding, limit=top_k, with_payload=True,
+            query_filter=Filter(must=[FieldCondition(key="version", match=MatchAny(any=versions))]))
         hits = [
             RetrievedChunk(
                 chunk=Chunk(id=p.payload["chunk_id"], document=p.payload["filename"], title=p.payload["title"],

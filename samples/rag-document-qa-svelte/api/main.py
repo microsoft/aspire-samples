@@ -24,7 +24,7 @@ from scalar_fastapi import get_scalar_api_reference
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import rag
-from qdrant_setup import COLLECTION_NAME, create_qdrant_client, ensure_collection
+from qdrant_setup import CATALOG_COLLECTION_NAME, COLLECTION_NAME, create_qdrant_client, ensure_collections
 from telemetry import configure_opentelemetry, instrument_app
 
 # Tracers/meters obtained earlier (e.g. in rag.py) are proxies that bind to these providers.
@@ -276,7 +276,7 @@ async def lifespan(app: FastAPI):
         logger.warning("No OpenAI key configured; indexing and answering are unavailable.")
 
     _qdrant = create_qdrant_client()
-    await ensure_collection(_qdrant)
+    await ensure_collections(_qdrant)
     await rag.refresh_index_stats(_qdrant)
 
     _api_key_required = os.getenv("RAG_API_KEY") or None
@@ -301,9 +301,11 @@ app = FastAPI(
         "Employees ask questions about the Contoso handbook (time off, hybrid work, travel and expenses, "
         "IT security, onboarding) and get answers that cite the retrieved **source chunks** by number.\n\n"
         "**Indexing:** each `.txt` document is split into section-aware chunks (one per `## ` heading), "
-        f"embedded in a single batched call, and upserted into the Qdrant `{COLLECTION_NAME}` collection.\n\n"
-        "**Answering:** the question is embedded, the top-k chunks are retrieved by cosine similarity, and "
-        "the chat model answers using only those numbered sources, citing them as `[n]`.\n\n"
+        f"embedded in a single batched call, and stored in the Qdrant `{COLLECTION_NAME}` collection as a new "
+        f"version. The document's entry in `{CATALOG_COLLECTION_NAME}` then switches to that version in one write.\n\n"
+        "**Answering:** the question is embedded, the top-k most similar chunks are retrieved by cosine similarity "
+        "(searching only each document's active version), and the chat model answers using only those numbered "
+        "sources, citing them as `[n]`.\n\n"
         "Every step is traced with OpenTelemetry: GenAI semantic-convention spans for embeddings and chat, "
         "a `rag.retrieve` span with the scores of each hit, and Qdrant HTTP calls, so the Aspire dashboard "
         "shows one trace from the browser to the vector store and the model."
@@ -378,13 +380,10 @@ def health_check() -> HealthResponse:
 
 
 async def _list_documents() -> list[DocumentSummary]:
-    points, _ = await _store().scroll(COLLECTION_NAME, limit=10_000, with_payload=["filename", "title"])
-    docs: dict[str, DocumentSummary] = {}
-    for point in points:
-        name = point.payload["filename"]
-        doc = docs.setdefault(name, DocumentSummary(name=name, title=point.payload.get("title", name), chunks=0))
-        doc.chunks += 1
-    return sorted(docs.values(), key=lambda d: d.title)
+    # The catalog describes each document's active version, the same chunks that /api/ask searches.
+    documents = [DocumentSummary(name=entry["filename"], title=entry["title"], chunks=entry["chunks"])
+                 for entry in await rag.list_catalog(_store())]
+    return sorted(documents, key=lambda d: d.title)
 
 
 @app.get("/api/documents", tags=["Documents"], summary="List indexed documents", response_model=DocumentsResponse)
@@ -442,9 +441,10 @@ async def _index(filename: str, text: str, source: str) -> DocumentSummary:
 async def upload_document(
     file: Annotated[UploadFile, File(description="A UTF-8 `.txt` document, up to 1 MB.")],
 ) -> IndexResponse:
-    """Chunks the document by `## ` section, embeds the chunks in one batched call, and upserts them into
-    Qdrant. Uploading a file with the same name replaces the previous version (`policy.TXT` replaces
-    `policy.txt`). The names of the bundled sample documents are reserved, so uploads can't replace them."""
+    """Chunks the document by `## ` section, embeds the chunks in one batched call, and stores them in Qdrant as
+    a new version of the document. Uploading a file with the same name replaces the previous version
+    (`policy.TXT` replaces `policy.txt`): questions use the previous version until the new one is stored, then
+    only the new one. The names of the bundled sample documents are reserved, so uploads can't replace them."""
     name = _upload_name(file)
     # Stream in fixed-size reads so oversized payloads are rejected before they all sit in memory.
     buffered: list[bytes] = []
@@ -480,14 +480,17 @@ async def index_samples() -> IndexResponse:
 
 
 async def clear_documents() -> MessageResponse:
-    """Deletes every chunk from the Qdrant collection. The collection itself stays, so listing documents and
+    """Deletes every document and chunk from Qdrant. The collections themselves stay, so listing documents and
     asking questions keep working. Available only in local runs, where the AppHost sets
     `RAG_ENABLE_CLEAR_INDEX=true` for the dashboard's **Clear index** command."""
     store = _store()
     async with _seed_lock, rag.index_write_lock:
         removed = await rag.refresh_index_stats(store)
+        # Empty the catalog first so every document disappears at once; chunks left behind by a failed
+        # delete have no active version, so readers ignore them until the next clear.
         # A filter without conditions matches every point.
-        await store.delete(COLLECTION_NAME, points_selector=FilterSelector(filter=Filter()))
+        for collection in (CATALOG_COLLECTION_NAME, COLLECTION_NAME):
+            await store.delete(collection, points_selector=FilterSelector(filter=Filter()))
         await rag.refresh_index_stats(store)
     logger.info("Cleared %d chunk(s) from the index", removed, extra={"rag.chunk.count": removed})
     return MessageResponse(message=f"Removed {removed} chunk(s) from the index.")
