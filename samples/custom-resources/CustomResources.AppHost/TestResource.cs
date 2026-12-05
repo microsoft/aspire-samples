@@ -46,6 +46,7 @@ static class TestResourceExtensions
 
                 await notificationService.PublishUpdateAsync(resource, state => state with
                 {
+                    State = new(KnownResourceStates.Running, KnownResourceStateStyles.Success),
                     Properties = [.. state.Properties, new("Interval", seconds.ToString(CultureInfo.InvariantCulture))]
                 });
 
