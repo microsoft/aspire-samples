@@ -2,8 +2,10 @@ package com.microsoft.aspire.samples.petclinic;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -24,6 +26,11 @@ public class Owner {
     private String city;
     private String telephone;
 
+    // Owners are unique by first name and last name (ignoring case) and telephone. The unique constraint on this
+    // normalized key lets the database reject a duplicate even when two registrations race past the service's check.
+    @Column(nullable = false, unique = true, updatable = false)
+    private String registrationKey;
+
     @OneToMany(mappedBy = "owner", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Pet> pets = new ArrayList<>();
 
@@ -36,6 +43,8 @@ public class Owner {
         this.address = address;
         this.city = city;
         this.telephone = telephone;
+        this.registrationKey = String.join("|",
+            firstName.toLowerCase(Locale.ROOT), lastName.toLowerCase(Locale.ROOT), telephone);
     }
 
     public void addPet(Pet pet) {
@@ -65,6 +74,10 @@ public class Owner {
 
     public String getTelephone() {
         return telephone;
+    }
+
+    public String getRegistrationKey() {
+        return registrationKey;
     }
 
     public List<Pet> getPets() {
