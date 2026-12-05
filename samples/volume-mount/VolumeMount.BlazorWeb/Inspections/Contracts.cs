@@ -23,6 +23,7 @@ public sealed class InspectionForm
     [Description("Technician who performed the inspection.")]
     public string Inspector { get; set; } = "";
 
+    [EnumDataType(typeof(InspectionOutcome))]
     [Description("Result of the inspection: `Pass`, `Attention` (follow-up needed), or `Fail` (take out of service).")]
     public InspectionOutcome Outcome { get; set; } = InspectionOutcome.Pass;
 

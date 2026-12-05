@@ -35,7 +35,7 @@ The Blazor app stays project-based for Razor compilation and static web assets. 
 
    If using the .NET CLI, run `dotnet run apphost.cs` from the `VolumeMount.AppHost` directory.
 
-1. In the Aspire dashboard, open the **blazorweb** resource's actions menu and run **Seed sample data**. It creates a week of inspections across several sites, each with a nameplate photo and a CSV of readings. You can also click **Seed sample data** on the app's empty home page.
+1. In the Aspire dashboard, open the **blazorweb** resource's actions menu and run **Seed sample data**. It creates a week of inspections across several sites, each with a nameplate photo and a CSV of readings. Assets that already have an inspection are skipped, so running it again, or retrying after an error, doesn't add duplicates. You can also click **Seed sample data** on the app's empty home page.
 
 1. Open **Inspections app (https)** from the dashboard. Pick **New inspection** to record your own visit and attach photos or documents. The record goes to SQL Server and the files go to Blob Storage, all in one traced operation.
 
@@ -46,7 +46,7 @@ The Blazor app stays project-based for Razor compilation and static web assets. 
 
 1. Note the inspection count and the **Server started** time on the SQL Server card on the home page. You can also run **Check persisted data** from the **blazorweb** actions menu, which returns the counts and `sqlServerStartedAt` as JSON.
 1. In the dashboard, restart the **sqlserver** resource with **Restart** in its actions menu. Aspire re-creates the container and mounts the same volume.
-1. Refresh the app or run **Check persisted data** again. **Server started** has changed, but every inspection and attachment is still there.
+1. Refresh the app or run **Check persisted data** again. **Server started** has changed, but every inspection and attachment is still there. Attachments are served with `Cache-Control: no-store`, so the photos you see were read from Blob Storage, not from the browser cache.
 1. Stop the whole app and run it again. The data is still there, including the blobs in Azurite.
 
 The named volumes are visible from the Docker CLI:
@@ -82,7 +82,7 @@ Select **sqlserver** to open its details. The **Volumes** card shows the `volume
 
 ### Traces
 
-Recording an inspection creates an `inspection.create` span from the `VolumeMount.Inspections` activity source. Under it are a `BlobClient.Upload` span (and its HTTP `PUT` to **storage**) for each attachment, followed by the `INSERT` statements against **sqldb**. The span carries the `inspection.asset_tag`, `inspection.site`, `inspection.outcome`, `inspection.source` (`ui`, `api`, or `seed`), `inspection.attachment.count`, and `inspection.id` attributes, plus `attachment.uploaded` and `inspection.saved` events. If the database save fails, the uploaded blobs are deleted so nothing is left orphaned.
+Recording an inspection creates an `inspection.create` span from the `VolumeMount.Inspections` activity source. Under it are a `BlobClient.Upload` span (and its HTTP `PUT` to **storage**) for each attachment, followed by the `INSERT` statements against **sqldb**. The span carries the `inspection.asset_tag`, `inspection.site`, `inspection.outcome`, `inspection.source` (`ui`, `api`, or `seed`), `inspection.attachment.count`, and `inspection.id` attributes, plus `attachment.uploaded` and `inspection.saved` events. If the database save fails, the uploaded blobs are deleted so nothing is left orphaned. A save can also commit and still throw (for example, when the connection drops before SQL Server acknowledges the commit), so the blobs are deleted only after a fresh query finds no attachment rows for them; if the query can't confirm that, they're kept and a warning is logged. The request still fails in that case, so a client that retries it can record the inspection twice; add an idempotency key if your clients retry automatically.
 
 ![Trace for a new inspection: inspection.create spanning two Blob Storage uploads and the SQL Server inserts, with the span attributes (light theme)](./images/volume-mount-trace-light.png#gh-light-mode-only)
 ![Trace for a new inspection: inspection.create spanning two Blob Storage uploads and the SQL Server inserts, with the span attributes (dark theme)](./images/volume-mount-trace-dark.png#gh-dark-mode-only)
