@@ -163,8 +163,9 @@ export function useStorefront() {
       const fresh = await api
         .getCart(current.id, { renew: false })
         .catch((err) => (isCartGone(err) ? null : Promise.reject(err)));
-      // The shopper may have started another cart while the request was in flight.
-      if (cartRef.current?.id !== current.id) return;
+      // A change to the cart (or a new cart) may have landed while the request was in flight:
+      // updateCart sets a new object each time, so keep that newer state and its countdown.
+      if (cartRef.current !== current) return;
       updateCart(fresh);
       if (!fresh) {
         span.addEvent('cart.expired', { 'cart.id': current.id });

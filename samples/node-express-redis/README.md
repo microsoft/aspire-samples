@@ -35,9 +35,9 @@ flowchart LR
 - **withOtlpExporter(HttpProtobuf)**: Node.js and the browser export telemetry over OTLP/HTTP (the gRPC exporter doesn't trust the dashboard's development certificate in Node.js)
 - **withUrl / withUrlForEndpoint / withHttpCommand**: friendly dashboard links (**API**, **API reference (Scalar)**, **OpenAPI JSON**, **Storefront**) and a **Simulate shoppers** button on the API resource
 - **addViteApp**: React + TypeScript storefront with Vite and browser telemetry
-- **addYarp**: Single endpoint for frontend and API with path transforms
+- **addYarp**: Single endpoint for frontend and API with path transforms, passing the removed `/api` prefix to the API in `X-Forwarded-Prefix`
 - **addRedis + withRedisInsight**: Redis with automatic connection injection and Redis Insight for browsing the cart keys
-- **waitFor + withHttpHealthCheck**: the API waits for Redis, and its `/health` endpoint pings Redis
+- **waitFor + withHttpHealthCheck**: the API waits for Redis, and its `/health` endpoint pings Redis and returns `503` within 2 seconds when Redis is unreachable
 - **publishWithStaticFiles**: Frontend embedded in YARP for publish mode
 - **Dual-Mode Operation**: Vite HMR in run mode, Vite build output in publish mode
 
@@ -57,7 +57,7 @@ The `app` (YARP) resource uses explicit start: start it from the dashboard, then
 | `contoso-coffee:carts:expiry` | sorted set | cart ids scored by expiry time |
 | `contoso-coffee:orders:recent` | list, capped at 20 | the latest orders as JSON |
 
-Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction or Lua script; only `GET /carts/{cartId}?renew=false` reads a cart without renewing it. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active.
+Every read or write renews the cart's TTL (`EXPIRE`) and its score in the expiry index in the same `MULTI` transaction or Lua script; only `GET /carts/{cartId}?renew=false` reads a cart without renewing it. When a shopper walks away, Redis drops the hash after 30 minutes and the next request for it returns `404 Cart not found`. A background sweep in the API moves expired ids out of the sorted set every few seconds to count abandoned carts and report how many carts are active. It removes each id in a Lua script that first checks that its score is still due and that Redis has dropped the cart's hash, so a cart renewed while the sweep runs isn't counted as abandoned.
 
 Renewing a cart, changing its lines and placing an order run as small Lua scripts (`EVAL`) that Redis executes atomically. Each script checks that the cart still exists before it writes, so a request that races a checkout or delete gets `404 Cart not found` instead of recreating part of the cart and putting it back in the expiry index (which would inflate `cart.carts.active` and `cart.carts.expired`):
 
@@ -65,14 +65,16 @@ Renewing a cart, changing its lines and placing an order run as small Lua script
 - **Change quantity** and **remove item** set or delete the line (`HSET`, `HDEL`) and renew the expiry; reading a cart renews it the same way.
 - **Checkout** validates the cart and builds the order from what it read, then places the order only if the cart is unchanged: the script deletes the cart and its expiry entry and records the order (`DEL`, `ZREM`, `LPUSH`, `LTRIM`). If another request changed the cart in between, checkout reads it again. A cart becomes at most one order: when it's checked out twice at once, the second request gets `404 Cart not found`.
 
-The storefront's countdown shows when the cart will expire. When it runs out, the storefront checks the cart with `renew=false`, which reads it and its remaining TTL (`PTTL`) without renewing it. If another tab renewed the cart, the countdown continues from the time Redis has left; if the cart is gone, the storefront lets it go. Checking never keeps an idle cart alive, so carts left open in several tabs still expire.
+The Redis client is created with `disableOfflineQueue: true`. While Redis is unreachable, commands fail right away instead of waiting for a reconnect, so requests get `503 Cart store unavailable` rather than hanging, and a cart write whose request already failed never runs later when Redis comes back.
+
+The storefront's countdown shows when the cart will expire. When it runs out, the storefront checks the cart with `renew=false`, which reads it and its remaining TTL (`PTTL`) without renewing it. If another tab renewed the cart, the countdown continues from the time Redis has left; if the cart is gone, the storefront lets it go. Checking never keeps an idle cart alive, so carts left open in several tabs still expire. If the shopper changes the cart while that check is in flight, the storefront keeps the newer cart and ignores the check's result.
 
 ## API endpoints
 
 The `api` app exposes (YARP serves these under `/api`):
 
 - `GET /products` - the catalog.
-- `POST /carts` - create a cart (`201` with a `Location` header).
+- `POST /carts` - create a cart (`201` with a `Location` header: `/api/carts/{cartId}` through YARP, `/carts/{cartId}` when you call the API directly).
 - `GET /carts/{cartId}` / `DELETE /carts/{cartId}` - read (and renew) or delete a cart. `GET /carts/{cartId}?renew=false` reads the cart without renewing it, and its `ttlSeconds` and `expiresAt` report the time Redis has left.
 - `POST /carts/{cartId}/items` - add units of a product (`{ "sku": "yirgacheffe", "quantity": 2 }`).
 - `PUT /carts/{cartId}/items/{sku}` / `DELETE /carts/{cartId}/items/{sku}` - set a line's quantity (0 removes it) or remove the line.
@@ -80,6 +82,8 @@ The `api` app exposes (YARP serves these under `/api`):
 - `GET /orders/recent?limit=5` - the latest orders.
 - `POST /simulate/shoppers?shoppers=8` - run-mode only; the **Simulate shoppers** command.
 - `GET /health`, `GET /openapi.json` and `GET /scalar`.
+
+YARP removes the `/api` prefix before forwarding and sends it in `X-Forwarded-Prefix` (the Vite dev server's `/api` proxy does the same). The API adds that prefix to the `Location` header, the `/` redirect and the OpenAPI document's server, so links and Scalar's requests go back through the proxy. It only accepts a plain path such as `/api` and ignores any other value.
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details (`application/problem+json`) for `400`, `404`, `409`, `413` (a JSON body over 10 KB) and `503`, and include the request's `traceId`.
 
@@ -138,7 +142,7 @@ The API logs with [pino](https://getpino.io), and the OpenTelemetry pino instrum
 ![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, whose description explains how a Lua script places each order only once, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (light theme)](./images/node-express-redis-scalar-light.png#gh-light-mode-only)
 ![Scalar API reference for the Contoso Coffee Cart API open on Check out a cart, whose description explains how a Lua script places each order only once, showing the cartId parameter, the 201 Order response schema and the 409 Order limit exceeded problem details example (dark theme)](./images/node-express-redis-scalar-dark.png#gh-dark-mode-only)
 
-Open **API reference (Scalar)** on the `api` resource. The hand-written OpenAPI 3.1 document (`api/openapi.js`) has tags, summaries, descriptions, typed schemas, realistic examples and problem details responses, and Scalar can send requests to the running API.
+Open **API reference (Scalar)** on the `api` resource. The hand-written OpenAPI 3.1 document (`api/openapi.js`) has tags, summaries, descriptions, typed schemas, realistic examples and problem details responses, and Scalar can send requests to the running API, both from that link and at `/api/scalar` on the storefront, where the document's server is `/api`.
 
 ## OpenTelemetry setup
 
@@ -163,7 +167,10 @@ const app = await builder.addYarp("app")
     {
         const apiCluster = await yarp.addClusterFromResource(api);
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
-            .withTransformPathRemovePrefix("/api");
+            .withTransformPathRemovePrefix("/api")
+            // Pass the removed prefix in X-Forwarded-Prefix instead of YARP's default (its own path base).
+            .withTransformXForwarded({ xPrefix: ForwardedTransformActions.Off })
+            .withTransformRequestHeader("X-Forwarded-Prefix", "/api", { append: false });
 
         if (isRunMode)
         {

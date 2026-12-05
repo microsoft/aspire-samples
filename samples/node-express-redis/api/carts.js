@@ -14,7 +14,8 @@
  * executes atomically. Each script checks that the cart still exists (for checkout, that it's
  * unchanged) before it writes, so a request that races a checkout or delete gets a 404 instead
  * of recreating part of the cart, and concurrent requests for the same cart can't lose units,
- * overshoot a line limit or turn one cart into two orders.
+ * overshoot a line limit or turn one cart into two orders. The expiry sweep is a script too, so
+ * a cart renewed while the sweep runs is never counted as expired.
  */
 import { randomInt, randomUUID } from 'node:crypto';
 import { context, propagation, ROOT_CONTEXT, SpanStatusCode, trace } from '@opentelemetry/api';
@@ -107,6 +108,24 @@ redis.call('LTRIM', KEYS[3], 0, tonumber(ARGV[3]) - 1)
 return 1
 `;
 
+/**
+ * Removes the candidate carts that are still due in the expiry index and whose hash Redis has
+ * dropped, and returns their ids. A cart renewed since the sweep read the index has a later score
+ * and still has its hash, so it stays; a cart another replica already removed has no score.
+ * KEYS: expiry index, then each candidate's cart hash. ARGV: now (epoch ms), then each candidate's id.
+ */
+const EXPIRE_CARTS_SCRIPT = `
+local expired = {}
+for i = 2, #KEYS do
+  local score = tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]))
+  if score and score <= tonumber(ARGV[1]) and redis.call('EXISTS', KEYS[i]) == 0 then
+    redis.call('ZREM', KEYS[1], ARGV[i])
+    expired[#expired + 1] = ARGV[i]
+  end
+end
+return expired
+`;
+
 /** @param {string} id */
 const cartKey = (id) => `${KEY_PREFIX}cart:${id}`;
 
@@ -114,7 +133,10 @@ const cartKey = (id) => `${KEY_PREFIX}cart:${id}`;
 const expiryScore = (ttlSeconds = CART_TTL_SECONDS) => Date.now() + ttlSeconds * 1000;
 
 // Aspire injects the connection URI (including the password) through `withReference(redis)`.
-export const redis = createClient({ url: process.env.REDIS_URI });
+// With the offline queue disabled, commands fail right away while the connection is down rather
+// than waiting for a reconnect: requests get a 503 instead of hanging, and a cart write whose
+// request already failed can't run later when Redis comes back.
+export const redis = createClient({ url: process.env.REDIS_URI, disableOfflineQueue: true });
 redis.on('error', (err) => logger.error({ error: err.message }, 'Redis connection error'));
 
 /** @typedef {import('./catalog.js').Product} Product */
@@ -501,31 +523,48 @@ let activeCartCount = 0;
 activeCarts.addCallback((result) => result.observe(activeCartCount));
 
 /**
- * Counts carts whose expiry passed (Redis already dropped their hashes) and refreshes the
- * active-cart gauge. Redis calls outside a span aren't traced (requireParentSpan), so idle
- * sweeps stay out of the trace list; a sweep that finds expired carts gets its own trace.
+ * Removes the due candidates that really expired and counts them, in a `cart.expire` span.
+ * @param {number} now the time the candidates were read as due, in epoch milliseconds
+ * @param {string[]} candidates
  */
-async function sweepExpiredCarts() {
-  const expired = await redis.zRange(EXPIRY_INDEX, '-inf', Date.now(), {
+function expireCarts(now, candidates) {
+  return inSpan('cart.expire', { 'cart.expired.candidates': candidates.length }, async (span) => {
+    // A shopper may renew a candidate after it was read, so the script checks each one again and
+    // removes it in the same step. Only this process's removals count: replicas never double count.
+    const expired = /** @type {string[]} */ (
+      await redis.eval(EXPIRE_CARTS_SCRIPT, {
+        keys: [EXPIRY_INDEX, ...candidates.map(cartKey)],
+        arguments: [String(now), ...candidates],
+      })
+    );
+    span.setAttribute('cart.expired.count', expired.length);
+    for (const cartId of expired) span.addEvent('cart.expired', { 'cart.id': cartId });
+    if (expired.length > 0) {
+      cartsExpired.add(expired.length);
+      logger.info(
+        { expiredCarts: expired.length, ttlSeconds: CART_TTL_SECONDS },
+        `${expired.length} abandoned ${expired.length === 1 ? 'cart' : 'carts'} expired before checkout`,
+      );
+    }
+    return expired;
+  });
+}
+
+/**
+ * Counts carts whose expiry passed (Redis already dropped their hashes), refreshes the
+ * active-cart gauge and returns the expired cart ids. Redis calls outside a span aren't traced
+ * (requireParentSpan), so idle sweeps stay out of the trace list; a sweep that finds expired
+ * carts gets its own trace.
+ */
+export async function sweepExpiredCarts() {
+  const now = Date.now();
+  const candidates = await redis.zRange(EXPIRY_INDEX, '-inf', now, {
     BY: 'SCORE',
     LIMIT: { offset: 0, count: 100 },
   });
-  if (expired.length) {
-    await inSpan('cart.expire', { 'cart.expired.candidates': expired.length }, async (span) => {
-      // ZREM reports how many members this process removed, so replicas never double count.
-      const removed = await redis.zRem(EXPIRY_INDEX, expired);
-      span.setAttribute('cart.expired.count', removed);
-      for (const cartId of expired) span.addEvent('cart.expired', { 'cart.id': cartId });
-      if (removed > 0) {
-        cartsExpired.add(removed);
-        logger.info(
-          { expiredCarts: removed, ttlSeconds: CART_TTL_SECONDS },
-          `${removed} abandoned ${removed === 1 ? 'cart' : 'carts'} expired before checkout`,
-        );
-      }
-    });
-  }
+  const expired = candidates.length ? await expireCarts(now, candidates) : [];
   activeCartCount = await redis.zCard(EXPIRY_INDEX);
+  return expired;
 }
 
 export function startExpirySweep(intervalMs = 5000) {

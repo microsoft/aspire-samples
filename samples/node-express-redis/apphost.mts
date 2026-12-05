@@ -1,5 +1,6 @@
 import {
     createBuilder,
+    ForwardedTransformActions,
     HttpCommandResultMode,
     OtlpProtocol,
     refExpr,
@@ -63,8 +64,13 @@ const app = await builder.addYarp("app")
     .withConfiguration(async (yarp) =>
     {
         const apiCluster = await yarp.addClusterFromResource(api);
+        // Strip /api before forwarding and tell the API in X-Forwarded-Prefix (replacing any value
+        // the client sent), so its Location headers and API reference point back through /api.
+        // YARP's default X-Forwarded-Prefix only carries YARP's own path base, so turn that one off.
         await (await yarp.addRoute("api/{**catch-all}", apiCluster))
-            .withTransformPathRemovePrefix("/api");
+            .withTransformPathRemovePrefix("/api")
+            .withTransformXForwarded({ xPrefix: ForwardedTransformActions.Off })
+            .withTransformRequestHeader("X-Forwarded-Prefix", "/api", { append: false });
 
         if (isRunMode)
         {

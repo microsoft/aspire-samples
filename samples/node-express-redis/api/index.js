@@ -1,10 +1,13 @@
 /**
  * Contoso Coffee cart API: Redis-backed shopping carts with a 30-minute sliding expiry.
  *
- * instrumentation.js is preloaded through NODE_OPTIONS (see apphost.mts). In run mode YARP
- * forwards `/api/*` here with the prefix removed, so routes have no `/api` prefix.
+ * instrumentation.js is preloaded through NODE_OPTIONS (see apphost.mts). YARP forwards `/api/*`
+ * here with the prefix removed, so routes have no `/api` prefix, and passes the removed prefix in
+ * `X-Forwarded-Prefix`. The `Location` header, the `/` redirect and the OpenAPI document's server
+ * include it, so they point back through the proxy.
  */
 import { STATUS_CODES } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { apiReference } from '@scalar/express-api-reference';
 import express from 'express';
 import { findProduct, MAX_LINE_QUANTITY, PRODUCTS, SKUS, toProductDto } from './catalog.js';
@@ -33,9 +36,32 @@ const openApiDocument = buildOpenApiDocument({ simulation: simulationEnabled });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BODY_LIMIT_KB = 10;
+const HEALTH_TIMEOUT_MS = 2000;
+const PATH_PREFIX = /^(\/[\w-]+)+$/;
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: `${BODY_LIMIT_KB}kb` }));
+
+/**
+ * The path prefix a reverse proxy serves the API under (`/api` through YARP), or '' when the API
+ * is called directly. Only a plain path is used, since it ends up in headers and the Scalar page.
+ * @param {import('express').Request} req
+ */
+function proxyPrefix(req) {
+  const prefix = req.get('x-forwarded-prefix') ?? '';
+  return PATH_PREFIX.test(prefix) ? prefix : '';
+}
+
+/**
+ * The OpenAPI document with this request's prefix as its server, so Scalar's requests go back
+ * through the proxy the page was loaded from.
+ * @param {import('express').Request} req
+ */
+function openApiDocumentFor(req) {
+  const prefix = proxyPrefix(req);
+  if (!prefix) return openApiDocument;
+  return { ...openApiDocument, servers: [{ url: prefix, description: `This API, through the proxy at ${prefix}` }] };
+}
 
 /** @param {import('express').Request} req */
 function cartIdOf(req) {
@@ -87,13 +113,18 @@ const route = (handler) => async (req, res, next) => {
   }
 };
 
-app.get('/', (_req, res) => {
-  res.redirect('/scalar');
+app.get('/', (req, res) => {
+  res.redirect(`${proxyPrefix(req)}/scalar`);
 });
 
 app.get('/health', async (_req, res) => {
   try {
-    await redis.ping();
+    // The client doesn't queue commands while it's disconnected, so PING fails right away when
+    // Redis is down; the timeout covers a connection that's open but not answering.
+    await Promise.race([
+      redis.ping(),
+      delay(HEALTH_TIMEOUT_MS, undefined, { ref: false }).then(() => Promise.reject(new Error('Redis PING timed out'))),
+    ]);
     res.json({ status: 'healthy', redis: 'connected' });
   } catch {
     res.status(503).json({ status: 'unhealthy', redis: 'disconnected' });
@@ -104,9 +135,9 @@ app.get('/products', (_req, res) => {
   res.json(PRODUCTS.map(toProductDto));
 });
 
-app.post('/carts', route(async (_req, res) => {
+app.post('/carts', route(async (req, res) => {
   const cart = await createCart();
-  res.status(201).location(`/carts/${cart.id}`).json(cart);
+  res.status(201).location(`${proxyPrefix(req)}/carts/${cart.id}`).json(cart);
 }));
 
 app.get('/carts/:cartId', route(async (req, res) => {
@@ -170,21 +201,20 @@ if (simulationEnabled) {
   }));
 }
 
-app.get('/openapi.json', (_req, res) => {
-  res.json(openApiDocument);
+app.get('/openapi.json', (req, res) => {
+  res.json(openApiDocumentFor(req));
 });
 
-app.use(
-  '/scalar',
+app.use('/scalar', (req, res) =>
   apiReference({
-    content: openApiDocument,
+    content: openApiDocumentFor(req),
     theme: 'purple',
     _integration: 'express',
     metaData: { title: 'Contoso Coffee Cart API reference' },
     // Load a fixed Scalar release from the CDN and keep its usage reporting off.
     cdn: 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.min.js',
     telemetry: false,
-  }),
+  })(req, res),
 );
 
 app.use((req, res) => {

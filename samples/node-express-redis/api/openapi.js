@@ -101,7 +101,7 @@ export function buildOpenApiDocument({ simulation }) {
       ].join('\n'),
       license: { name: 'MIT', identifier: 'MIT' },
     },
-    servers: [{ url: '/', description: 'This API instance (the storefront reaches it through YARP at /api)' }],
+    servers: [{ url: '/', description: 'This API instance' }],
     tags: [
       { name: 'Catalog', description: 'The products Contoso Coffee sells.' },
       { name: 'Carts', description: 'Redis-backed carts with a 30-minute sliding expiry.' },
@@ -135,7 +135,13 @@ export function buildOpenApiDocument({ simulation }) {
           responses: {
             201: {
               description: 'The new, empty cart.',
-              headers: { Location: { description: 'The cart URL.', schema: { type: 'string' }, example: `/carts/${cartId}` } },
+              headers: {
+                Location: {
+                  description: 'The cart URL. Behind a proxy it starts with the `X-Forwarded-Prefix` the proxy sends (`/api` through the storefront).',
+                  schema: { type: 'string' },
+                  example: `/carts/${cartId}`,
+                },
+              },
               content: json(ref('Cart'), { ...exampleCart, lines: [], itemCount: 0, subtotal: 0 }),
             },
             503: { $ref: '#/components/responses/StoreUnavailable' },
@@ -412,7 +418,7 @@ export function buildOpenApiDocument({ simulation }) {
           tags: ['System'],
           operationId: 'health',
           summary: 'Health probe',
-          description: 'Pings Redis. The AppHost uses it as the resource health check.',
+          description: 'Pings Redis, waiting at most 2 seconds for the reply. The AppHost uses it as the resource health check.',
           responses: {
             200: { description: 'Redis is reachable.', content: json(ref('Health'), { status: 'healthy', redis: 'connected' }) },
             503: { description: 'Redis is not reachable.', content: json(ref('Health'), { status: 'unhealthy', redis: 'disconnected' }) },

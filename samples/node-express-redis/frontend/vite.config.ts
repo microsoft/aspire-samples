@@ -28,10 +28,12 @@ export default defineConfig({
     host: true,
     proxy: {
       // Used when browsing the Vite endpoint directly; through YARP, `/api` never reaches Vite.
+      // Like YARP, it tells the API the prefix it removed (see apphost.mts).
       '/api': {
         target: process.env.API_HTTPS || process.env.API_HTTP,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
+        headers: { 'X-Forwarded-Prefix': '/api' },
       },
       // Browser telemetry -> Aspire dashboard OTLP/HTTP. The API key header is added
       // here, server-side, instead of being shipped to the browser. Only the trace exporter's
