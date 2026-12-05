@@ -230,7 +230,9 @@ def list_products(
     f"(`in_stock`, `low_stock` at or below the reorder point, or `out_of_stock` with a `restock_eta`).\n\n"
     f"Cache-aside: the answer comes from Redis when cached (`cache.result: hit`, about a millisecond). "
     f"Otherwise the warehouse system is queried (100+ ms) and the result is cached for {CACHE_TTL_SECONDS} s "
-    f"(`miss`). The `X-Cache` response header repeats the result.",
+    f"(`miss`). Entries are stamped with the stock revision they were read at; one from before a stock "
+    f"change or an API restart is treated as a miss and replaced (`stale`). The `X-Cache` response header "
+    f"repeats the result.",
     response_model=Availability,
     responses={**UNKNOWN_SKU, **INVALID},
 )

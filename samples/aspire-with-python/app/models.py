@@ -31,6 +31,7 @@ class StockStatus(str, Enum):
 class CacheResult(str, Enum):
     hit = "hit"
     miss = "miss"
+    stale = "stale"
     bypass = "bypass"
 
 
@@ -69,6 +70,8 @@ class CacheInfo(BaseModel):
 
     result: CacheResult = Field(
         description="`hit`: read from Redis. `miss`: loaded from the warehouse system and cached. "
+        "`stale`: Redis held numbers from before a stock change (or from an earlier API process), so the "
+        "warehouse system answered and the entry was replaced. "
         "`bypass`: Redis was unavailable, so the warehouse system answered directly."
     )
     age_seconds: float = Field(description="Seconds since the record was read from the warehouse system.")

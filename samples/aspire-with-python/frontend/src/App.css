@@ -469,6 +469,7 @@ main {
   color: var(--paper);
 }
 .cache--miss,
+.cache--stale,
 .cache--bypass {
   color: var(--red-ink);
   border-color: var(--red);

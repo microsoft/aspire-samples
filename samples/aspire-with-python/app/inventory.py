@@ -1,8 +1,12 @@
 """Contoso Outdoors inventory: the catalog, a simulated warehouse system, and the Redis cache-aside read path.
 
 Availability reads check Redis first. On a miss the (deliberately slow) warehouse system is
-queried and the answer is cached for CACHE_TTL_SECONDS. Reservations change stock, so they
-invalidate the SKU's cache entry. Stock lives in process memory and resets when the API restarts.
+queried and the answer is cached for CACHE_TTL_SECONDS. Reservations and restocks change stock, so
+they invalidate the SKU's cache entry. Stock lives in process memory and resets when the API restarts.
+
+Each cached record carries the stock revision it was read at. A lookup that finds a record from an
+older revision (stock changed but the invalidation didn't reach Redis, or an earlier API process wrote
+it) treats it as `stale`: a miss that reloads from the warehouse system and overwrites the entry.
 """
 
 import json
@@ -118,6 +122,10 @@ class InventoryService:
         self._restock_eta: dict[str, date | None] = {
             product.sku: today + timedelta(days=eta) if eta else None for product, _, eta, _ in _CATALOG
         }
+        # Stock revision: this process's id plus a per-SKU version bumped on every stock change. Cached
+        # records carry the revision they were read at (see _is_current).
+        self._process_id = secrets.token_hex(4)
+        self._versions: dict[str, int] = dict.fromkeys(PRODUCTS, 0)
         self._hits = 0
         self._misses = 0
 
@@ -160,11 +168,17 @@ class InventoryService:
             if client is not None:
                 try:
                     payload = client.get(cache_key(sku))
-                    result = CacheResult.hit if payload else CacheResult.miss
-                    record = json.loads(payload) if payload else None
                 except redis.RedisError as exc:
                     client = None
                     self._log_cache_bypass(sku, span, exc)
+                else:
+                    record = json.loads(payload) if payload else None
+                    if record is None:
+                        result = CacheResult.miss
+                    elif self._is_current(sku, record):
+                        result = CacheResult.hit
+                    else:
+                        result, record = CacheResult.stale, None
 
             if record is None:
                 span.add_event(f"cache.{result.value}", {"inventory.cache.key": cache_key(sku)})
@@ -178,7 +192,6 @@ class InventoryService:
                         self._log_cache_bypass(sku, span, exc)
                     else:
                         span.add_event("cache.populated", {"inventory.cache.ttl_seconds": CACHE_TTL_SECONDS})
-                        self._drop_overtaken(client, {sku: record}, span)
 
             elapsed_ms = (time.perf_counter() - started) * 1000
             availability = self._to_availability(product, record, result, elapsed_ms)
@@ -211,7 +224,7 @@ class InventoryService:
                 logger.info(
                     "Cache %s for %s: loaded %d units from %d distribution centers in %.0f ms%s",
                     result.value, sku, availability.units_available, len(DISTRIBUTION_CENTERS), elapsed_ms,
-                    f" and cached them for {CACHE_TTL_SECONDS} s" if result is CacheResult.miss else "",
+                    f" and cached them for {CACHE_TTL_SECONDS} s" if result is not CacheResult.bypass else "",
                     extra=log_extra,
                 )
                 if availability.status is StockStatus.out_of_stock:
@@ -231,22 +244,18 @@ class InventoryService:
         logger.warning("Redis is unavailable; serving %s straight from the warehouse system", sku,
                        extra={"inventory.sku": sku, "error.type": type(exc).__name__})
 
-    def _drop_overtaken(self, client: redis.Redis, records: dict[str, dict], span: Span) -> int:
-        """Delete just-cached records whose stock changed after the warehouse read; returns how many.
+    def _revision(self, sku: str) -> str:
+        """The SKU's current stock revision. Call with self._lock held."""
+        return f"{self._process_id}.{self._versions[sku]}"
 
-        A reservation or restock that lands between the read and the SET may invalidate the key before
-        the SET writes the old numbers. Re-checking stock after the write closes that gap: either this
-        check sees the change and deletes the entry, or the change comes later and its own invalidation does.
+    def _is_current(self, sku: str, record: dict) -> bool:
+        """Whether a cached record was read at the current stock revision.
+
+        This also covers a reservation that lands between the warehouse read and the SET:
+        the SET writes the old revision, so the next lookup treats it as stale.
         """
         with self._lock:
-            overtaken = [cache_key(sku) for sku, record in records.items() if record["units"] != self._stock[sku]]
-        if overtaken:
-            try:
-                client.delete(*overtaken)
-                span.add_event("cache.discarded", {"inventory.cache.discarded": len(overtaken)})
-            except redis.RedisError as exc:
-                span.record_exception(exc)
-        return len(overtaken)
+            return record.get("revision") == self._revision(sku)
 
     def _query_warehouse(self, skus: list[str]) -> dict[str, dict]:
         """Read stock from the warehouse management system (simulated: a slow, authoritative source)."""
@@ -263,6 +272,7 @@ class InventoryService:
                         "units": dict(self._stock[sku]),
                         "restock_eta": eta.isoformat() if (eta := self._restock_eta[sku]) else None,
                         "as_of": as_of,
+                        "revision": self._revision(sku),
                     }
                     for sku in skus
                 }
@@ -315,6 +325,7 @@ class InventoryService:
                 outcome = "confirmed" if on_hand >= request.quantity else "rejected"
                 if outcome == "confirmed":
                     stock[dc.value] = remaining = on_hand - request.quantity
+                    self._versions[sku] += 1
                 eta = self._restock_eta[sku]
             inventory_metrics.reservations.add(
                 1, {"inventory.reservation.outcome": outcome, "inventory.distribution_center": dc.value}
@@ -386,7 +397,7 @@ class InventoryService:
                     pipe.execute()
             except redis.RedisError as exc:
                 raise self._cache_unavailable(exc, "warm") from exc
-            warmed = len(records) - self._drop_overtaken(client, records, span)
+            warmed = len(records)
             duration_ms = (time.perf_counter() - started) * 1000
             span.set_attribute("inventory.cache.entries_written", warmed)
             logger.info("Warmed the availability cache with %d SKUs in %.0f ms (TTL %d s)",
@@ -469,6 +480,7 @@ class InventoryService:
                 for dc, units in stock.items():
                     if units == 0 and rng.random() < 0.2:
                         stock[dc] = units + RESTOCK_PALLET_UNITS
+                        self._versions[sku] += 1
                         restocked.append((sku, dc))
         for sku, dc in restocked:
             with tracer.start_as_current_span("inventory.restock") as span:

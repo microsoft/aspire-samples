@@ -2,7 +2,7 @@
 
 This sample integrates a FastAPI (Python) API, a Redis cache, and a Vite + React frontend using Aspire. It's themed as **Contoso Outdoors stock availability**: shoppers and store associates check how many units of a tent, pack, or pair of boots are on hand at the Seattle, Denver, and Atlanta distribution centers.
 
-Availability reads use the **cache-aside** pattern. The API checks Redis first; on a miss it queries the (deliberately slow, simulated) warehouse system and caches the answer for 30 seconds. Reservations change stock, so they remove the SKU's cache entry. Everything is instrumented with OpenTelemetry, so one click in the browser becomes one trace that crosses the frontend, the API, and Redis in the Aspire dashboard.
+Availability reads use the **cache-aside** pattern. The API checks Redis first; on a miss it queries the (deliberately slow, simulated) warehouse system and caches the answer for 30 seconds. Reservations and restocks change stock, so they remove the SKU's cache entry. Each cached record also carries the stock revision it was read at: an id for the API process plus a per-SKU version that every stock change bumps. If an invalidation can't reach Redis, a reservation lands while the entry is being written, or the API restarts and reseeds its in-memory stock, the next lookup sees an older revision, reports `stale`, and reloads from the warehouse system instead of serving old numbers. Everything is instrumented with OpenTelemetry, so one click in the browser becomes one trace that crosses the frontend, the API, and Redis in the Aspire dashboard.
 
 ![Contoso Outdoors stock availability board listing 12 SKUs with units per distribution center, in-stock, low-stock and out-of-stock badges, and a HIT or MISS cache badge with the lookup time on every row, under session totals for cache hit ratio and median hit and miss latency (light theme)](./images/aspire-with-python-app-light.png#gh-light-mode-only)
 ![Contoso Outdoors stock availability board listing 12 SKUs with units per distribution center, in-stock, low-stock and out-of-stock badges, and a HIT or MISS cache badge with the lookup time on every row, under session totals for cache hit ratio and median hit and miss latency (dark theme)](./images/aspire-with-python-app-dark.png#gh-dark-mode-only)
@@ -26,14 +26,14 @@ If using the Aspire CLI, run `aspire run` from this directory.
 
 If using VS Code, open this directory as a workspace and launch the `apphost.cs` C# file using either the Aspire or C# debuggers.
 
-Open **Availability board** on the `frontend` resource. Every row has a **Check availability** button, and **Check all** re-checks the whole catalog. Use the **Warm cache** and **Flush cache** commands on the `app` resource to switch between cache hits and misses.
+Open **Availability board** on the `frontend` resource. Every row has a **Check availability** button, and **Check all** re-checks the whole catalog (if some lookups fail, the other rows still update and the error names the SKUs that failed). Use the **Warm cache** and **Flush cache** commands on the `app` resource to switch between cache hits and misses.
 
 ## API
 
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/products` | The catalog (12 SKUs), optionally filtered by `category`. |
-| `GET` | `/api/inventory/{sku}` | Units per distribution center and an `in_stock`, `low_stock`, or `out_of_stock` status, served cache-aside. The `cache` object and the `X-Cache` header say whether Redis answered (`hit`) or the warehouse system did (`miss`). |
+| `GET` | `/api/inventory/{sku}` | Units per distribution center and an `in_stock`, `low_stock`, or `out_of_stock` status, served cache-aside. The `cache` object and the `X-Cache` header say whether Redis answered (`hit`) or the warehouse system did (`miss`, or `stale` when the cached entry predated a stock change or an API restart). |
 | `POST` | `/api/inventory/{sku}/reservations` | Reserves units and invalidates the SKU's cache entry. Returns `409 Conflict` when there aren't enough units. |
 | `GET` | `/api/cache` | Cached SKU count, TTL, and this instance's hit and miss counts. |
 | `POST` | `/api/cache/warm` | Loads every SKU into Redis (run mode only). |
@@ -52,13 +52,13 @@ Unknown SKUs and routes return `404`, unsupported methods return `405` with an `
   ![Aspire dashboard resources page with the app actions menu open, showing the Warm cache, Flush cache and Simulate shoppers commands next to the healthy cache, app and frontend resources (light theme)](./images/aspire-with-python-dashboard-resources-light.png#gh-light-mode-only)
   ![Aspire dashboard resources page with the app actions menu open, showing the Warm cache, Flush cache and Simulate shoppers commands next to the healthy cache, app and frontend resources (dark theme)](./images/aspire-with-python-dashboard-resources-dark.png#gh-dark-mode-only)
 
-- **Traces**: run **Flush cache**, then click **Check availability** on a row. The `check availability` trace starts in the browser (`frontend`), crosses the fetch span into the FastAPI `GET /api/inventory/{sku}` span, and continues into the `inventory.lookup` domain span: a Redis `GET` that misses, `inventory.warehouse.query`, and a Redis `SET` that repopulates the cache (the dashboard attributes both Redis spans to the `cache` resource). Click the same row again and the trace ends at a single Redis `GET`. `inventory.lookup` carries `inventory.sku`, `inventory.cache.result`, `inventory.units_available`, and `inventory.stock_status`, with `cache.miss`, `cache.populated`, `cache.hit`, `inventory.low_stock`, and `inventory.out_of_stock` events (plus `cache.discarded` when a reservation or restock changes stock while the entry is being written, so the old numbers aren't cached). Reservations add an `inventory.reserve` span with a `cache.invalidated` event.
+- **Traces**: run **Flush cache**, then click **Check availability** on a row. The `check availability` trace starts in the browser (`frontend`), crosses the fetch span into the FastAPI `GET /api/inventory/{sku}` span, and continues into the `inventory.lookup` domain span: a Redis `GET` that misses, `inventory.warehouse.query`, and a Redis `SET` that repopulates the cache (the dashboard attributes both Redis spans to the `cache` resource). Click the same row again and the trace ends at a single Redis `GET`. `inventory.lookup` carries `inventory.sku`, `inventory.cache.result`, `inventory.units_available`, and `inventory.stock_status`, with `cache.miss`, `cache.populated`, `cache.hit`, `inventory.low_stock`, and `inventory.out_of_stock` events (plus `cache.stale` when Redis held an entry from an older stock revision). Reservations add an `inventory.reserve` span with a `cache.invalidated` event.
 
   ![Aspire dashboard trace for one check availability click that flows from the frontend's browser span through the fetch and FastAPI spans into inventory.lookup, with a Redis GET miss, the warehouse query and a Redis SET, and the inventory.lookup span open to show its attributes and cache events (light theme)](./images/aspire-with-python-trace-light.png#gh-light-mode-only)
   ![Aspire dashboard trace for one check availability click that flows from the frontend's browser span through the fetch and FastAPI spans into inventory.lookup, with a Redis GET miss, the warehouse query and a Redis SET, and the inventory.lookup span open to show its attributes and cache events (dark theme)](./images/aspire-with-python-trace-dark.png#gh-dark-mode-only)
 
 - **Metrics**: the `Contoso.Inventory` meter on the `app` resource publishes:
-  - `inventory.lookups`: availability lookups, by `inventory.cache.result` (`hit`, `miss`, `bypass`)
+  - `inventory.lookups`: availability lookups, by `inventory.cache.result` (`hit`, `miss`, `stale`, `bypass`)
   - `inventory.lookup.duration`: histogram of lookup time in milliseconds, by `inventory.cache.result`, with exemplars that link to traces
   - `inventory.reservations`: reservation attempts, by `inventory.reservation.outcome` and `inventory.distribution_center`
   - `inventory.cache.entries`: gauge of SKUs currently cached in Redis

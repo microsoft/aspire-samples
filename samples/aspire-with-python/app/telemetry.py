@@ -78,7 +78,7 @@ class InventoryMetrics:
         self.lookups = self.meter.create_counter(
             "inventory.lookups",
             unit="{lookup}",
-            description="Availability lookups, by cache result (hit, miss, bypass).",
+            description="Availability lookups, by cache result (hit, miss, stale, bypass).",
         )
         self.lookup_duration = self.meter.create_histogram(
             "inventory.lookup.duration",

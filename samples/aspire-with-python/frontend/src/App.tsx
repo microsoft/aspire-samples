@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { SpanStatusCode, trace, type Attributes } from '@opentelemetry/api'
+import { SpanStatusCode, trace, type Attributes, type Span } from '@opentelemetry/api'
 import './App.css'
 
 type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock'
-type CacheResult = 'hit' | 'miss' | 'bypass'
+type CacheResult = 'hit' | 'miss' | 'stale' | 'bypass'
 
 interface Product {
   sku: string
@@ -44,16 +44,18 @@ const STATUS_LABEL: Record<StockStatus, string> = {
 // No-op until telemetry.ts registers a provider (run mode only).
 const tracer = trace.getTracer('contoso-outdoors-frontend')
 
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
 /**
  * Runs a UI action inside its own span. `action` must start its fetches synchronously so the
  * fetch spans (and the `traceparent` sent to the API) are parented to this span.
  */
-function traced<T>(name: string, attributes: Attributes, action: () => Promise<T>): Promise<T> {
+function traced<T>(name: string, attributes: Attributes, action: (span: Span) => Promise<T>): Promise<T> {
   return tracer.startActiveSpan(name, { attributes }, async (span) => {
     try {
-      return await action()
+      return await action(span)
     } catch (err) {
-      span.setStatus({ code: SpanStatusCode.ERROR, message: err instanceof Error ? err.message : String(err) })
+      span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage(err) })
       throw err
     } finally {
       span.end()
@@ -90,8 +92,16 @@ const formatTime = (date: Date) => date.toLocaleTimeString(undefined, { hour: '2
 function cacheNote(availability: Availability) {
   const { result, age_seconds, ttl_seconds } = availability.cache
   if (result === 'hit') return `Redis · age ${Math.round(age_seconds)} s`
-  if (result === 'miss') return `Warehouse · cached ${ttl_seconds} s`
+  if (result === 'miss' || result === 'stale') return `Warehouse · cached ${ttl_seconds} s`
   return 'Warehouse · Redis down'
+}
+
+/** "Couldn't check A, B: reason" for the lookups that failed, or null when every lookup succeeded. */
+function describeFailures(skus: string[], results: PromiseSettledResult<unknown>[]): string | null {
+  const failed = skus.filter((_, i) => results[i].status === 'rejected')
+  if (failed.length === 0) return null
+  const reasons = new Set(results.flatMap((r) => (r.status === 'rejected' ? [errorMessage(r.reason)] : [])))
+  return `Couldn't check ${failed.join(', ')}: ${[...reasons].join(' ')}`
 }
 
 function App() {
@@ -107,14 +117,19 @@ function App() {
     setChecking((current) => new Set([...current, ...skus]))
     setError(null)
     try {
-      const results = await traced(spanName, attributes, () =>
-        Promise.all(skus.map((sku) => getJson<Availability>(`/api/inventory/${sku}`))),
-      )
-      setAvailability((current) => ({ ...current, ...Object.fromEntries(results.map((a) => [a.sku, a])) }))
-      setLookups((current) => [...current, ...results.map((a) => ({ result: a.cache.result, ms: a.lookup_ms }))])
-      setUpdatedAt(new Date())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Availability lookup failed')
+      // Settle every lookup: one failing SKU mustn't discard the other rows or release the controls early.
+      const { rows, failure } = await traced(spanName, attributes, async (span) => {
+        const results = await Promise.allSettled(skus.map((sku) => getJson<Availability>(`/api/inventory/${sku}`)))
+        const failure = describeFailures(skus, results)
+        if (failure) span.setStatus({ code: SpanStatusCode.ERROR, message: failure })
+        return { rows: results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])), failure }
+      })
+      if (rows.length > 0) {
+        setAvailability((current) => ({ ...current, ...Object.fromEntries(rows.map((a) => [a.sku, a])) }))
+        setLookups((current) => [...current, ...rows.map((a) => ({ result: a.cache.result, ms: a.lookup_ms }))])
+        setUpdatedAt(new Date())
+      }
+      if (failure) setError(failure)
     } finally {
       setChecking((current) => new Set([...current].filter((sku) => !skus.includes(sku))))
     }
