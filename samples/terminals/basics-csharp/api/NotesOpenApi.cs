@@ -96,6 +96,7 @@ internal static class NotesOpenApi
         ("PutNote", "400") => "The note ID, the JSON body or its text is invalid.",
         (_, "400") => "The note ID is invalid.",
         (_, "404") => "No note has this ID.",
+        (_, "413") => "The request body is larger than 10 KiB.",
         (_, "415") => "The body is not `application/json`.",
         (_, "503") => "Redis could not be reached.",
         _ => null
@@ -108,6 +109,7 @@ internal static class NotesOpenApi
                 ? "Use 1-40 lowercase letters, digits or hyphens for the note ID."
                 : "Supply text containing 1-1000 characters, not just whitespace.") }),
         "404" => Problem("https://tools.ietf.org/html/rfc9110#section-15.5.5", "Note not found", 404, "No note has the ID 'welcome'. GET /notes lists the stored notes."),
+        "413" => Problem("https://tools.ietf.org/html/rfc9110#section-15.5.14", "Content Too Large", 413, null),
         "415" => Problem("https://tools.ietf.org/html/rfc9110#section-15.5.16", "Invalid request", 415, "Send the note as application/json."),
         "503" => Problem("https://tools.ietf.org/html/rfc9110#section-15.6.4", "Redis is unavailable", 503, "The notes store couldn't be reached. Check the redis resource in the Aspire dashboard."),
         _ => null

@@ -81,6 +81,20 @@ public class NotesTests
     }
 
     [Fact]
+    public async Task BodiesOver10KiBAreRejected()
+    {
+        await using var factory = new NotesFactory();
+        // The 10 KiB limit is a Kestrel setting, which the in-memory test server doesn't apply.
+        factory.UseKestrel(0);
+        using var client = factory.CreateClient();
+        var body = JsonSerializer.Serialize(new { text = new string('x', 10 * 1024) });
+        var response = await client.PutAsync("/notes/welcome", new StringContent(body, Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
+        Assert.Empty(await factory.Store.ListAsync());
+    }
+
+    [Fact]
     public async Task RedisFailureIsNotReportedAsAnEmptyCollection()
     {
         await using var factory = new NotesFactory();
@@ -112,20 +126,7 @@ public class NotesTests
     {
         await using var factory = new NotesFactory();
         using var client = factory.CreateClient();
-        var meterFactory = factory.Services.GetRequiredService<IMeterFactory>();
-        long? stored = null;
-        using var listener = new MeterListener
-        {
-            InstrumentPublished = (instrument, listener) =>
-            {
-                if (instrument.Name == "notes.stored" && instrument.Meter.Scope == meterFactory)
-                {
-                    listener.EnableMeasurementEvents(instrument);
-                }
-            }
-        };
-        listener.SetMeasurementEventCallback<long>((_, value, _, _) => stored = value);
-        listener.Start();
+        using var stored = new StoredNotesGauge(factory);
         await client.GetAsync("/notes");
 
         // The write lands in the store, then a list starts before the PUT hears back.
@@ -137,8 +138,21 @@ public class NotesTests
         factory.Store.HeldWrite.SetResult();
         await Task.WhenAll(put, list);
 
-        listener.RecordObservableInstruments();
-        Assert.Equal(1, stored);
+        Assert.Equal(1, stored.Read());
+    }
+
+    [Fact]
+    public async Task StoredNotesGaugeKeepsSeededNotesWhenTheSeedFailsLater()
+    {
+        await using var factory = new NotesFactory();
+        using var client = factory.CreateClient();
+        using var stored = new StoredNotesGauge(factory);
+        await client.GetAsync("/notes");
+
+        // Every sample note is written, then the seed's final list fails.
+        factory.Store.Failure = new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Unavailable");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync("/dev/notes/seed", content: null)).StatusCode);
+        Assert.Equal(5, stored.Read());
     }
 
     [Fact]
@@ -150,7 +164,38 @@ public class NotesTests
         var paths = document.RootElement.GetProperty("paths");
         Assert.Equal(["get"], paths.GetProperty("/notes").EnumerateObject().Select(operation => operation.Name));
         Assert.Equal(["get", "put", "delete"], paths.GetProperty("/notes/{id}").EnumerateObject().Select(operation => operation.Name));
+        Assert.Equal(["200", "201", "400", "413", "415", "503"],
+            paths.GetProperty("/notes/{id}").GetProperty("put").GetProperty("responses").EnumerateObject().Select(response => response.Name).Order());
         Assert.True(paths.TryGetProperty("/dev/notes/seed", out _));
+    }
+
+    /// <summary>Reads the <c>notes.stored</c> gauge of one test server.</summary>
+    private sealed class StoredNotesGauge : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private long? _value;
+
+        public StoredNotesGauge(NotesFactory factory)
+        {
+            var meterFactory = factory.Services.GetRequiredService<IMeterFactory>();
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Name == "notes.stored" && instrument.Meter.Scope == meterFactory)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((_, value, _, _) => _value = value);
+            _listener.Start();
+        }
+
+        public long? Read()
+        {
+            _listener.RecordObservableInstruments();
+            return _value;
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private sealed class NotesFactory : WebApplicationFactory<Program>

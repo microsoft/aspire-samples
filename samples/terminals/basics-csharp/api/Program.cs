@@ -20,7 +20,7 @@ builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 
 var app = builder.Build();
 app.UseExceptionHandler(new ExceptionHandlerOptions
 {
-    // Malformed or oversized request bodies are client errors, so don't log them as unhandled exceptions.
+    // Malformed request bodies are client errors, so don't log them as unhandled exceptions.
     SuppressDiagnosticsCallback = context => context.Exception is BadHttpRequestException,
     ExceptionHandler = async context =>
     {
@@ -30,7 +30,6 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
             RedisException => (503, "Redis is unavailable", "The notes store couldn't be reached. Check the redis resource in the Aspire dashboard."),
             BadHttpRequestException badRequest => (badRequest.StatusCode, "Invalid request", badRequest.StatusCode switch
             {
-                StatusCodes.Status413PayloadTooLarge => "Send at most 10 KiB of JSON.",
                 StatusCodes.Status415UnsupportedMediaType => "Send the note as application/json.",
                 _ => """Send a JSON object with a string "text" property, such as {"text": "Hello from Slumber!"}."""
             }),
@@ -39,7 +38,7 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
         await Results.Problem(statusCode: status, title: title, detail: detail).ExecuteAsync(context);
     }
 });
-// Body-less error responses, such as 415 for a non-JSON request body, also become problem details.
+// Body-less error responses, such as the 413 for a request body over 10 KiB, also become problem details.
 app.UseStatusCodePages();
 app.MapDefaultEndpoints();
 

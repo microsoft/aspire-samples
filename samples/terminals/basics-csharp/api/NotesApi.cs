@@ -129,6 +129,7 @@ public static partial class NotesApi
             .WithName("PutNote")
             .WithSummary("Create or replace a note")
             .WithDescription("Stores the text in the Redis hash `notes` under this ID: `201 Created` for a new note, `200 OK` when it replaces existing text. The request body is limited to 10 KiB and must be `application/json`.")
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status415UnsupportedMediaType)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
@@ -173,7 +174,12 @@ public static partial class NotesApi
                 foreach (var sample in SampleNotes)
                 {
                     var isNew = await store.SetAsync(sample);
-                    created += isNew ? 1 : 0;
+                    if (isNew)
+                    {
+                        created++;
+                        // Count each create as Redis confirms it, so a later failure can't leave it out of notes.stored.
+                        telemetry.StoredNotesChanged(1);
+                    }
                     telemetry.TextWritten(sample.Text.Length, isNew);
                     operation.Activity?.AddEvent(new ActivityEvent(isNew ? "note.created" : "note.replaced",
                         tags: new ActivityTagsCollection { ["note.id"] = sample.Id, ["note.text.length"] = sample.Text.Length }));

@@ -38,7 +38,13 @@ var api = builder.AddDotnetProject("api", "./api/Notes.Api.csproj")
     .WaitFor(redis)
     .WithUrlForEndpoint("http", url => url.DisplayText = "Notes API")
     .WithUrls(context => { /* "API reference (Scalar)" and "OpenAPI JSON" links */ })
-    .WithHttpCommand("/dev/notes/seed", "Seed sample notes", commandName: "seed-notes", /* ... */);
+    .WithHttpCommand("/dev/notes/seed", "Seed sample notes", commandName: "seed-notes", commandOptions: new()
+    {
+        Description = "POST /dev/notes/seed: writes five team notes for Slumber's List notes request. The welcome note is left alone.",
+        IconName = "NoteAdd",
+        IsHighlighted = true,
+        ResultMode = HttpCommandResultMode.Json
+    });
 
 builder.AddDockerfile("slumber", "./slumber")
     .WithEnvironment("BASE_URL", api.GetEndpoint("http"))
@@ -120,8 +126,8 @@ The `Notes.Api.NotesApi` category logs each operation with [`[LoggerMessage]`](.
 
 ### API reference
 
-![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/415/503 responses and a 400 validation problem example (light theme)](./images/basics-csharp-scalar-light.png#gh-light-mode-only)
-![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/415/503 responses and a 400 validation problem example (dark theme)](./images/basics-csharp-scalar-dark.png#gh-dark-mode-only)
+![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/413/415/503 responses and a 400 validation problem example (light theme)](./images/basics-csharp-scalar-light.png#gh-light-mode-only)
+![Scalar API reference for the Terminal Notes API showing the Create or replace a note operation with its documented ID pattern, required text body, 200/201/400/413/415/503 responses and a 400 validation problem example (dark theme)](./images/basics-csharp-scalar-dark.png#gh-dark-mode-only)
 
 | Method | Route | Description |
 | --- | --- | --- |
@@ -131,11 +137,11 @@ The `Notes.Api.NotesApi` category logs each operation with [`[LoggerMessage]`](.
 | `DELETE` | `/notes/{id}` | Delete a note (`204`) |
 | `POST` | `/dev/notes/seed` | Development only: write the sample notes |
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a `traceId`: a `400` validation problem with `errors.id` or `errors.text`, `404` for a missing note, `415` for a non-JSON body and `503` when Redis is unavailable. Scalar's request samples default to `curl`.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a `traceId`: a `400` validation problem with `errors.id` or `errors.text`, `404` for a missing note, `413` for a body over 10 KiB, `415` for a non-JSON body and `503` when Redis is unavailable. Scalar's request samples default to `curl`.
 
 ## Data and lifecycle
 
-The API stores plain text in the Redis hash `notes`, with note IDs as fields. IDs accept 1-40 lowercase ASCII letters, digits, or hyphens. A JSON `text` value must contain 1-1000 UTF-16 characters and cannot be whitespace-only. PUT creates (201) or replaces (200); missing reads/deletes return 404, invalid input returns 400, and Redis failures return 503. Request bodies are limited to 10 KiB.
+The API stores plain text in the Redis hash `notes`, with note IDs as fields. IDs accept 1-40 lowercase ASCII letters, digits, or hyphens. A JSON `text` value must contain 1-1000 UTF-16 characters and cannot be whitespace-only. PUT creates (201) or replaces (200); missing reads/deletes return 404, invalid input returns 400, and Redis failures return 503. Request bodies are limited to 10 KiB (larger ones return 413).
 
 There is no persistent volume or API-local cache. To reset only this demo's data, run `DEL notes` in the REPL, then resend the create request (or run **Seed sample notes** to repopulate the sample notes). Do not use `FLUSHALL`.
 

@@ -192,7 +192,11 @@ export function createApp(redis: NotesDatabase, { demoEndpoints = false, logger 
             let created = 0;
             for (const sample of SAMPLE_NOTES) {
                 const isNew = Boolean(await query(redis.hSet('notes', sample.id, sample.text)));
-                created += Number(isNew);
+                if (isNew) {
+                    created++;
+                    // Count each create as Redis confirms it, so a later failure can't leave it out of notes.stored.
+                    storedNotesChanged(1);
+                }
                 noteTextLength.record(sample.text.length, { 'notes.outcome': isNew ? 'created' : 'replaced' });
                 span.addEvent(isNew ? 'note.created' : 'note.replaced', { 'note.id': sample.id, 'note.text.length': sample.text.length });
             }
