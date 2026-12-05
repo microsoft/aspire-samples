@@ -14,9 +14,21 @@ public sealed class PaymentStore(IConnectionMultiplexer redis)
 
     public async Task SaveAsync(Payment payment)
     {
-        await _database.StringSetAsync(PaymentKey(payment.Id), JsonSerializer.Serialize(payment, JsonSerializerOptions.Web), s_retention);
-        await _database.ListLeftPushAsync(RecentPaymentsKey, payment.Id);
-        await _database.ListTrimAsync(RecentPaymentsKey, 0, RecentPaymentsLimit - 1);
+        // MULTI/EXEC writes the record and the recent-payments index together, so the detail and list views can't disagree
+        var transaction = _database.CreateTransaction();
+        var writes = new Task[]
+        {
+            transaction.StringSetAsync(PaymentKey(payment.Id), JsonSerializer.Serialize(payment, JsonSerializerOptions.Web), s_retention),
+            transaction.ListLeftPushAsync(RecentPaymentsKey, payment.Id),
+            transaction.ListTrimAsync(RecentPaymentsKey, 0, RecentPaymentsLimit - 1),
+        };
+
+        if (!await transaction.ExecuteAsync())
+        {
+            throw new RedisException($"The transaction that stores payment {payment.Id} was aborted.");
+        }
+
+        await Task.WhenAll(writes);
     }
 
     public async Task<Payment?> GetAsync(string paymentId)
