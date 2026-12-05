@@ -131,7 +131,8 @@ else
 
     private async Task SeedAsync()
     {
-        await SampleData.SeedAsync();
+        // If another seed is already running, this does nothing and the reloaded page shows what that seed has added so far
+        await SampleData.TrySeedAsync();
         Navigation.NavigateTo("/");
     }
 }
