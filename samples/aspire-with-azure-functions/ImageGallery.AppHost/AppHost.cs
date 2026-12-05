@@ -1,3 +1,4 @@
+using Aspire.Hosting.ApplicationModel;
 using Azure.Provisioning.Storage;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -35,7 +36,39 @@ var functions = builder.AddAzureFunctionsProject<Projects.ImageGallery_Functions
                             // Queue Data Contributor role is required to send messages to the queue
                             StorageBuiltInRole.StorageQueueDataContributor)
                        .WithHostStorage(storage)
-                       .WithUrlForEndpoint("http", u => u.DisplayText = "Functions App");
+                       .WithUrlForEndpoint("https", u => u.DisplayText = "Functions App");
+
+if (builder.ExecutionContext.IsRunMode)
+{
+    // Some launchers do not forward launch profile arguments to the Functions host, so pass the
+    // HTTPS flag and the endpoint port explicitly alongside the certificate.
+    // Azure Functions Core Tools can't auto-generate a certificate on the .NET build of the tools, so the
+    // trusted ASP.NET Core developer certificate is exported to a password-protected PFX and handed to
+    // 'func host start' via its --cert/--password options.
+    var functionsCertPassword = builder.AddResource(
+        ParameterResourceBuilderExtensions.CreateGeneratedParameter(
+            builder,
+            "functions-cert-password",
+            secret: true,
+            parameterDefault: new GenerateParameterDefault()));
+
+    // The developer certificate APIs used below to serve the Azure Functions host over HTTPS are experimental.
+#pragma warning disable ASPIRECERTIFICATES001
+    functions
+        .WithHttpsDeveloperCertificate(functionsCertPassword)
+        .WithHttpsCertificateConfiguration(context =>
+        {
+            context.Arguments.Add("--port");
+            context.Arguments.Add(functions.Resource.GetEndpoint("https").Property(EndpointProperty.TargetPort));
+            context.Arguments.Add("--useHttps");
+            context.Arguments.Add("--cert");
+            context.Arguments.Add(context.PfxPath);
+            context.Arguments.Add("--password");
+            context.Arguments.Add(context.Password!);
+            return Task.CompletedTask;
+        });
+#pragma warning restore ASPIRECERTIFICATES001
+}
 
 // Claim photo intake: Blazor UI and upload API that store photos in Blob Storage and read the function's results
 builder.AddDotnetProject("frontend", "../ImageGallery.FrontEnd/ImageGallery.FrontEnd.csproj")
