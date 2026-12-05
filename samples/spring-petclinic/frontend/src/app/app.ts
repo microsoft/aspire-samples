@@ -20,6 +20,11 @@ import { SchedulePanel } from './schedule/schedule';
 
 const SCHEDULE_DAYS = 5;
 
+/** Replaces the item with the same ID, or adds it, so a response a reload already included isn't listed twice. */
+function upsert<T extends { id: number }>(items: T[], item: T): T[] {
+  return [...items.filter((existing) => existing.id !== item.id), item];
+}
+
 @Component({
   selector: 'app-root',
   imports: [
@@ -103,7 +108,10 @@ export class App implements OnInit {
 
   protected onBooked(visit: Visit): void {
     this.changesApplied++;
-    this.adjustStats(visit, 1);
+    // A reload that finished before this response may already list and count the visit.
+    if (!this.visits().some((existing) => existing.id === visit.id)) {
+      this.adjustStats(visit, 1);
+    }
     // The schedule shows only the loaded days; the form confirms visits booked further ahead.
     const day = visit.startsAt.slice(0, 10);
     const lastDay = new Date();
@@ -114,29 +122,36 @@ export class App implements OnInit {
     this.lastBookedId.set(visit.id);
     this.selectedDay.set(day);
     this.visits.update((visits) =>
-      [...visits, visit].sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id - b.id),
+      upsert(visits, visit).sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id - b.id),
     );
   }
 
   protected onVisitChanged(visit: Visit): void {
     this.changesApplied++;
+    const previous = this.visits().find((existing) => existing.id === visit.id);
     this.visits.update((visits) =>
       visits.map((existing) => (existing.id === visit.id ? visit : existing)),
     );
-    this.adjustStats(visit, -1);
+    // A reload that finished before this response may already show, and count, the new status.
+    if (previous?.status !== visit.status) {
+      this.adjustStats(visit, -1);
+    }
   }
 
   protected onOwnerRegistered(owner: Owner): void {
     this.changesApplied++;
+    const known = this.owners().some((existing) => existing.id === owner.id);
     this.owners.update((owners) =>
-      [...owners, owner].sort(
+      upsert(owners, owner).sort(
         (a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName),
       ),
     );
-    this.stats.update(
-      (stats) =>
-        stats && { ...stats, owners: stats.owners + 1, pets: stats.pets + owner.pets.length },
-    );
+    if (!known) {
+      this.stats.update(
+        (stats) =>
+          stats && { ...stats, owners: stats.owners + 1, pets: stats.pets + owner.pets.length },
+      );
+    }
   }
 
   /**

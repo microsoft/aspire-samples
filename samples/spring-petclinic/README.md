@@ -160,8 +160,9 @@ The `Petclinic.Api` meter publishes:
 | `petclinic.owners.registered` | Counter | `{owner}` | |
 
 Metric attributes only use small, fixed sets of values; owner, pet, and visit IDs go on spans and logs. The booking
-duration is recorded inside the `book visit` span, so its exemplars link to the trace. The Java agent also reports
-HTTP server, JVM runtime, and HikariCP connection pool metrics.
+duration is recorded inside the `book visit` span, so its exemplars link to the trace. The visit counters change only
+when a booking, check-out, cancellation, or reseed commits, so a rolled-back one leaves them as they were. The Java
+agent also reports HTTP server, JVM runtime, and HikariCP connection pool metrics.
 
 ### Structured logs
 

@@ -18,6 +18,8 @@ import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * The clinic's tracer and the {@code Petclinic.Api} meter.
@@ -110,13 +112,17 @@ public class ClinicTelemetry {
         }
     }
 
+    /** Counts a booking once its transaction commits. */
     void visitBooked(VisitReason reason, String species, String specialty) {
-        visitsBooked.add(1, Attributes.of(VISIT_REASON, reason.name(), PET_SPECIES, species));
-        visitsScheduled.add(1, Attributes.of(VET_SPECIALTY, specialty));
+        afterCommit(() -> {
+            visitsBooked.add(1, Attributes.of(VISIT_REASON, reason.name(), PET_SPECIES, species));
+            visitsScheduled.add(1, Attributes.of(VET_SPECIALTY, specialty));
+        });
     }
 
+    /** Takes a completed, cancelled, or deleted visit off the scheduled count once its transaction commits. */
     void visitClosed(String specialty) {
-        visitsScheduled.add(-1, Attributes.of(VET_SPECIALTY, specialty));
+        afterCommit(() -> visitsScheduled.add(-1, Attributes.of(VET_SPECIALTY, specialty)));
     }
 
     void scheduledVisitsLoaded(String specialty, long count) {
@@ -129,5 +135,22 @@ public class ClinicTelemetry {
 
     void ownerRegistered() {
         ownersRegistered.add(1);
+    }
+
+    /**
+     * Runs {@code update} after the current transaction commits, or right away outside a transaction, so the visit
+     * counts never include a booking, cancellation, or reseed that rolled back.
+     */
+    private static void afterCommit(Runnable update) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            update.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                update.run();
+            }
+        });
     }
 }

@@ -1,5 +1,7 @@
 package com.microsoft.aspire.samples.petclinic;
 
+import static java.util.stream.Collectors.toMap;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
@@ -14,15 +16,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+
+import com.microsoft.aspire.samples.petclinic.VisitRepository.SpecialtyCount;
 
 @SpringBootTest(properties = {
 	"petclinic.demo.enabled=true",
@@ -31,12 +42,24 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class DemoEndpointsTests {
+	private static final InMemoryMetricReader metrics = InMemoryMetricReader.create();
 
 	@Autowired
 	private MockMvc mvc;
 
+	@Autowired
+	private VisitRepository visits;
+
 	@MockitoSpyBean
 	private VisitScheduler scheduler;
+
+	@TestBean
+	private ClinicTelemetry telemetry;
+
+	static ClinicTelemetry telemetry() {
+		var meterProvider = SdkMeterProvider.builder().registerMetricReader(metrics).build();
+		return new ClinicTelemetry(OpenTelemetrySdk.builder().setMeterProvider(meterProvider).build());
+	}
 
 	@Test
 	void simulatedTrafficBooksVisitsAndHitsTheExpectedProblems() throws Exception {
@@ -45,10 +68,13 @@ class DemoEndpointsTests {
 			.andExpect(jsonPath("$.visitsBooked", greaterThan(0)))
 			.andExpect(jsonPath("$.slotConflicts", greaterThanOrEqualTo(1)))
 			.andExpect(jsonPath("$.invalidRequests").value(1));
+		// The simulated bookings and cancellation update the scheduled-visits metric as they commit.
+		assertThat(scheduledVisitsMetric()).isEqualTo(scheduledVisitsInDatabase());
 
 		mvc.perform(post("/demo/seed"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.booked", greaterThanOrEqualTo(21)));
+		assertThat(scheduledVisitsMetric()).isEqualTo(scheduledVisitsInDatabase());
 	}
 
 	@Test
@@ -57,6 +83,8 @@ class DemoEndpointsTests {
 		var before = mvc.perform(schedule)
 			.andExpect(jsonPath("$", not(empty())))
 			.andReturn().getResponse().getContentAsString();
+		var metricBefore = scheduledVisitsMetric();
+		assertThat(metricBefore).isNotEmpty().isEqualTo(scheduledVisitsInDatabase());
 
 		var bookings = new AtomicInteger();
 		doAnswer(invocation -> {
@@ -71,5 +99,20 @@ class DemoEndpointsTests {
 
 		mvc.perform(schedule)
 			.andExpect(content().string(before));
+		assertThat(scheduledVisitsMetric()).isEqualTo(metricBefore);
+	}
+
+	/** The petclinic.visits.scheduled values by vet specialty, leaving out specialties at zero. */
+	private static Map<String, Long> scheduledVisitsMetric() {
+		return metrics.collectAllMetrics().stream()
+			.filter(metric -> metric.getName().equals("petclinic.visits.scheduled"))
+			.flatMap(metric -> metric.getLongSumData().getPoints().stream())
+			.filter(point -> point.getValue() != 0)
+			.collect(toMap(point -> point.getAttributes().get(ClinicTelemetry.VET_SPECIALTY), LongPointData::getValue));
+	}
+
+	private Map<String, Long> scheduledVisitsInDatabase() {
+		return visits.countBySpecialty(VisitStatus.SCHEDULED).stream()
+			.collect(toMap(SpecialtyCount::getSpecialty, SpecialtyCount::getVisits));
 	}
 }
