@@ -144,21 +144,31 @@ internal static partial class OrdersDb
         return order;
     }
 
-    /// <summary>Drops the order tables and re-runs the database's init script, which recreates and re-seeds them.</summary>
+    /// <summary>
+    /// Drops the order tables and re-runs the database's init script, which recreates and re-seeds them, in one transaction,
+    /// so a failing batch or a canceled request leaves the existing orders in place.
+    /// </summary>
     public static async Task<(int Batches, int Orders)> ResetAsync(this SqlConnection db, string initScript, CancellationToken cancellationToken)
     {
         // "GO" is a batch separator understood by SQL tools, not by SQL Server itself
         var batches = GoSeparator().Split(initScript).Where(batch => !string.IsNullOrWhiteSpace(batch)).ToArray();
 
         await db.OpenAsync(cancellationToken);
-        await db.ExecuteAsync(new CommandDefinition("DROP TABLE IF EXISTS dbo.OrderLines, dbo.Orders", cancellationToken: cancellationToken));
 
+        // If a batch fails or the request is canceled, disposing the transaction without committing it rolls everything back
+        await using var transaction = await db.BeginTransactionAsync(cancellationToken);
+
+        await db.ExecuteAsync(new CommandDefinition("DROP TABLE IF EXISTS dbo.OrderLines, dbo.Orders", transaction: transaction, cancellationToken: cancellationToken));
+
+        // The orders database already exists, so the script skips its CREATE DATABASE, which can't run inside a transaction
         foreach (var batch in batches)
         {
-            await db.ExecuteAsync(new CommandDefinition(batch, cancellationToken: cancellationToken));
+            await db.ExecuteAsync(new CommandDefinition(batch, transaction: transaction, cancellationToken: cancellationToken));
         }
 
-        var orders = await db.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM dbo.Orders", cancellationToken: cancellationToken));
+        var orders = await db.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM dbo.Orders", transaction: transaction, cancellationToken: cancellationToken));
+
+        await transaction.CommitAsync(cancellationToken);
         return (batches.Length, orders);
     }
 
@@ -189,7 +199,7 @@ internal static class ReviewsDb
     public static async Task<Review> AddReviewAsync(this Container reviews, Review review, CancellationToken cancellationToken) =>
         (await reviews.CreateItemAsync(review, new PartitionKey(review.ProductId), cancellationToken: cancellationToken)).Resource;
 
-    /// <summary>Upserts the seed reviews unless the first one already exists, and returns the number of reviews written.</summary>
+    /// <summary>Upserts the seed reviews unless the last one already exists, and returns the number of reviews written.</summary>
     public static async Task<int> SeedReviewsAsync(this Container reviews, IReadOnlyList<Review> seed, CancellationToken cancellationToken)
     {
         if (seed.Count == 0)
@@ -197,9 +207,11 @@ internal static class ReviewsDb
             return 0;
         }
 
-        // Query for the first seed review rather than reading it, so a missing document isn't recorded as a failed (404) request
-        var query = new QueryDefinition("SELECT VALUE c.id FROM c WHERE c.id = @id").WithParameter("@id", seed[0].Id);
-        using var feed = reviews.GetItemQueryIterator<string>(query, requestOptions: new() { PartitionKey = new PartitionKey(seed[0].ProductId) });
+        // The reviews are written in order, so the last one only exists once every other seed review has been written.
+        // Query for it rather than reading it, so a missing document isn't recorded as a failed (404) request.
+        var last = seed[^1];
+        var query = new QueryDefinition("SELECT VALUE c.id FROM c WHERE c.id = @id").WithParameter("@id", last.Id);
+        using var feed = reviews.GetItemQueryIterator<string>(query, requestOptions: new() { PartitionKey = new PartitionKey(last.ProductId) });
         while (feed.HasMoreResults)
         {
             if ((await feed.ReadNextAsync(cancellationToken)).Count > 0)

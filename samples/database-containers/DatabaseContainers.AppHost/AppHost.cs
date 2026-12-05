@@ -14,11 +14,15 @@ var postgres = builder.AddPostgres("postgres")
     .WithEnvironment("POSTGRES_DB", catalogDbName)
     // Copy the init scripts into /docker-entrypoint-initdb.d so that they create & seed the products table.
     .WithInitFiles("../DatabaseContainers.ApiService/data/postgres")
-    // Configure the container to store data in a volume so that it persists across instances.
-    .WithDataVolume()
     .WithPgWeb()
     // Keep the container running between app host sessions.
     .WithLifetime(ContainerLifetime.Persistent);
+
+// Configure the container to store data in a volume so that it persists across instances.
+// The image only runs the init scripts when the volume is empty, so name the volume after the database they create
+// ("...-postgres-catalog-data"). That way a volume initialized for another database, such as one from an earlier
+// version of this sample, isn't reused without the products table.
+postgres.WithDataVolume(VolumeNameGenerator.Generate(postgres, $"{catalogDbName}-data"));
 
 // Add the default database to the application model so that it can be referenced by other resources.
 var catalogDb = postgres.AddDatabase(catalogDbName);
@@ -32,10 +36,11 @@ var mysql = builder.AddMySql("mysql")
     .WithEnvironment("MYSQL_DATABASE", customersDbName)
     // Copy the init scripts into /docker-entrypoint-initdb.d so that they create & seed the customers table.
     .WithInitFiles("../DatabaseContainers.ApiService/data/mysql")
-    // Configure the container to store data in a volume so that it persists across instances.
-    .WithDataVolume()
     // Keep the container running between app host sessions.
     .WithLifetime(ContainerLifetime.Persistent);
+
+// Store the data in a volume named after the database too ("...-mysql-customers-data"), for the same reason.
+mysql.WithDataVolume(VolumeNameGenerator.Generate(mysql, $"{customersDbName}-data"));
 
 // Add the database to the application model so that it can be referenced by other resources.
 var customersDb = mysql.AddDatabase(customersDbName);

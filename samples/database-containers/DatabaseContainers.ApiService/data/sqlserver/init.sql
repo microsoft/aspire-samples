@@ -2,7 +2,7 @@
 
 -- The SQL Server image doesn't run init scripts, so the AppHost passes this file to WithCreationScript instead.
 -- Aspire runs it, batch by batch, every time the SQL Server resource starts, so every statement is idempotent.
--- The API's development-only "Reset orders" endpoint drops the tables and runs it again.
+-- The API's development-only "Reset orders" endpoint drops the tables and runs it again, in one transaction.
 
 -- Create the orders database
 IF DB_ID(N'orders') IS NULL
