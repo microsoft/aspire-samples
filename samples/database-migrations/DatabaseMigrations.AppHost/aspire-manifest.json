@@ -24,23 +24,23 @@
         }
       }
     },
-    "db1": {
+    "clinicdb": {
       "type": "value.v0",
-      "connectionString": "{sqlserver.connectionString};Initial Catalog=db1"
+      "connectionString": "{sqlserver.connectionString};Initial Catalog=clinicdb"
     },
     "migration": {
       "type": "project.v0",
       "path": "../DatabaseMigrations.MigrationService/DatabaseMigrations.MigrationService.csproj",
       "env": {
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
-        "ConnectionStrings__db1": "{db1.connectionString}",
-        "DB1_HOST": "{sqlserver.bindings.tcp.host}",
-        "DB1_PORT": "{sqlserver.bindings.tcp.port}",
-        "DB1_USERNAME": "sa",
-        "DB1_PASSWORD": "{sqlserver-password.value}",
-        "DB1_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
-        "DB1_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=db1;trustServerCertificate=true",
-        "DB1_DATABASENAME": "db1"
+        "ConnectionStrings__clinicdb": "{clinicdb.connectionString}",
+        "CLINICDB_HOST": "{sqlserver.bindings.tcp.host}",
+        "CLINICDB_PORT": "{sqlserver.bindings.tcp.port}",
+        "CLINICDB_USERNAME": "sa",
+        "CLINICDB_PASSWORD": "{sqlserver-password.value}",
+        "CLINICDB_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/clinicdb",
+        "CLINICDB_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=clinicdb;trustServerCertificate=true",
+        "CLINICDB_DATABASENAME": "clinicdb"
       }
     },
     "api": {
@@ -50,14 +50,14 @@
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
         "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
         "HTTP_PORTS": "{api.bindings.http.targetPort}",
-        "ConnectionStrings__db1": "{db1.connectionString}",
-        "DB1_HOST": "{sqlserver.bindings.tcp.host}",
-        "DB1_PORT": "{sqlserver.bindings.tcp.port}",
-        "DB1_USERNAME": "sa",
-        "DB1_PASSWORD": "{sqlserver-password.value}",
-        "DB1_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
-        "DB1_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=db1;trustServerCertificate=true",
-        "DB1_DATABASENAME": "db1"
+        "ConnectionStrings__clinicdb": "{clinicdb.connectionString}",
+        "CLINICDB_HOST": "{sqlserver.bindings.tcp.host}",
+        "CLINICDB_PORT": "{sqlserver.bindings.tcp.port}",
+        "CLINICDB_USERNAME": "sa",
+        "CLINICDB_PASSWORD": "{sqlserver-password.value}",
+        "CLINICDB_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/clinicdb",
+        "CLINICDB_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=clinicdb;trustServerCertificate=true",
+        "CLINICDB_DATABASENAME": "clinicdb"
       },
       "bindings": {
         "http": {

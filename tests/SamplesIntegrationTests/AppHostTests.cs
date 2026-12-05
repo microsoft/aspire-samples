@@ -176,7 +176,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
         new([
             new TestEndpoints("AspireShop.AppHost", new() {
                 { "catalogdbmanager", ["/alive", "/health"] },
-                { "catalogservice", ["/alive", "/health"] },
+                { "catalogservice", ["/alive", "/health", "/scalar", "/openapi/v1.json", "/api/v1/catalog/items/type/all"] },
                 // Can't send non-gRPC requests over non-TLS connection to the BasketService unless client is manually configured to use HTTP/2
                 //{ "basketservice", ["/alive", "/health"] },
                 { "frontend", ["/alive", "/health", "/"] }
@@ -194,22 +194,21 @@ public class AppHostTests(ITestOutputHelper testOutput)
             new TestEndpoints("ClientAppsIntegration.AppHost", new() {
                 { "apiservice", ["/alive", "/health", "/weatherforecast"] }
             }),
-            // Can't reference this AppHost directly as it's a file-based app now
-            //new TestEndpoints("ContainerBuild.AppHost", new() {
-            //    { "ginapp", ["/"] }
-            //}),
+            new TestEndpoints("ContainerBuild.AppHost", new() {
+                { "ginapp", ["/health", "/flags", "/scalar", "/openapi.json"] }
+            }),
             new TestEndpoints("DatabaseContainers.AppHost", new() {
-                { "apiservice", ["/alive", "/health", "/todos", "/todos/1", "/catalog", "/catalog/1", "/addressbook", "/addressbook/1", "/scalar"] }
+                { "apiservice", ["/alive", "/health", "/products", "/products/1", "/customers", "/customers/1", "/orders", "/orders/1", "/products/1/reviews", "/scalar", "/openapi/v1.json"] }
             }),
             new TestEndpoints("DatabaseMigrations.AppHost", new() {
-                { "api", ["/alive", "/health", "/"] }
+                { "api", ["/alive", "/health", "/api/clinicians", "/api/appointments", "/openapi/v1.json"] }
             })
             {
                 WaitForResources = [new("migration", KnownResourceStates.Finished)]
             },
             new TestEndpoints("HealthChecksUI.AppHost", new() {
-                { "apiservice", ["/alive", "/health", "/weatherforecast"] },
-                { "webfrontend", ["/alive", "/health", "/", "/weather"] },
+                { "apiservice", ["/alive", "/health", "/api/status", "/api/payments", "/scalar", "/openapi/v1.json"] },
+                { "webfrontend", ["/alive", "/health", "/", "/payments"] },
                 { "healthchecksui", ["/"] }
             }),
             new TestEndpoints("MetricsApp.AppHost", new() {
@@ -227,6 +226,10 @@ public class AppHostTests(ITestOutputHelper testOutput)
             },
             new TestEndpoints("ImageGallery.AppHost", new() {
                 { "frontend", ["/alive", "/health", "/"] }
+            }),
+            new TestEndpoints("Lumina.AppHost", new() {
+                { "api", ["/alive", "/health", "/api/images", "/openapi/v1.json", "/scalar"] },
+                { "frontend", ["/"] }
             }),
         ]);
 

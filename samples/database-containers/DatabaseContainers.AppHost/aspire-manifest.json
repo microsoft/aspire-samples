@@ -8,12 +8,12 @@
         {
           "source": "../DatabaseContainers.ApiService/data/postgres",
           "target": "/docker-entrypoint-initdb.d",
-          "readOnly": false
+          "readOnly": true
         }
       ],
       "volumes": [
         {
-          "name": "databasecontainers.apphost-<sha256>-postgres-data",
+          "name": "databasecontainers.apphost-<sha256>-postgres-catalog-data",
           "target": "/var/lib/postgresql",
           "readOnly": false
         }
@@ -23,7 +23,7 @@
         "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=scram-sha-256",
         "POSTGRES_USER": "postgres",
         "POSTGRES_PASSWORD": "{postgres-password.value}",
-        "POSTGRES_DB": "Todos"
+        "POSTGRES_DB": "catalog"
       },
       "bindings": {
         "tcp": {
@@ -34,9 +34,9 @@
         }
       }
     },
-    "Todos": {
+    "catalog": {
       "type": "value.v0",
-      "connectionString": "{postgres.connectionString};Database=Todos"
+      "connectionString": "{postgres.connectionString};Database=catalog"
     },
     "mysql": {
       "type": "container.v0",
@@ -46,19 +46,19 @@
         {
           "source": "../DatabaseContainers.ApiService/data/mysql",
           "target": "/docker-entrypoint-initdb.d",
-          "readOnly": false
+          "readOnly": true
         }
       ],
       "volumes": [
         {
-          "name": "databasecontainers.apphost-<sha256>-mysql-data",
+          "name": "databasecontainers.apphost-<sha256>-mysql-customers-data",
           "target": "/var/lib/mysql",
           "readOnly": false
         }
       ],
       "env": {
         "MYSQL_ROOT_PASSWORD": "{mysql-password.value}",
-        "MYSQL_DATABASE": "catalog"
+        "MYSQL_DATABASE": "customers"
       },
       "bindings": {
         "tcp": {
@@ -69,9 +69,9 @@
         }
       }
     },
-    "catalog": {
+    "customers": {
       "type": "value.v0",
-      "connectionString": "{mysql.connectionString};Database=catalog"
+      "connectionString": "{mysql.connectionString};Database=customers"
     },
     "sqlserver": {
       "type": "container.v0",
@@ -97,9 +97,22 @@
         }
       }
     },
-    "AddressBook": {
+    "orders": {
       "type": "value.v0",
-      "connectionString": "{sqlserver.connectionString};Initial Catalog=AddressBook"
+      "connectionString": "{sqlserver.connectionString};Initial Catalog=orders"
+    },
+    "cosmos": {
+      "type": "azure.bicep.v0",
+      "connectionString": "{cosmos.outputs.connectionString}",
+      "path": "cosmos.module.bicep"
+    },
+    "feedback": {
+      "type": "value.v0",
+      "connectionString": "AccountEndpoint={cosmos.outputs.connectionString};Database=feedback"
+    },
+    "reviews": {
+      "type": "value.v0",
+      "connectionString": "AccountEndpoint={cosmos.outputs.connectionString};Database=feedback;Container=reviews"
     },
     "apiservice": {
       "type": "project.v0",
@@ -108,30 +121,34 @@
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
         "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
         "HTTP_PORTS": "{apiservice.bindings.http.targetPort}",
-        "ConnectionStrings__Todos": "{Todos.connectionString}",
-        "TODOS_HOST": "{postgres.bindings.tcp.host}",
-        "TODOS_PORT": "{postgres.bindings.tcp.port}",
-        "TODOS_USERNAME": "postgres",
-        "TODOS_PASSWORD": "{postgres-password.value}",
-        "TODOS_URI": "postgresql://postgres:{postgres-password-uri-encoded.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/Todos",
-        "TODOS_JDBCCONNECTIONSTRING": "jdbc:postgresql://{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/Todos",
-        "TODOS_DATABASENAME": "Todos",
         "ConnectionStrings__catalog": "{catalog.connectionString}",
-        "CATALOG_HOST": "{mysql.bindings.tcp.host}",
-        "CATALOG_PORT": "{mysql.bindings.tcp.port}",
-        "CATALOG_USERNAME": "root",
-        "CATALOG_PASSWORD": "{mysql-password.value}",
-        "CATALOG_URI": "mysql://root:{mysql-password-uri-encoded.value}@{mysql.bindings.tcp.host}:{mysql.bindings.tcp.port}/catalog",
-        "CATALOG_JDBCCONNECTIONSTRING": "jdbc:mysql://{mysql.bindings.tcp.host}:{mysql.bindings.tcp.port}/catalog",
+        "CATALOG_HOST": "{postgres.bindings.tcp.host}",
+        "CATALOG_PORT": "{postgres.bindings.tcp.port}",
+        "CATALOG_USERNAME": "postgres",
+        "CATALOG_PASSWORD": "{postgres-password.value}",
+        "CATALOG_URI": "postgresql://postgres:{postgres-password-uri-encoded.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalog",
+        "CATALOG_JDBCCONNECTIONSTRING": "jdbc:postgresql://{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalog",
         "CATALOG_DATABASENAME": "catalog",
-        "ConnectionStrings__AddressBook": "{AddressBook.connectionString}",
-        "ADDRESSBOOK_HOST": "{sqlserver.bindings.tcp.host}",
-        "ADDRESSBOOK_PORT": "{sqlserver.bindings.tcp.port}",
-        "ADDRESSBOOK_USERNAME": "sa",
-        "ADDRESSBOOK_PASSWORD": "{sqlserver-password.value}",
-        "ADDRESSBOOK_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/AddressBook",
-        "ADDRESSBOOK_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=AddressBook;trustServerCertificate=true",
-        "ADDRESSBOOK_DATABASENAME": "AddressBook"
+        "ConnectionStrings__customers": "{customers.connectionString}",
+        "CUSTOMERS_HOST": "{mysql.bindings.tcp.host}",
+        "CUSTOMERS_PORT": "{mysql.bindings.tcp.port}",
+        "CUSTOMERS_USERNAME": "root",
+        "CUSTOMERS_PASSWORD": "{mysql-password.value}",
+        "CUSTOMERS_URI": "mysql://root:{mysql-password-uri-encoded.value}@{mysql.bindings.tcp.host}:{mysql.bindings.tcp.port}/customers",
+        "CUSTOMERS_JDBCCONNECTIONSTRING": "jdbc:mysql://{mysql.bindings.tcp.host}:{mysql.bindings.tcp.port}/customers",
+        "CUSTOMERS_DATABASENAME": "customers",
+        "ConnectionStrings__orders": "{orders.connectionString}",
+        "ORDERS_HOST": "{sqlserver.bindings.tcp.host}",
+        "ORDERS_PORT": "{sqlserver.bindings.tcp.port}",
+        "ORDERS_USERNAME": "sa",
+        "ORDERS_PASSWORD": "{sqlserver-password.value}",
+        "ORDERS_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/orders",
+        "ORDERS_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=orders;trustServerCertificate=true",
+        "ORDERS_DATABASENAME": "orders",
+        "ConnectionStrings__reviews": "{reviews.connectionString}",
+        "REVIEWS_URI": "{cosmos.outputs.connectionString}",
+        "REVIEWS_DATABASENAME": "feedback",
+        "REVIEWS_CONTAINERNAME": "reviews"
       },
       "bindings": {
         "http": {
@@ -144,6 +161,14 @@
           "protocol": "tcp",
           "transport": "http"
         }
+      }
+    },
+    "cosmos-roles": {
+      "type": "azure.bicep.v0",
+      "path": "cosmos-roles.module.bicep",
+      "params": {
+        "cosmos_outputs_name": "{cosmos.outputs.name}",
+        "principalId": ""
       }
     },
     "postgres-password": {

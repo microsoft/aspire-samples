@@ -26,12 +26,18 @@
     },
     "apiservice": {
       "type": "project.v1",
-      "path": "../HealthChecksUI.ApiService/HealthChecksUI.ApiService.csproj",
+      "path": "../HealthChecksUI.ApiService/api.cs",
       "env": {
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
         "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
         "HTTP_PORTS": "{apiservice.bindings.http.targetPort};{apiservice.bindings.healthchecks.targetPort}",
+        "ConnectionStrings__cache": "{cache.connectionString}",
+        "CACHE_HOST": "{cache.bindings.tcp.host}",
+        "CACHE_PORT": "{cache.bindings.tcp.port}",
+        "CACHE_PASSWORD": "{cache-password.value}",
+        "CACHE_URI": "{cache.bindings.tcp.scheme}://:{cache-password-uri-encoded.value}@{cache.bindings.tcp.host}:{cache.bindings.tcp.port}",
         "HEALTHCHECKSUI_URLS": "{apiservice.bindings.healthchecks.url}/healthz",
+        "HEALTHCHECKSUI_PORT": "{apiservice.bindings.healthchecks.targetPort}",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "{compose-dashboard.bindings.otlp-grpc.url}",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
         "OTEL_SERVICE_NAME": "apiservice"
@@ -74,6 +80,7 @@
         "APISERVICE_HEALTHCHECKS": "{apiservice.bindings.healthchecks.url}",
         "services__apiservice__healthchecks__0": "{apiservice.bindings.healthchecks.url}",
         "HEALTHCHECKSUI_URLS": "{webfrontend.bindings.healthchecks.url}/healthz",
+        "HEALTHCHECKSUI_PORT": "{webfrontend.bindings.healthchecks.targetPort}",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "{compose-dashboard.bindings.otlp-grpc.url}",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
         "OTEL_SERVICE_NAME": "webfrontend"
@@ -104,9 +111,9 @@
       "image": "docker.io/xabarilcoding/healthchecksui:5.0.0",
       "env": {
         "ui_path": "/",
-        "HealthChecksUI__HealthChecks__0__Name": "apiservice",
+        "HealthChecksUI__HealthChecks__0__Name": "Payments gateway (apiservice)",
         "HealthChecksUI__HealthChecks__0__Uri": "{apiservice.bindings.healthchecks.url}/healthz",
-        "HealthChecksUI__HealthChecks__1__Name": "webfrontend",
+        "HealthChecksUI__HealthChecks__1__Name": "Status page (webfrontend)",
         "HealthChecksUI__HealthChecks__1__Uri": "{webfrontend.bindings.healthchecks.url}/healthz"
       },
       "bindings": {
