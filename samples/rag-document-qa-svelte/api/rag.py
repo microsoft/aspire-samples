@@ -24,6 +24,8 @@ SAMPLE_DOCS_DIR = Path(__file__).parent / "sample_docs"
 # Lower-cased names of the bundled documents. Uploads can't use them, so the samples can't be replaced.
 SAMPLE_DOCUMENT_NAMES = frozenset(p.name.lower() for p in SAMPLE_DOCS_DIR.glob("*.txt"))
 MAX_CHUNK_CHARS = 1500
+# Searches per question when documents keep changing while it runs (see `retrieve`).
+MAX_RETRIEVAL_ATTEMPTS = 3
 
 # Serializes index writes. Otherwise an upload's cleanup (or a clear) could delete the chunks of a concurrent
 # upload of the same document before that upload switches its catalog entry to them.
@@ -153,6 +155,11 @@ async def list_catalog(qdrant: AsyncQdrantClient) -> list[dict]:
     return [p.payload for p in points]
 
 
+async def _active_versions(qdrant: AsyncQdrantClient) -> list[str]:
+    # Every upload gets a new version, so an unchanged list means no document was replaced or removed.
+    return sorted(entry["version"] for entry in await list_catalog(qdrant))
+
+
 async def index_document(openai: AsyncOpenAI, embeddings_model: str, qdrant: AsyncQdrantClient,
                          filename: str, text: str, source: str) -> list[Chunk]:
     """Chunk, embed (one batched call), and store a document as a new version, then make that version active."""
@@ -231,13 +238,22 @@ async def retrieve(openai: AsyncOpenAI, embeddings_model: str, qdrant: AsyncQdra
         if capture_message_content():
             span.set_attribute("rag.retrieval.query", question)
 
-        # Search only each document's active version, so a replacement in progress (or one whose cleanup
-        # failed) can't put chunks from two versions of a document into one answer.
-        versions = [entry["version"] for entry in await list_catalog(qdrant)]
         embedding = await openai.embeddings.create(model=embeddings_model, input=question)
-        result = await qdrant.query_points(
-            COLLECTION_NAME, query=embedding.data[0].embedding, limit=top_k, with_payload=True,
-            query_filter=Filter(must=[FieldCondition(key="version", match=MatchAny(any=versions))]))
+        # Search only each document's active version, so a replacement in progress (or one whose cleanup
+        # failed) can't put chunks from two versions of a document into one answer. A replacement can still
+        # switch a version and delete its chunks during the search, so check the catalog afterwards and
+        # search again if it changed.
+        versions = await _active_versions(qdrant)
+        for attempt in range(1, MAX_RETRIEVAL_ATTEMPTS + 1):
+            if attempt > 1:
+                span.add_event("rag.retrieval.retry", {"rag.retrieval.attempt": attempt})
+            result = await qdrant.query_points(
+                COLLECTION_NAME, query=embedding.data[0].embedding, limit=top_k, with_payload=True,
+                query_filter=Filter(must=[FieldCondition(key="version", match=MatchAny(any=versions))]))
+            latest = await _active_versions(qdrant)
+            if latest == versions:
+                break
+            versions = latest
         hits = [
             RetrievedChunk(
                 chunk=Chunk(id=p.payload["chunk_id"], document=p.payload["filename"], title=p.payload["title"],

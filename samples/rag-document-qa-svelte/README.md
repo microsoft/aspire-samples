@@ -31,7 +31,7 @@ When you run the app for the first time, Aspire prompts you for your OpenAI API 
 
 You can also upload your own UTF-8 `.txt` policy. Use `## Section` headings so citations point at the right section. Uploading a file with the same name replaces it. The names of the bundled sample documents are reserved, so uploads can't replace them.
 
-The API stores chunks in the `documents_v2` Qdrant collection and one entry per document in `documents_v2_catalog`. Each upload stores its chunks as a new version, then switches the document's catalog entry to that version in a single write. Questions and the document list use only the version in the catalog, so a failed upload keeps the previous version, and old chunks stay hidden even if deleting them fails. The next upload of that document, or **Clear index**, removes them. The AppHost's `qdrant` container has no data volume, so each run starts with an empty index. If you persist Qdrant data, re-index after you upgrade the sample: the collection's version suffix changes whenever the stored chunk format does, so the API ignores collections that older versions wrote.
+The API stores chunks in the `documents_v2` Qdrant collection and one entry per document in `documents_v2_catalog`. Each upload stores its chunks as a new version, then switches the document's catalog entry to that version in a single write. Questions and the document list use only the version in the catalog, so a failed upload keeps the previous version, and old chunks stay hidden even if deleting them fails. The next upload of that document, or **Clear index**, removes them. A question reads the catalog after it embeds the question and checks it again after the search. If an upload replaced a document in between, the question searches again with the new version. The AppHost's `qdrant` container has no data volume, so each run starts with an empty index. If you persist Qdrant data, re-index after you upgrade the sample: the collection's version suffix changes whenever the stored chunk format does, so the API ignores collections that older versions wrote.
 
 ### Using an OpenAI-compatible endpoint
 
@@ -111,12 +111,18 @@ await api.publishWithContainerFiles(frontend, "public");
 ```python
 with tracer.start_as_current_span("rag.retrieve") as span:
     span.set_attributes({"db.system.name": "qdrant", "rag.retrieval.top_k": top_k})
-    # Search only each document's active version, as recorded in the catalog.
-    versions = [entry["version"] for entry in await list_catalog(qdrant)]
     embedding = await openai.embeddings.create(model=embeddings_model, input=question)
-    result = await qdrant.query_points(
-        COLLECTION_NAME, query=embedding.data[0].embedding, limit=top_k,
-        query_filter=Filter(must=[FieldCondition(key="version", match=MatchAny(any=versions))]))
+    # Search only each document's active version, as recorded in the catalog. If an upload replaced a
+    # document during the search, search again with the new versions (at most MAX_RETRIEVAL_ATTEMPTS times).
+    versions = await _active_versions(qdrant)
+    for attempt in range(1, MAX_RETRIEVAL_ATTEMPTS + 1):
+        result = await qdrant.query_points(
+            COLLECTION_NAME, query=embedding.data[0].embedding, limit=top_k,
+            query_filter=Filter(must=[FieldCondition(key="version", match=MatchAny(any=versions))]))
+        latest = await _active_versions(qdrant)
+        if latest == versions:
+            break
+        versions = latest
     for rank, hit in enumerate(hits, start=1):
         span.add_event("rag.retrieval.hit", {"rag.chunk.id": hit.chunk.id, "rag.chunk.score": hit.score})
 ```
@@ -147,9 +153,10 @@ Key features:
   └─ HTTP POST                          (frontend, fetch)
      └─ POST /api/ask                   (api; rag.answer.has_citation, rag.citation.count)
         ├─ rag.retrieve                 (top_k, chunk ids, scores; one rag.retrieval.hit event per chunk)
-        │  ├─ HTTP POST                 (Qdrant: read each document's active version)
         │  ├─ embeddings text-embedding-3-small
-        │  └─ HTTP POST                 (Qdrant query, limited to those versions)
+        │  ├─ HTTP POST                 (Qdrant: read each document's active version)
+        │  ├─ HTTP POST                 (Qdrant query, limited to those versions)
+        │  └─ HTTP POST                 (Qdrant: re-read the versions; on a change, rag.retrieval.retry and another query)
         └─ chat gpt-4.1-mini
   ```
 
