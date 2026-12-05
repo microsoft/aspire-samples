@@ -1,5 +1,6 @@
 package com.microsoft.aspire.samples.petclinic;
 
+import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
@@ -13,6 +14,10 @@ public interface PetRepository extends JpaRepository<Pet, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @EntityGraph(attributePaths = "owner")
     Optional<Pet> findByIdAndOwnerId(Long id, Long ownerId);
+
+    /** Every pet in ID order, with their rows locked until the transaction ends. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Pet> findLockedByOrderByIdAsc();
 
     boolean existsByOwnerIdAndNameIgnoreCase(Long ownerId, String name);
 }

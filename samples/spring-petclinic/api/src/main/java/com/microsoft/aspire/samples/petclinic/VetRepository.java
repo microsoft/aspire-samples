@@ -17,4 +17,8 @@ public interface VetRepository extends JpaRepository<Vet, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Vet> findLockedById(Long id);
+
+    /** Every vet, with their rows locked until the transaction ends, in the same order as the specialty query. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Vet> findLockedByOrderByLastNameAscFirstNameAsc();
 }

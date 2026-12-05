@@ -51,6 +51,9 @@ export class App implements OnInit {
   protected readonly lastBookedId = signal<number | null>(null);
   protected readonly selectedDay = signal(isoDate(new Date()));
 
+  /** Bookings, check-outs, cancellations, and registrations applied so far, so a reload can tell it's stale. */
+  private changesApplied = 0;
+
   protected readonly summary = computed(() => {
     const stats = this.stats();
     return stats
@@ -74,10 +77,16 @@ export class App implements OnInit {
   }
 
   protected load(): void {
+    const changesBefore = this.changesApplied;
     this.loading.set(true);
     this.problem.set(null);
     this.api.loadFrontDesk(SCHEDULE_DAYS).subscribe({
       next: (desk) => {
+        // A change applied while this loaded may be missing from the response, so load again instead.
+        if (this.changesApplied !== changesBefore) {
+          this.load();
+          return;
+        }
         this.stats.set(desk.stats);
         this.owners.set(desk.owners);
         this.vets.set(desk.vets);
@@ -93,6 +102,7 @@ export class App implements OnInit {
   }
 
   protected onBooked(visit: Visit): void {
+    this.changesApplied++;
     this.adjustStats(visit, 1);
     // The schedule shows only the loaded days; the form confirms visits booked further ahead.
     const day = visit.startsAt.slice(0, 10);
@@ -109,6 +119,7 @@ export class App implements OnInit {
   }
 
   protected onVisitChanged(visit: Visit): void {
+    this.changesApplied++;
     this.visits.update((visits) =>
       visits.map((existing) => (existing.id === visit.id ? visit : existing)),
     );
@@ -116,6 +127,7 @@ export class App implements OnInit {
   }
 
   protected onOwnerRegistered(owner: Owner): void {
+    this.changesApplied++;
     this.owners.update((owners) =>
       [...owners, owner].sort(
         (a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName),

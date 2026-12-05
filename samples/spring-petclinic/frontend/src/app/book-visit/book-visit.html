@@ -22,7 +22,13 @@
 
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>Pet</mat-label>
-        <mat-select name="petId" [(ngModel)]="booking.petId" [disabled]="!pets().length" required>
+        <mat-select
+          name="petId"
+          [(ngModel)]="booking.petId"
+          (ngModelChange)="requestChanged()"
+          [disabled]="!pets().length"
+          required
+        >
           @for (pet of pets(); track pet.id) {
             <mat-option [value]="pet.id">{{ glyph(pet.type) }} {{ pet.name }}</mat-option>
           }
@@ -50,12 +56,25 @@
     <div class="row">
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>Date</mat-label>
-        <input matInput type="date" name="date" [(ngModel)]="booking.date" [min]="today" required />
+        <input
+          matInput
+          type="date"
+          name="date"
+          [(ngModel)]="booking.date"
+          (ngModelChange)="requestChanged()"
+          [min]="today"
+          required
+        />
       </mat-form-field>
 
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>Time</mat-label>
-        <mat-select name="time" [(ngModel)]="booking.time" required>
+        <mat-select
+          name="time"
+          [(ngModel)]="booking.time"
+          (ngModelChange)="requestChanged()"
+          required
+        >
           @for (slot of slots; track slot) {
             <mat-option [value]="slot">{{ slot }}</mat-option>
           }
@@ -65,7 +84,7 @@
 
     <mat-form-field appearance="outline" subscriptSizing="dynamic">
       <mat-label>Vet</mat-label>
-      <mat-select name="vetId" [(ngModel)]="booking.vetId">
+      <mat-select name="vetId" [(ngModel)]="booking.vetId" (ngModelChange)="requestChanged()">
         <mat-option [value]="null">First free vet</mat-option>
         @for (vet of vets(); track vet.id) {
           <mat-option [value]="vet.id"

@@ -104,6 +104,8 @@ and the request's `traceId`. Validation problems list each invalid field under `
 The rules hold when requests race, too. Booking locks the pet's row and the candidate vets' rows
 (`@Lock(PESSIMISTIC_WRITE)`), checking out or cancelling locks the visit, and adding a pet locks its owner, so the
 second of two conflicting requests gets the `409`. Registering an owner relies on a unique key in the database instead.
+**Seed sample visits** replaces the schedule in one transaction that first locks every pet and vet, so a failure leaves
+the old schedule in place and bookings made meanwhile wait for the new one.
 
 ## What to explore in the Aspire dashboard
 
@@ -240,6 +242,8 @@ dev server listen on `127.0.0.1` only. These are the known limitations to addres
 - **The API reference is always on.** `/scalar` and `/v3/api-docs` are served in every environment. Before deploying,
   turn them off (`springdoc.api-docs.enabled=false` and `scalar.enabled=false`) or put them behind authentication.
 - **Disposable development database.** PostgreSQL uses Aspire-generated development credentials and no persistent
-  volume, and Hibernate updates the schema automatically (`spring.jpa.hibernate.ddl-auto=update`). Before deploying,
-  manage the credentials as secrets, use versioned schema migrations (for example Flyway or Liquibase), and set
-  `ddl-auto` to `validate` or `none`.
+  volume, so every run starts with an empty database, and Hibernate updates the schema automatically
+  (`spring.jpa.hibernate.ddl-auto=update`). `update` can't migrate existing data: for example, it can't add the required
+  `registration_key` column to an `owners` table that already has rows. If you add a data volume, delete it whenever the
+  entities change. Before deploying, manage the credentials as secrets, use versioned schema migrations (for example
+  Flyway or Liquibase), and set `ddl-auto` to `validate` or `none`.

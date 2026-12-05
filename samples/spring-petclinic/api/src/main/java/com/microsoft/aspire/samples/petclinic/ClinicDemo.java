@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.microsoft.aspire.samples.petclinic.ApiModels.BookVisitRequest;
 import com.microsoft.aspire.samples.petclinic.ApiModels.CreateOwnerRequest;
@@ -74,45 +75,62 @@ public class ClinicDemo {
         VisitReason.SURGERY_CONSULT);
 
     private final PetRepository pets;
+    private final VetRepository vets;
     private final OwnerService ownerService;
     private final VisitScheduler scheduler;
     private final ClinicTelemetry telemetry;
+    private final TransactionTemplate transactions;
 
-    public ClinicDemo(PetRepository pets, OwnerService ownerService, VisitScheduler scheduler, ClinicTelemetry telemetry) {
+    public ClinicDemo(PetRepository pets, VetRepository vets, OwnerService ownerService, VisitScheduler scheduler,
+        ClinicTelemetry telemetry, TransactionTemplate transactions) {
         this.pets = pets;
+        this.vets = vets;
         this.ownerService = ownerService;
         this.scheduler = scheduler;
         this.telemetry = telemetry;
+        this.transactions = transactions;
     }
 
-    /** Replaces the upcoming schedule with the sample five-day schedule. */
+    /**
+     * Replaces the upcoming schedule with the sample five-day schedule. The delete and every booking share one
+     * transaction, so if anything fails the old schedule stays as it was.
+     */
     public SeedResult seedVisits() {
         return telemetry.inSpan("seed sample visits", span -> {
-            var removed = scheduler.clearUpcoming();
-            var samplePets = pets.findAll(Sort.by("id"));
-            var now = scheduler.now();
-            var booked = 0;
-            var skipped = 0;
-            for (var planned : SAMPLE_SCHEDULE) {
-                var startsAt = now.toLocalDate().plusDays(planned.day()).atTime(LocalTime.parse(planned.time()));
-                if (planned.petIndex() >= samplePets.size() || !startsAt.isAfter(now)) {
-                    continue;
-                }
-                var pet = samplePets.get(planned.petIndex());
-                try {
-                    scheduler.book(pet.getOwner().getId(), pet.getId(),
-                        new BookVisitRequest(startsAt, planned.reason(), null, planned.notes()));
-                    booked++;
-                } catch (ClinicProblem problem) {
-                    skipped++;
-                }
-            }
+            var result = transactions.execute(status -> replaceUpcomingVisits());
             log.atInfo()
-                .addKeyValue("petclinic.seed.removed", removed)
-                .addKeyValue("petclinic.seed.booked", booked)
-                .log("Seeded the sample schedule: {} visits booked, {} upcoming visits replaced", booked, removed);
-            return new SeedResult(removed, booked, skipped);
+                .addKeyValue("petclinic.seed.removed", result.removed())
+                .addKeyValue("petclinic.seed.booked", result.booked())
+                .log("Seeded the sample schedule: {} visits booked, {} upcoming visits replaced",
+                    result.booked(), result.removed());
+            return result;
         });
+    }
+
+    private SeedResult replaceUpcomingVisits() {
+        // Lock every pet, then every vet (the order a booking locks them in), so front-desk bookings made meanwhile
+        // wait for the new schedule to commit instead of landing between the delete and the sample bookings.
+        var samplePets = pets.findLockedByOrderByIdAsc();
+        vets.findLockedByOrderByLastNameAscFirstNameAsc();
+        var removed = scheduler.clearUpcoming();
+        var now = scheduler.now();
+        var booked = 0;
+        var skipped = 0;
+        for (var planned : SAMPLE_SCHEDULE) {
+            var startsAt = now.toLocalDate().plusDays(planned.day()).atTime(LocalTime.parse(planned.time()));
+            if (planned.petIndex() >= samplePets.size() || !startsAt.isAfter(now)) {
+                continue;
+            }
+            var pet = samplePets.get(planned.petIndex());
+            try {
+                scheduler.book(pet.getOwner().getId(), pet.getId(),
+                    new BookVisitRequest(startsAt, planned.reason(), null, planned.notes()));
+                booked++;
+            } catch (ClinicProblem problem) {
+                skipped++;
+            }
+        }
+        return new SeedResult(removed, booked, skipped);
     }
 
     /**

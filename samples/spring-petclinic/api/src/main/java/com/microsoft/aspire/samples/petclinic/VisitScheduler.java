@@ -67,7 +67,9 @@ public class VisitScheduler {
         this.clock = clock;
     }
 
-    @Transactional
+    // A rejected booking (a ClinicProblem) writes nothing, so it doesn't roll back a caller's transaction: the sample
+    // seed books a whole schedule in one transaction and only skips the visits that are rejected.
+    @Transactional(noRollbackFor = ClinicProblem.class)
     public Visit book(long ownerId, long petId, BookVisitRequest request) {
         var started = System.nanoTime();
         return telemetry.inSpan("book visit", span -> {

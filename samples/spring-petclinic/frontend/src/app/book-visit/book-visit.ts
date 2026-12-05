@@ -91,10 +91,20 @@ export class BookVisitPanel {
     this.ownerId.set(ownerId);
     const pets = this.pets();
     this.booking.petId = pets.length === 1 ? pets[0].id : null;
+    this.requestChanged();
   }
 
   protected reasonChanged(reason: VisitReasonCode | null): void {
     this.reason.set(reason);
+    this.requestChanged();
+  }
+
+  /**
+   * Clears the last request's problem once the visit it was about changes: a suggested slot was found for that pet,
+   * reason, vet, and time, so it mustn't be booked for a different one.
+   */
+  protected requestChanged(): void {
+    this.problem.set(null);
   }
 
   protected submit(form: NgForm): void {
