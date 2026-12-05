@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Reflection;
@@ -138,14 +139,20 @@ public static partial class DistributedApplicationExtensions
     /// Resources with health checks must report <see cref="HealthStatus.Healthy"/>; resources without health
     /// checks are considered healthy once running. Resources that run to completion (e.g. database migration
     /// projects) are considered done once they reach one of the <see cref="KnownResourceStates.TerminalStates"/>.
+    /// Throws a <see cref="TimeoutException"/> listing the pending resources and their last observed state if
+    /// <paramref name="timeout"/> elapses first.
     /// </remarks>
-    public static async Task WaitForResourcesAsync(this DistributedApplication app, CancellationToken cancellationToken = default)
+    public static async Task WaitForResourcesAsync(this DistributedApplication app, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger($"{nameof(SamplesIntegrationTests)}.{nameof(WaitForResourcesAsync)}");
 
         var applicationModel = app.Services.GetRequiredService<DistributedApplicationModel>();
 
         var resourceTasks = new Dictionary<string, Task<(string Name, string State)>>();
+        var lastSnapshots = new ConcurrentDictionary<string, CustomResourceSnapshot>();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
 
         foreach (var resource in applicationModel.Resources)
         {
@@ -154,7 +161,7 @@ public static partial class DistributedApplicationExtensions
                 continue;
             }
 
-            resourceTasks[resource.Name] = GetResourceWaitTask(resource.Name, cancellationToken);
+            resourceTasks[resource.Name] = GetResourceWaitTask(resource.Name, timeoutCts.Token);
         }
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -165,7 +172,19 @@ public static partial class DistributedApplicationExtensions
         while (resourceTasks.Count > 0)
         {
             var completedTask = await Task.WhenAny(resourceTasks.Values);
-            var (completedResourceName, targetStateReached) = await completedTask;
+            string completedResourceName;
+            string targetStateReached;
+            try
+            {
+                (completedResourceName, targetStateReached) = await completedTask;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                var pending = resourceTasks.Keys.Select(name => lastSnapshots.TryGetValue(name, out var snapshot)
+                    ? $"'{name}' (state: {snapshot.State?.Text ?? "none"}, health: {snapshot.HealthStatus?.ToString() ?? "none"})"
+                    : $"'{name}' (no state published)");
+                throw new TimeoutException($"Timed out after {timeout} waiting for resources to become healthy or run to completion: {string.Join(", ", pending)}.");
+            }
 
             if (targetStateReached == KnownResourceStates.FailedToStart)
             {
@@ -210,8 +229,12 @@ public static partial class DistributedApplicationExtensions
         {
             var resourceEvent = await app.ResourceNotifications.WaitForResourceAsync(
                 resourceName,
-                re => re.Snapshot.HealthStatus is HealthStatus.Healthy
-                    || (re.Snapshot.State?.Text is { Length: > 0 } stateText && KnownResourceStates.TerminalStates.Contains(stateText)),
+                re =>
+                {
+                    lastSnapshots[resourceName] = re.Snapshot;
+                    return re.Snapshot.HealthStatus is HealthStatus.Healthy
+                        || (re.Snapshot.State?.Text is { Length: > 0 } stateText && KnownResourceStates.TerminalStates.Contains(stateText));
+                },
                 cancellationToken);
             return (resourceName, resourceEvent.Snapshot.State?.Text ?? "Unknown");
         }
@@ -240,6 +263,15 @@ public static partial class DistributedApplicationExtensions
             return true;
         }
 #pragma warning restore ASPIREAZURE001
+
+        // Custom resources (not run by DCP and without health checks) publish arbitrary,
+        // sample-defined states, so the harness has no reliable "ready" signal for them.
+        if (resource is not (ContainerResource or ExecutableResource or ProjectResource)
+            && !resource.HasAnnotationOfType<ContainerImageAnnotation>()
+            && !resource.HasAnnotationOfType<HealthCheckAnnotation>())
+        {
+            return true;
+        }
 
         return false;
     }
@@ -334,7 +366,7 @@ public static partial class DistributedApplicationExtensions
     /// <summary>
     /// Attempts to apply EF migrations for the specified project by sending a request to the migrations endpoint <c>/ApplyDatabaseMigrations</c>.
     /// </summary>
-    public static async Task<bool> TryApplyEfMigrationsAsync(this DistributedApplication app, ProjectResource project)
+    public static async Task<bool> TryApplyEfMigrationsAsync(this DistributedApplication app, DotnetProjectResource project)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(TryApplyEfMigrationsAsync));
         var projectName = project.GetName();
