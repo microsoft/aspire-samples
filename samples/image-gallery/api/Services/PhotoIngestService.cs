@@ -7,6 +7,7 @@ using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Queues;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
 using SkiaSharp;
 
 namespace Api.Services;
@@ -152,19 +153,30 @@ public sealed class PhotoIngestService(
         logger.PhotoUploaded(image.Id, sanitizedFileName, size, photo.Format);
 
         // The photo is in the catalog now, so finish queuing its thumbnail even if the caller disconnects.
-        // If the queue can't be reached, show the thumbnail as failed instead of processing forever.
+        // If the API stops before the request is sent, PendingThumbnailRecovery queues it on the next start.
+        await RequestThumbnailOrMarkFailedAsync(image, "upload", CancellationToken.None);
+
+        return image;
+    }
+
+    // Queues a thumbnail for a photo that's already in the catalog. If the queue can't be reached, the thumbnail
+    // shows as failed instead of processing forever, and "Reprocess all thumbnails" retries it.
+    public async Task<bool> RequestThumbnailOrMarkFailedAsync(Image image, string trigger, CancellationToken cancellationToken)
+    {
         try
         {
-            await RequestThumbnailAsync(image, "upload", CancellationToken.None);
+            await RequestThumbnailAsync(image, trigger, cancellationToken);
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.ThumbnailRequestFailed(ex, image.Id);
             image.ThumbnailProcessed = true;
-            await db.SaveChangesAsync(CancellationToken.None);
+            await db.Images
+                .Where(i => i.Id == image.Id && i.ThumbnailUrl == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.ThumbnailProcessed, true), CancellationToken.None);
+            return false;
         }
-
-        return image;
     }
 
     // Publishes a thumbnail request and carries the W3C trace context in the message body,

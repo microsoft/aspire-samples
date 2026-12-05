@@ -112,6 +112,9 @@ builder.Services.AddAntiforgery(options =>
 // Register database initializer as hosted service
 builder.Services.AddHostedService<DatabaseInitializer>();
 
+// Re-queues thumbnails that an earlier run stored but never queued. Hosted services start in order, so the database is ready.
+builder.Services.AddHostedService<PendingThumbnailRecovery>();
+
 var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())

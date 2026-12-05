@@ -34,4 +34,10 @@ internal static partial class Log
 
     [LoggerMessage(11, LogLevel.Error, "Couldn't queue a thumbnail request for photo {ImageId}; marked its thumbnail as failed")]
     public static partial void ThumbnailRequestFailed(this ILogger logger, Exception exception, int imageId);
+
+    [LoggerMessage(12, LogLevel.Information, "Re-queued thumbnails for {Requeued} of {Count} photos an earlier run left processing")]
+    public static partial void PendingThumbnailsRecovered(this ILogger logger, int requeued, int count);
+
+    [LoggerMessage(13, LogLevel.Error, "Couldn't re-queue photos an earlier run left processing; \"Reprocess all thumbnails\" retries them")]
+    public static partial void PendingThumbnailRecoveryFailed(this ILogger logger, Exception exception);
 }

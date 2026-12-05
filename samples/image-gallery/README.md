@@ -40,7 +40,7 @@ flowchart LR
 ### Event-Driven Thumbnail Processing
 
 1. **Upload**: A merchandiser uploads a product photo → the API validates the image bytes (JPEG, PNG, GIF or WebP, up to 10 MB and 40 megapixels), saves the original to Azure Blob Storage and its metadata to Azure SQL
-2. **Queue**: The API enqueues a thumbnail request to Azure Storage Queue, carrying the upload's W3C `traceparent` in the message body. It finishes sending even if the uploader disconnects, and marks the thumbnail as failed if the queue can't be reached. (A production app would also write the request to an outbox table in the same transaction as the photo, so a crash between the two can't lose it.)
+2. **Queue**: The API enqueues a thumbnail request to Azure Storage Queue, carrying the upload's W3C `traceparent` in the message body. It finishes sending even if the uploader disconnects, and marks the thumbnail as failed if the queue can't be reached. If the API stops after saving the photo but before sending, its next start re-queues every photo an earlier run left processing. A photo whose request was already queued is just processed twice, which rewrites the same thumbnail. (A production app could write the request to an outbox table in the same transaction as the photo instead, so recovery doesn't wait for a restart.)
 3. **Trigger**: Azure monitors queue depth and automatically starts a Container Apps Job instance
 4. **Process**: Job processes messages in batches (up to 10), continues the upload's trace, generates thumbnails using SkiaSharp, and marks the photo ready in SQL
 5. **Retry**: A failed attempt is retried when its message becomes visible again (after 5 minutes). After the third failed attempt the worker marks the thumbnail as failed and deletes the message; the gallery shows the failure, and **Reprocess all thumbnails** queues it again
@@ -102,6 +102,7 @@ Open the `api: POST /api/images/` trace to follow a single upload end to end:
 - **worker**: `process thumbnails` (consumer span parented to the producer through the `traceparent` in the message body, with `lumina.message.dequeue_count`) → blob download → `render thumbnail` (source and thumbnail dimensions plus `image.decoded` and `thumbnail.encoded` events) → `BlobClient.Upload` of the thumbnail → `SELECT`/`UPDATE` in `imagedb` → `QueueClient.DeleteMessage`.
 - The dashboard labels the messaging spans `MSG azure_storage_queues thumbnails`. The gap between them is the time the message waited in the queue. Failed attempts set the consumer span's status to error and record the exception.
 - The worker polls the queue every few seconds; a custom sampler drops those idle root polling spans so the trace list only shows real work.
+- Each time the API starts, a `recover pending thumbnails` span (with `lumina.thumbnail.pending_count` and `lumina.thumbnail.requeued_count`) re-queues photos an earlier run left processing; their `send thumbnails` spans have `lumina.thumbnail.trigger` set to `recovery`.
 
 ### Metrics
 
@@ -113,7 +114,7 @@ Open the `api: POST /api/images/` trace to follow a single upload end to end:
 | `Lumina.Api` | `lumina.photos.uploaded` | Photos stored in Blob Storage and SQL, by `lumina.photo.format` and `lumina.upload.source` (`upload` or `sample`) |
 | `Lumina.Api` | `lumina.photo.upload.size` | Histogram of accepted upload sizes, in bytes |
 | `Lumina.Api` | `lumina.photos.rejected` | Uploads rejected by validation, by `lumina.rejection.reason` (`empty`, `too_large`, `unsupported_type`, `invalid_image`) |
-| `Lumina.Api` | `lumina.thumbnails.requested` | Thumbnail requests published to the queue, by `lumina.thumbnail.trigger` (`upload` or `reprocess`) |
+| `Lumina.Api` | `lumina.thumbnails.requested` | Thumbnail requests published to the queue, by `lumina.thumbnail.trigger` (`upload`, `reprocess` or `recovery`) |
 | `Lumina.ThumbnailWorker` | `lumina.thumbnails.generated` | Thumbnails generated, by `lumina.photo.format` |
 | `Lumina.ThumbnailWorker` | `lumina.thumbnail.duration` | Histogram of the time to download, resize, encode and save a thumbnail and update SQL, in seconds |
 | `Lumina.ThumbnailWorker` | `lumina.thumbnails.failed` | Failed thumbnail attempts, by `error.type` |
