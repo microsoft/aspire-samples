@@ -6,11 +6,33 @@ Samples for [Aspire](https://aspire.dev).
 
 [Aspire](https://aspire.dev) is a developer-first toolset that streamlines integrating front-ends, APIs, containers, and databases with your apps. [Learn more about Aspire here](https://aspire.dev/get-started/what-is-aspire/).
 
+## Aspire version
+
+These samples target the Aspire **17.0.0** CLI and SDK.
+The repository's [`nuget.config`](./nuget.config) restores packages from NuGet.org.
+The Java hosting and PostgreSQL Entity Framework Core integrations don't have a stable 17.0.0 package yet,
+so they pin the preview package `17.0.0-preview.1.26567.5` alongside this release.
+
+Install the matching Aspire CLI before building or running the samples:
+
+```bash
+curl -fsSL https://aspire.dev/install.sh | bash -s -- --version 17.0.0
+```
+
+On Windows, use PowerShell:
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://aspire.dev/install.ps1))) -Version 17.0.0
+```
+
+Dev Containers and CI install the same CLI version automatically.
+
 ## Browse by scenario
 
 - [Full-stack JavaScript / TypeScript](#full-stack-javascript--typescript)
 - [Polyglot full-stack](#polyglot-full-stack)
 - [Backend integrations by language](#backend-integrations-by-language)
+- [Interactive terminals](#interactive-terminals)
 - [Cloud / AI / event-driven](#cloud--ai--event-driven)
 - [.NET + frontend and platform](#net--frontend-and-platform)
 
@@ -30,6 +52,7 @@ Samples for [Aspire](https://aspire.dev).
 | [Integrating Python Apps](./samples/aspire-with-python) | Python, JavaScript | C# AppHost | Run only | FastAPI backend + React frontend integrated with Aspire. |
 | [Vite + C# + PostgreSQL](./samples/vite-csharp-postgres) | C#, JavaScript, TypeScript | TypeScript AppHost | Docker Compose | React frontend + C# API + PostgreSQL in a single Aspire app. |
 | [Vite + React + FastAPI](./samples/vite-react-fastapi) | Python, JavaScript, TypeScript | TypeScript AppHost | Docker Compose | React frontend + FastAPI backend behind YARP. |
+| [Spring Petclinic](./samples/spring-petclinic) | Java, TypeScript | TypeScript AppHost | Run only | Angular frontend + Spring Boot API + PostgreSQL using the official Java hosting integration. |
 | [Polyglot Task Queue](./samples/polyglot-task-queue) | JavaScript, Python, C# | TypeScript AppHost | Docker Compose | React + Node API + Python/C# workers coordinated through RabbitMQ. |
 | [RAG Document Q&A](./samples/rag-document-qa-svelte) | Python, JavaScript | TypeScript AppHost | Run only | Svelte frontend + FastAPI + Qdrant + OpenAI. |
 
@@ -38,10 +61,20 @@ Samples for [Aspire](https://aspire.dev).
 | Sample | Workload languages | AppHost | Deploy | Description |
 | --- | --- | --- | --- | --- |
 | [Integrating a Go App](./samples/container-build) | Go | C# AppHost | Docker Compose | Builds and runs a Go Gin app from a Dockerfile with Aspire. |
-| [Go API](./samples/golang-api) | Go | TypeScript AppHost | Docker Compose | Go + chi API with Aspire-managed run and publish flows. |
+| [Custom MailDev and MailKit integrations](./samples/maildev-mailkit) | C#, TypeScript | TypeScript AppHost | Run only | Authors custom hosting and client integrations with ATS-generated TypeScript APIs. |
+| [Go API](./samples/golang-api) | Go | Go AppHost | Docker Compose | Go + chi API with Aspire-managed run and publish flows. |
 | [Python FastAPI + PostgreSQL](./samples/python-fastapi-postgres) | Python | TypeScript AppHost | Docker Compose | FastAPI CRUD API wired to PostgreSQL and pgAdmin. |
 | [Python OpenAI Agent](./samples/python-openai-agent) | Python | TypeScript AppHost | Docker Compose | FastAPI AI agent sample with OpenAI integration. |
 | [Python Script](./samples/python-script) | Python | TypeScript AppHost | Run only | Minimal Python script sample using a file-based AppHost. |
+
+### Interactive terminals
+
+| Sample | Workload languages | AppHost | Deploy | Description |
+| --- | --- | --- | --- | --- |
+| [Terminal basics: C#](./samples/terminals/basics-csharp) | C# | C# AppHost | Run only | Slumber REST TUI + notes API + Redis REPL using Aspire 17.0. |
+| [Terminal basics: TypeScript](./samples/terminals/basics-typescript) | TypeScript | TypeScript AppHost | Run only | Slumber REST TUI + notes API + Redis REPL using Aspire 17.0. |
+| [Terminal automation](./samples/terminals/automation-csharp) | C# | C# AppHost | Run only | Automate Slumber CRUD with terminal input, screen assertions, and API verification using Aspire 17.0. |
+| [Custom docked SQL REPL](./samples/terminals/docked-repl-csharp) | C# | C# AppHost | Run only | Custom rqlite resource with an on-demand docked SQL shell using Aspire 17.0. |
 
 ### Cloud / AI / event-driven
 
@@ -94,6 +127,8 @@ See the following links for more information on best practices and security cons
 ## Contributing
 
 We welcome contributions to this repository of samples related to official Aspire features and integrations (i.e. those pieces whose code lives in the [Aspire repo](https://github.com/dotnet/aspire) and that ship from the [**Aspire** NuGet account](https://www.nuget.org/profiles/aspire)). It's generally a good idea to [log an issue](https://github.com/dotnet/aspire-samples/issues/new/choose) first to discuss any idea for a sample with the team before sending a pull request.
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the sample quality bar (OpenAPI and Scalar, traces, metrics, structured logs, dashboard commands, and dual-theme screenshots) and the commands CI uses to validate changes.
 
 ## Code of conduct
 

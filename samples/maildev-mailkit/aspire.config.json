@@ -1,0 +1,13 @@
+{
+  "appHost": {
+    "path": "apphost.mts",
+    "language": "typescript/nodejs"
+  },
+  "sdk": {
+    "version": "17.0.0"
+  },
+  "packages": {
+    "Aspire.Hosting.Dotnet": "17.0.0",
+    "MailDev.Hosting": "MailDev.Hosting/MailDev.Hosting.csproj"
+  }
+}

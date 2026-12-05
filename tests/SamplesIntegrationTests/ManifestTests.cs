@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -35,9 +36,6 @@ public class ManifestTests(ITestOutputHelper testOutput)
     private const string ExpectedManifestFileName = "aspire-manifest.json";
     private const string GeneratedManifestFileName = "aspire-manifest.g.json";
     private const string VolumeHashPlaceholder = "<sha256>";
-
-    // Files written next to the manifest as a side effect of publishing that must not be committed.
-    private static readonly string[] GeneratedArtifactPatterns = ["*.module.bicep", "*.Dockerfile"];
 
     // Some samples bake ambient configuration values into resource environment variables (e.g. the
     // Metrics sample's OpenTelemetry collector reads the OTLP API key from the "AppHost:OtlpApiKey"
@@ -97,24 +95,68 @@ public class ManifestTests(ITestOutputHelper testOutput)
         Assert.Equal(expectedManifest, actualManifest);
     }
 
+    [Fact]
+    public async Task GenerationPreservesExistingArtifacts()
+    {
+        var assembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "AspireJavaScript.AppHost.dll"));
+        var appHostType = assembly.GetTypes().First(t => t.Name.EndsWith("_AppHost", StringComparison.Ordinal));
+        var tempRoot = Directory.CreateTempSubdirectory("aspire-manifest-test-");
+
+        try
+        {
+            var appHostDir = Directory.CreateDirectory(Path.Combine(tempRoot.FullName, "AppHost")).FullName;
+            var manifestPath = Path.Combine(appHostDir, GeneratedManifestFileName);
+            var dockerfilePath = Path.Combine(appHostDir, "reactvite.Dockerfile");
+            await File.WriteAllTextAsync(manifestPath, "existing manifest");
+            await File.WriteAllTextAsync(dockerfilePath, "existing Dockerfile");
+
+            await GenerateManifestAsync(appHostType, appHostDir, GetVolumeNamePrefix(assembly));
+
+            Assert.Equal("existing manifest", await File.ReadAllTextAsync(manifestPath));
+            Assert.Equal("existing Dockerfile", await File.ReadAllTextAsync(dockerfilePath));
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ManifestPathsAreRebasedToTheAppHostDirectory()
+    {
+        var appHostDir = Path.Combine(Path.GetTempPath(), "sample", "Example.AppHost");
+        var outputDir = Path.Combine(appHostDir, "obj", "manifest-test");
+        const string manifest = """
+            {
+              "resources": {
+                "api": { "path": "../../../Api/Api.csproj", "env": { "path": "../../../unchanged" } },
+                "web": { "build": { "context": "../../../web", "dockerfile": "web.Dockerfile" } },
+                "data": { "bindMounts": [{ "source": "../../../data", "target": "/data" }] }
+              }
+            }
+            """;
+
+        var resources = JsonNode.Parse(RebaseManifestPaths(manifest, outputDir, appHostDir))!["resources"]!;
+
+        Assert.Equal("../Api/Api.csproj", (string?)resources["api"]!["path"]);
+        Assert.Equal("../../../unchanged", (string?)resources["api"]!["env"]!["path"]);
+        Assert.Equal("../web", (string?)resources["web"]!["build"]!["context"]);
+        Assert.Equal("web.Dockerfile", (string?)resources["web"]!["build"]!["dockerfile"]);
+        Assert.Equal("../data", (string?)resources["data"]!["bindMounts"]![0]!["source"]);
+        Assert.Equal("/data", (string?)resources["data"]!["bindMounts"]![0]!["target"]);
+    }
+
     private async Task<string> GenerateManifestAsync(Type appHostType, string appHostDir, string appPrefix)
     {
-        // Snapshot the directory so cleanup only ever removes files this run created, never
-        // pre-existing source files that happen to match a generated-artifact pattern.
-        var preexistingFiles = Directory.GetFiles(appHostDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        // Clear any artifacts left behind by a previously interrupted run before generating.
-        CleanGeneratedArtifacts(appHostDir, preexistingFiles);
-
-        var generatedManifestPath = Path.Combine(appHostDir, GeneratedManifestFileName);
+        var outputDir = Path.Combine(appHostDir, "obj", $"manifest-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(outputDir);
+        var generatedManifestPath = Path.Combine(outputDir, GeneratedManifestFileName);
         using var cts = new CancellationTokenSource(GenerateTimeout);
         using var _ = NeutralizeConfiguration();
 
         try
         {
-            // Generate the manifest into the AppHost's own directory so that all relative paths
-            // (project references, bind mounts, generated bicep/Dockerfiles) are machine-independent.
-            // Publishing the manifest runs in-process and does not require Docker.
+            // Publishing also writes sidecars; keep them separate from any existing AppHost files.
             var builder = await DistributedApplicationTestingBuilder.CreateAsync(
                 appHostType,
                 ["--operation", "publish", "--publisher", "manifest", "--output-path", generatedManifestPath],
@@ -139,11 +181,14 @@ public class ManifestTests(ITestOutputHelper testOutput)
 
             EnsureManifestIsValid(manifest, appHostType);
 
-            return Normalize(manifest, appPrefix);
+            return Normalize(RebaseManifestPaths(manifest, outputDir, appHostDir), appPrefix);
         }
         finally
         {
-            CleanGeneratedArtifacts(appHostDir, preexistingFiles);
+            if (Directory.Exists(outputDir))
+            {
+                Directory.Delete(outputDir, recursive: true);
+            }
         }
     }
 
@@ -185,22 +230,56 @@ public class ManifestTests(ITestOutputHelper testOutput)
         }
     }
 
-    private static void CleanGeneratedArtifacts(string appHostDir, HashSet<string> preexistingFiles)
+    private static string RebaseManifestPaths(string manifest, string outputDir, string appHostDir)
     {
-        var generatedManifest = Path.Combine(appHostDir, GeneratedManifestFileName);
-        if (File.Exists(generatedManifest))
+        var root = JsonNode.Parse(manifest)!;
+        foreach (var resource in root["resources"]!.AsObject())
         {
-            File.Delete(generatedManifest);
+            if (resource.Value is not JsonObject obj)
+            {
+                continue;
+            }
+
+            RebaseProperty(obj, "path");
+            if (obj["deployment"] is JsonObject deployment)
+            {
+                RebaseProperty(deployment, "path");
+            }
+            if (obj["build"] is JsonObject build)
+            {
+                RebaseProperty(build, "context");
+                RebaseProperty(build, "dockerfile");
+            }
+            if (obj["bindMounts"] is JsonArray mounts)
+            {
+                foreach (var mount in mounts.OfType<JsonObject>())
+                {
+                    RebaseProperty(mount, "source");
+                }
+            }
         }
 
-        foreach (var pattern in GeneratedArtifactPatterns)
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+
+        void RebaseProperty(JsonObject obj, string name)
         {
-            foreach (var file in Directory.GetFiles(appHostDir, pattern))
+            if (obj[name] is not JsonValue value ||
+                !value.TryGetValue<string>(out var path) ||
+                string.IsNullOrEmpty(path) ||
+                Path.IsPathRooted(path) ||
+                path.StartsWith('{') ||
+                path.Contains("://", StringComparison.Ordinal))
             {
-                if (!preexistingFiles.Contains(file))
-                {
-                    File.Delete(file);
-                }
+                return;
+            }
+
+            var absolutePath = Path.GetFullPath(path, outputDir);
+            var relativeToOutput = Path.GetRelativePath(outputDir, absolutePath);
+            if (relativeToOutput == ".." ||
+                relativeToOutput.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+                Path.IsPathRooted(relativeToOutput))
+            {
+                obj[name] = Path.GetRelativePath(appHostDir, absolutePath).Replace('\\', '/');
             }
         }
     }

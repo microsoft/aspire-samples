@@ -46,7 +46,7 @@
         "SQLDB_PORT": "{sqlserver.bindings.tcp.port}",
         "SQLDB_USERNAME": "sa",
         "SQLDB_PASSWORD": "{sqlserver-password.value}",
-        "SQLDB_URI": "mssql://sa:{sqlserver-password.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/sqldb",
+        "SQLDB_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/sqldb",
         "SQLDB_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=sqldb;trustServerCertificate=true",
         "SQLDB_DATABASENAME": "sqldb"
       }
@@ -63,7 +63,7 @@
         "SQLDB_PORT": "{sqlserver.bindings.tcp.port}",
         "SQLDB_USERNAME": "sa",
         "SQLDB_PASSWORD": "{sqlserver-password.value}",
-        "SQLDB_URI": "mssql://sa:{sqlserver-password.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/sqldb",
+        "SQLDB_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/sqldb",
         "SQLDB_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=sqldb;trustServerCertificate=true",
         "SQLDB_DATABASENAME": "sqldb",
         "ConnectionStrings__BlobConnection": "{BlobConnection.connectionString}",

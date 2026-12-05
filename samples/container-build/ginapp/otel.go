@@ -77,8 +77,7 @@ func initOpenTelemetry(ctx context.Context) (shutdown func(context.Context) erro
 
 	res, err := resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
+		resource.NewSchemaless(
 			semconv.ServiceName(serviceName),
 		),
 	)

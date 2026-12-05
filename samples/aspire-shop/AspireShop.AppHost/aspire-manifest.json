@@ -3,7 +3,7 @@
     "postgres": {
       "type": "container.v0",
       "connectionString": "Host={postgres.bindings.tcp.host};Port={postgres.bindings.tcp.port};Username=postgres;Password={postgres-password.value}",
-      "image": "docker.io/library/postgres:18.3",
+      "image": "docker.io/library/postgres:18.6",
       "env": {
         "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256",
         "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=scram-sha-256",
@@ -26,7 +26,7 @@
     "basketcache": {
       "type": "container.v0",
       "connectionString": "{basketcache.bindings.tcp.host}:{basketcache.bindings.tcp.port},password={basketcache-password.value}{cond-basketcache-bindings-tcp-tlsenabled-8c2280ff.connectionString}",
-      "image": "docker.io/library/redis:8.6",
+      "image": "docker.io/library/redis:8.10",
       "entrypoint": "/bin/sh",
       "args": [
         "-c",

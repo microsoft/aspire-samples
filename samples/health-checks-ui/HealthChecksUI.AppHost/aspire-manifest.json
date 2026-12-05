@@ -6,7 +6,7 @@
     "cache": {
       "type": "container.v1",
       "connectionString": "{cache.bindings.tcp.host}:{cache.bindings.tcp.port},password={cache-password.value}{cond-cache-bindings-tcp-tlsenabled-3eddb73a.connectionString}",
-      "image": "docker.io/library/redis:8.6",
+      "image": "docker.io/library/redis:8.10",
       "entrypoint": "/bin/sh",
       "args": [
         "-c",
@@ -142,7 +142,10 @@
     },
     "compose-dashboard": {
       "type": "container.v1",
-      "image": "mcr.microsoft.com/dotnet/nightly/aspire-dashboard:latest",
+      "image": "mcr.microsoft.com/aspire/nightly/dashboard:17.0",
+      "env": {
+        "ASPIRE_DASHBOARD_TELEMETRY_OPTOUT": "true"
+      },
       "bindings": {
         "http": {
           "scheme": "http",

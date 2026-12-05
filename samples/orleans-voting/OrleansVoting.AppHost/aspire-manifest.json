@@ -3,7 +3,7 @@
     "voting-redis": {
       "type": "container.v0",
       "connectionString": "{voting-redis.bindings.tcp.host}:{voting-redis.bindings.tcp.port},password={voting-redis-password.value}{cond-voting-redis-bindings-tcp-tlsenabled-2812f32c.connectionString}",
-      "image": "docker.io/library/redis:8.6",
+      "image": "docker.io/library/redis:8.10",
       "entrypoint": "/bin/sh",
       "args": [
         "-c",
@@ -31,6 +31,7 @@
         "Orleans__Clustering__ProviderType": "Redis",
         "Orleans__Clustering__ServiceKey": "voting-redis",
         "ConnectionStrings__voting-redis": "{voting-redis.connectionString}",
+        "ConnectionStrings__voting_redis": "{voting-redis.connectionString}",
         "VOTING_REDIS_HOST": "{voting-redis.bindings.tcp.host}",
         "VOTING_REDIS_PORT": "{voting-redis.bindings.tcp.port}",
         "VOTING_REDIS_PASSWORD": "{voting-redis-password.value}",

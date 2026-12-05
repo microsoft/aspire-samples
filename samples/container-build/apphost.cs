@@ -1,4 +1,5 @@
-#:sdk Aspire.AppHost.Sdk@13.4.6
+#:package Aspire.Hosting.AppHost@17.0.0
+#:property PublishAot=false
 
 using Microsoft.Extensions.Hosting;
 

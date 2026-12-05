@@ -38,7 +38,7 @@
         "DB1_PORT": "{sqlserver.bindings.tcp.port}",
         "DB1_USERNAME": "sa",
         "DB1_PASSWORD": "{sqlserver-password.value}",
-        "DB1_URI": "mssql://sa:{sqlserver-password.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
+        "DB1_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
         "DB1_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=db1;trustServerCertificate=true",
         "DB1_DATABASENAME": "db1"
       }
@@ -55,7 +55,7 @@
         "DB1_PORT": "{sqlserver.bindings.tcp.port}",
         "DB1_USERNAME": "sa",
         "DB1_PASSWORD": "{sqlserver-password.value}",
-        "DB1_URI": "mssql://sa:{sqlserver-password.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
+        "DB1_URI": "mssql://sa:{sqlserver-password-uri-encoded.value}@{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port}/db1",
         "DB1_JDBCCONNECTIONSTRING": "jdbc:sqlserver://{sqlserver.bindings.tcp.host}:{sqlserver.bindings.tcp.port};databaseName=db1;trustServerCertificate=true",
         "DB1_DATABASENAME": "db1"
       },

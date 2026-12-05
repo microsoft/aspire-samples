@@ -22,20 +22,20 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
-    "@types/node": "^26.1.2",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "@typescript-eslint/eslint-plugin": "^8.65.0",
+    "@types/node": "^26.6.7",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.5",
+    "@typescript-eslint/eslint-plugin": "^8.67.0",
     "@typescript-eslint/parser": "^8.59.3",
-    "@vitejs/plugin-react": "6.0.4",
-    "eslint": "^10.8.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.3",
+    "eslint-plugin-react-refresh": "^0.5.8",
     "tailwindcss": "4.3.3",
     "typescript": "~6.0.3",
-    "vite": "^8.1.5"
+    "vite": "^8.3.8"
   },
   "overrides": {
-    "postcss": "8.5.19"
+    "postcss": "8.5.23"
   }
 }
