@@ -13,21 +13,38 @@ public sealed class ClinicDatabaseStatus
 {
     private readonly Lock _lock = new();
     private bool _ready;
-    private int _resets;
+    private int _dropsInProgress;
+    private int _generation;
 
-    /// <summary>Called before the database is dropped, so clinic requests get 503 until it has been rebuilt.</summary>
-    public void MarkRebuilding()
+    /// <summary>
+    /// Called before the database is dropped. Until <see cref="EndDrop"/>, clinic requests get 503 without checking the
+    /// database, because the old one still has its seed data and would look ready.
+    /// </summary>
+    public void BeginDrop()
     {
         lock (_lock)
         {
             _ready = false;
-            _resets++;
+            _dropsInProgress++;
+            _generation++;
+        }
+    }
+
+    /// <summary>
+    /// Called when the drop has finished, or failed. Checks resume: they report ready once the migration worker has rebuilt
+    /// and seeded the database, or straight away if the drop failed and the old database is still there.
+    /// </summary>
+    public void EndDrop()
+    {
+        lock (_lock)
+        {
+            _dropsInProgress--;
         }
     }
 
     public async Task<bool> IsReadyAsync(ClinicDbContext db, CancellationToken cancellationToken)
     {
-        int resets;
+        int generation;
         lock (_lock)
         {
             if (_ready)
@@ -35,7 +52,12 @@ public sealed class ClinicDatabaseStatus
                 return true;
             }
 
-            resets = _resets;
+            if (_dropsInProgress > 0)
+            {
+                return false;
+            }
+
+            generation = _generation;
         }
 
         // The worker seeds in one transaction after it has applied every migration, so seeded clinicians mean it has finished.
@@ -53,8 +75,8 @@ public sealed class ClinicDatabaseStatus
 
         lock (_lock)
         {
-            // A reset that started while this check ran wins
-            if (ready && resets == _resets)
+            // A drop that started while this check ran wins: the check may have seen the old database
+            if (ready && generation == _generation)
             {
                 _ready = true;
             }

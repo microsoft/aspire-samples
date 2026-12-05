@@ -119,12 +119,20 @@ if (app.Environment.IsDevelopment())
                     return TypedResults.Unauthorized();
                 }
 
-                // Clinic routes return 503 from here until the migration worker has rebuilt and seeded the database
-                status.MarkRebuilding();
-
+                // Clinic routes return 503 from here until the migration worker has rebuilt and seeded the database. They
+                // don't query the database until the drop is over, so the old, still-seeded one can't mark them ready.
+                status.BeginDrop();
                 var databaseName = db.Database.GetDbConnection().Database;
-                await db.Database.EnsureDeletedAsync();
-                SqlConnection.ClearAllPools();
+                try
+                {
+                    await db.Database.EnsureDeletedAsync();
+                    SqlConnection.ClearAllPools();
+                }
+                finally
+                {
+                    status.EndDrop();
+                }
+
                 logger.DatabaseDropped(databaseName);
 
                 return TypedResults.Ok(new { database = databaseName, status = "dropped" });
