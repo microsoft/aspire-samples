@@ -20,6 +20,8 @@ The app consists of four .NET services:
 The AppHost also runs PostgreSQL, Redis, and a [Keycloak](https://www.keycloak.org) container that signs shoppers in.
 The AppHost is a file-based app, `apphost.cs`, in this directory. The Frontend (Blazor), BasketService (gRPC), and CatalogDbManager (EF Core migrations) stay projects because those tools need a project file. The app also includes a .NET class library project, **AspireShop.ServiceDefaults**, that contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
 
+Dependabot doesn't update the `#:package` versions in `apphost.cs` and `AspireShop.CatalogService/Program.cs` yet, so they're updated by hand as described in the [contributing guide](../../CONTRIBUTING.md#engineering-rules).
+
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
