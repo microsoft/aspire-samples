@@ -65,7 +65,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
         }
 
         var appHostAssembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, appHostPath));
-        var appHostType = appHostAssembly.GetTypes().FirstOrDefault(t => t.Name.EndsWith("_AppHost", StringComparison.Ordinal))
+        var appHostType = GetAppHostType(appHostAssembly)
             ?? throw new InvalidOperationException($"Could not find the AppHost entry point type in '{appHostPath}'.");
         var appHostDir = GetAppHostDirectory(appHostAssembly);
         var appPrefix = GetVolumeNamePrefix(appHostAssembly);
@@ -99,7 +99,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
     public async Task GenerationPreservesExistingArtifacts()
     {
         var assembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "AspireJavaScript.AppHost.dll"));
-        var appHostType = assembly.GetTypes().First(t => t.Name.EndsWith("_AppHost", StringComparison.Ordinal));
+        var appHostType = GetAppHostType(assembly)!;
         var tempRoot = Directory.CreateTempSubdirectory("aspire-manifest-test-");
 
         try
@@ -323,6 +323,12 @@ public class ManifestTests(ITestOutputHelper testOutput)
         // Normalize line endings so manifests compare equal regardless of git core.autocrlf settings.
         return manifest.Replace("\r\n", "\n").Replace("\r", "\n");
     }
+
+    // AppHost projects have a generated "*_AppHost" type. File-based AppHosts don't, so fall back to
+    // the type that holds their top-level statements.
+    private static Type? GetAppHostType(Assembly appHostAssembly) =>
+        appHostAssembly.GetTypes().FirstOrDefault(t => t.Name.EndsWith("_AppHost", StringComparison.Ordinal))
+            ?? appHostAssembly.EntryPoint?.DeclaringType;
 
     private static string GetAppHostDirectory(Assembly appHostAssembly)
     {

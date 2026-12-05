@@ -11,6 +11,9 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.3.0" />
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <!-- CI runs these tests from tests/SamplesTests.slnx with the GitHubActions logger.
+         Logger 3.x needs Microsoft.Testing.Platform 2, which conflicts with xunit.v3 3.2. -->
+    <PackageReference Include="GitHubActionsTestLogger" Version="2.4.1" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

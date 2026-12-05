@@ -67,6 +67,8 @@ jobs:
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         global-json-file: ./build/global.json
+        # The samples target net10.0, so the .NET 10 runtime is installed alongside the SDK from global.json.
+        dotnet-version: 10.0.x
     
     - name: Print .NET info
       working-directory: ./build
@@ -75,6 +77,10 @@ jobs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: ${{ env.NODE_VERSION }}
+
+    # The aspire-with-python sample's FastAPI app is run with uv by the integration tests.
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      if: runner.os == 'Linux'
 
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
