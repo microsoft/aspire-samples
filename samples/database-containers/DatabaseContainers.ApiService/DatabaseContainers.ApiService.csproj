@@ -12,6 +12,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The Cosmos DB SDK only emits its operation spans (such as "create_item reviews") when the Azure SDK's activity sources are enabled -->
+    <RuntimeHostConfigurationOption Include="Azure.Experimental.EnableActivitySource" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Microsoft.Azure.Cosmos" Version="17.0.0" />
     <PackageReference Include="Aspire.Microsoft.Data.SqlClient" Version="17.0.0" />
     <PackageReference Include="Aspire.Npgsql" Version="17.0.0" />
     <PackageReference Include="Aspire.MySqlConnector" Version="17.0.0" />
