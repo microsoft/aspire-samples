@@ -101,7 +101,8 @@ export class BookVisitPanel {
 
   /**
    * Clears the last request's problem once the visit it was about changes: a suggested slot was found for that pet,
-   * reason, vet, and time, so it mustn't be booked for a different one.
+   * reason, vet, and time, so it mustn't be booked for a different one. The fields are disabled while saving, so a
+   * response always answers the request still on screen.
    */
   protected requestChanged(): void {
     this.problem.set(null);
@@ -137,7 +138,8 @@ export class BookVisitPanel {
           this.booked.emit(visit);
           this.booking = { ...this.empty(), ownerId, petId, date };
           this.reason.set(null);
-          form.resetForm(this.booking);
+          // Reset from a copy: resetting the owner runs ownerChanged(), which clears booking.petId.
+          form.resetForm({ ...this.booking });
         },
         error: (error: unknown) => {
           this.saving.set(false);

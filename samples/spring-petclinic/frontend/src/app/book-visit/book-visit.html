@@ -12,6 +12,7 @@
           name="ownerId"
           [(ngModel)]="booking.ownerId"
           (ngModelChange)="ownerChanged($event)"
+          [disabled]="saving()"
           required
         >
           @for (owner of owners(); track owner.id) {
@@ -26,7 +27,7 @@
           name="petId"
           [(ngModel)]="booking.petId"
           (ngModelChange)="requestChanged()"
-          [disabled]="!pets().length"
+          [disabled]="saving() || !pets().length"
           required
         >
           @for (pet of pets(); track pet.id) {
@@ -42,6 +43,7 @@
         name="reason"
         [(ngModel)]="booking.reason"
         (ngModelChange)="reasonChanged($event)"
+        [disabled]="saving()"
         required
       >
         @for (reason of reasons(); track reason.reason) {
@@ -63,6 +65,7 @@
           [(ngModel)]="booking.date"
           (ngModelChange)="requestChanged()"
           [min]="today"
+          [disabled]="saving()"
           required
         />
       </mat-form-field>
@@ -73,6 +76,7 @@
           name="time"
           [(ngModel)]="booking.time"
           (ngModelChange)="requestChanged()"
+          [disabled]="saving()"
           required
         >
           @for (slot of slots; track slot) {
@@ -84,7 +88,12 @@
 
     <mat-form-field appearance="outline" subscriptSizing="dynamic">
       <mat-label>Vet</mat-label>
-      <mat-select name="vetId" [(ngModel)]="booking.vetId" (ngModelChange)="requestChanged()">
+      <mat-select
+        name="vetId"
+        [(ngModel)]="booking.vetId"
+        (ngModelChange)="requestChanged()"
+        [disabled]="saving()"
+      >
         <mat-option [value]="null">First free vet</mat-option>
         @for (vet of vets(); track vet.id) {
           <mat-option [value]="vet.id"
@@ -102,6 +111,7 @@
         [(ngModel)]="booking.notes"
         rows="2"
         maxlength="280"
+        [disabled]="saving()"
       ></textarea>
     </mat-form-field>
 
