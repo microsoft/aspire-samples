@@ -17,6 +17,9 @@ fi
 
 for apphost in "${apphosts[@]}"; do
     sample_dir="$(dirname "$apphost")"
+    # "./..." stops at nested modules, such as an API next to the AppHost, so each one is built and
+    # vetted from its own directory.
+    mapfile -t nested_modules < <(git -C "$sample_dir" ls-files ':(glob)*/**/go.mod' | sort)
     echo "::group::Validate Go AppHost $sample_dir"
     # errexit is ignored inside an if condition, so the commands are chained with && to stop at
     # the first failure. "go build" writes the AppHost binary into the sample directory unless
@@ -25,7 +28,10 @@ for apphost in "${apphosts[@]}"; do
         cd "$sample_dir" &&
         "$aspire_cli" restore --apphost . --non-interactive --nologo &&
         go build -o /dev/null ./... &&
-        go vet ./...
+        go vet ./... &&
+        for module in "${nested_modules[@]}"; do
+            (cd "$(dirname "$module")" && go build -o /dev/null ./... && go vet ./...) || exit
+        done
     ); then
         echo "::endgroup::"
     else
