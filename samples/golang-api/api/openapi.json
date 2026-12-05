@@ -311,7 +311,7 @@
         "tags": ["Operations"],
         "operationId": "seedWorkOrders",
         "summary": "Seed the sample backlog",
-        "description": "Replaces every work order with a realistic 12-job backlog across restaurants, clinics, offices, and schools. This is what the dashboard's **Seed work orders** command calls.",
+        "description": "Replaces every work order with a realistic 12-job backlog across restaurants, clinics, offices, and schools. New work orders get new IDs, so links to removed ones return 404. This is what the dashboard's **Seed work orders** command calls.",
         "responses": {
           "200": {
             "description": "The number of work orders in the new backlog.",
@@ -330,7 +330,7 @@
         "tags": ["Operations"],
         "operationId": "simulateTraffic",
         "summary": "Simulate dispatch traffic",
-        "description": "Acts like a dispatch console: it calls this API over HTTP to open, start, and complete jobs, browse queues, and send a few requests that fail validation, hit a missing work order, or try to reopen a closed one. Each call is a client span in one trace. This is what the dashboard's **Simulate traffic** command calls.",
+        "description": "Acts like a dispatch console: it calls this API over HTTP to open, start, and complete jobs, browse queues, and send a few requests that fail validation, hit a missing work order, or try to reopen a closed one. Each call is a client span in one trace. A run that takes longer than 10 seconds, or is still going when the API shuts down, stops early and returns `500`. This is what the dashboard's **Simulate traffic** command calls.",
         "parameters": [
           {
             "name": "steps",

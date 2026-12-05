@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 const (
 	maxJSONRequestBodyBytes = 1 << 20
 	maxSimulationSteps      = 50
+	// simulationTimeout ends a run before the server's write timeout, so its result can still be written.
+	simulationTimeout = 10 * time.Second
 )
 
 // ProblemDetails is an RFC 9457 (formerly RFC 7807) error response. Errors lists invalid fields for
@@ -95,23 +98,29 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// decodeJSONBody reads a single JSON object, rejecting unknown fields, trailing data, and bodies over 1 MiB.
-// Problems with the body as a whole are reported under the "body" key of the validation errors.
-func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+// decodeJSONBody reads a single JSON object, rejecting other JSON values (including null), unknown fields,
+// trailing data, and bodies over 1 MiB. Problems with the body as a whole are reported under the "body" key
+// of the validation errors.
+func decodeJSONBody[T any](w http.ResponseWriter, r *http.Request) (*T, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONRequestBodyBytes)
 	defer r.Body.Close()
 
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	err := decoder.Decode(dst)
+	// Decoding into a pointer leaves it nil for a top-level null, which would otherwise decode into a
+	// struct as an empty object.
+	var body *T
+	err := decoder.Decode(&body)
 	if err == nil {
 		// Read to the end of the body: EOF means the object was the only value, and the size limit
 		// still applies to anything after it.
 		err = decoder.Decode(&json.RawMessage{})
-		if errors.Is(err, io.EOF) {
-			return true
-		}
-		if err == nil {
+		switch {
+		case errors.Is(err, io.EOF) && body != nil:
+			return body, true
+		case errors.Is(err, io.EOF):
+			err = errors.New("the body is null, not a JSON object")
+		case err == nil:
 			err = errors.New("the body contains more than one JSON value")
 		}
 	}
@@ -138,7 +147,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		// An empty or truncated body, a value that isn't an object, or a second value after the object.
 		writeValidationProblem(w, r, map[string][]string{"body": {"The request body must be exactly one complete JSON object."}})
 	}
-	return false
+	return nil, false
 }
 
 func parseID(w http.ResponseWriter, r *http.Request) (int, bool) {
@@ -179,11 +188,11 @@ func (h *handlers) getWorkOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) createWorkOrder(w http.ResponseWriter, r *http.Request) {
-	var req CreateWorkOrderRequest
-	if !decodeJSONBody(w, r, &req) {
+	req, ok := decodeJSONBody[CreateWorkOrderRequest](w, r)
+	if !ok {
 		return
 	}
-	o, err := h.svc.Create(r.Context(), req)
+	o, err := h.svc.Create(r.Context(), *req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -197,11 +206,11 @@ func (h *handlers) updateWorkOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req UpdateWorkOrderRequest
-	if !decodeJSONBody(w, r, &req) {
+	req, ok := decodeJSONBody[UpdateWorkOrderRequest](w, r)
+	if !ok {
 		return
 	}
-	o, err := h.svc.Update(r.Context(), id, req)
+	o, err := h.svc.Update(r.Context(), id, *req)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -235,7 +244,11 @@ func (h *handlers) simulate(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = n
 	}
-	result, err := h.simulator.Run(r.Context(), steps)
+	// The request context also ends when the client disconnects or the server shuts down, which stops
+	// the run between steps and cancels its in-flight call.
+	ctx, cancel := context.WithTimeout(r.Context(), simulationTimeout)
+	defer cancel()
+	result, err := h.simulator.Run(ctx, steps)
 	if err != nil {
 		h.svc.log.ErrorContext(r.Context(), "Traffic simulation failed", "error", err.Error())
 		writeInternalError(w, r)

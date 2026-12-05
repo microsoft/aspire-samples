@@ -252,8 +252,11 @@ func run() int {
 		Handler:           handler,
 		ReadTimeout:       5 * time.Second,
 		ReadHeaderTimeout: 2 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      simulationTimeout + 5*time.Second,
 		IdleTimeout:       60 * time.Second,
+		// Request contexts end when shutdown starts, so a running simulation stops instead of
+		// changing work orders while the server drains.
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	serverErrs := make(chan error, 1)

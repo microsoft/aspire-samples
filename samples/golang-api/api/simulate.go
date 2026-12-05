@@ -145,6 +145,7 @@ func (s *Simulator) Run(ctx context.Context, steps int) (SimulationResult, error
 			// Dispatcher think time spreads requests out in the trace waterfall.
 			select {
 			case <-ctx.Done():
+				span.RecordError(ctx.Err())
 				return run.result, ctx.Err()
 			case <-time.After(time.Duration(10+rand.IntN(30)) * time.Millisecond):
 			}

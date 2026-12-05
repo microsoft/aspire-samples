@@ -321,7 +321,8 @@ func (s *Store) Delete(id int, now time.Time) (WorkOrder, error) {
 	return view(o, now), nil
 }
 
-// Reset replaces the store's contents and returns the work orders that were removed.
+// Reset replaces the store's contents and returns the work orders that were removed. IDs keep counting
+// up, so a stale link to a removed work order never resolves to a different one.
 func (s *Store) Reset(orders []WorkOrder, now time.Time) (removed, added []WorkOrder) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,7 +331,6 @@ func (s *Store) Reset(orders []WorkOrder, now time.Time) (removed, added []WorkO
 		removed = append(removed, view(o, now))
 	}
 	s.orders = map[int]*WorkOrder{}
-	s.nextID = 1
 	for _, o := range orders {
 		o.ID = s.nextID
 		s.nextID++
