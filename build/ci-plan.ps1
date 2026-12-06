@@ -112,7 +112,15 @@ function Get-SampleInfo([string] $name) {
             $parent = Split-Path $file -Parent
             if (-not (Get-ChildItem -LiteralPath $parent -Filter '*.csproj' -File)) {
                 $assemblyName = Select-String -LiteralPath $file -Pattern '^#:property AssemblyName=(\S+)' | Select-Object -First 1
-                if ($assemblyName) { $appHosts.Add($assemblyName.Matches[0].Groups[1].Value) }
+                if ($assemblyName) {
+                    $appHosts.Add($assemblyName.Matches[0].Groups[1].Value)
+                }
+                elseif ($BaseRef) {
+                    # A pull request that drops the directive must not silently drop the AppHost's tests. Keep
+                    # expecting the base name, so CI fails when that assembly isn't built.
+                    $baseName = git show "${BaseRef}:$file" 2>$null | Select-String -Pattern '^#:property AssemblyName=(\S+)' | Select-Object -First 1
+                    if ($baseName) { $appHosts.Add($baseName.Matches[0].Groups[1].Value) }
+                }
             }
         }
     }
@@ -123,10 +131,12 @@ function Get-SampleInfo([string] $name) {
     $hasDotnet = [bool]($files -match '\.(cs|csproj|slnx)$')
     $hasJs = [bool]($files -match '(^|/)(package-lock\.json|apphost\.mts)$')
     $hasTsAppHost = [bool]($files -match '(^|/)apphost\.mts$')
-    # A go.mod that requires the generated Aspire module also marks a Go AppHost, so renaming or deleting
-    # apphost.go still runs validate-go.sh, which fails when it finds no AppHost.
+    # A Go AppHost is also marked by a go.mod that requires the generated Aspire module, or by an Aspire config
+    # that declares a Go AppHost. Then removing apphost.go still runs validate-go.sh, which fails when it finds
+    # no AppHost.
     $hasGo = [bool]($files -match '(^|/)apphost\.go$') -or
-        [bool](git grep -l -e 'apphost/modules/aspire' -- ":(glob)$dir/**/go.mod")
+        [bool](git grep -l -e 'apphost/modules/aspire' -- ":(glob)$dir/**/go.mod") -or
+        [bool](git grep -l -E -e '"language"\s*:\s*"go"' -- ":(glob)$dir/**/aspire.config.json")
     $hasJava = [bool]($files -match '(^|/)mvnw$')
     $hasFunctions = [bool](git grep -l -e 'AddAzureFunctionsProject' -- $dir)
 

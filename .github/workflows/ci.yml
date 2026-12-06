@@ -190,6 +190,21 @@ jobs:
         -- 
         RunConfiguration.CollectSourceInformation=true
 
+    # The test filter matches nothing when an expected AppHost assembly is missing, which would otherwise pass.
+    - name: Verify AppHost assemblies were built
+      if: matrix.integration
+      env:
+        APP_HOSTS: ${{ matrix.app_hosts }}
+      run: |
+        status=0
+        for app_host in $APP_HOSTS; do
+          if [ -z "$(find ./tests/SamplesIntegrationTests/bin -name "$app_host.dll" -print -quit)" ]; then
+            echo "::error::Expected AppHost assembly '$app_host.dll' was not built for samples/$SAMPLE"
+            status=1
+          fi
+        done
+        exit $status
+
     - name: Unit tests
       if: matrix.test_projects != ''
       working-directory: ./tests
