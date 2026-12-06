@@ -15,7 +15,7 @@ This sample is a .NET console app that downloads data from [NuGet](https://nuget
 
 ## Sample prerequisites
 
-This sample is written in C# and targets .NET 10.0. It requires the [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later.
+This sample is written in C# and targets .NET 11.0. It requires the [.NET 11.0 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) or later.
 
 This sample runs the Aspire dashboard from a Docker container. It requires Docker to be installed.
 

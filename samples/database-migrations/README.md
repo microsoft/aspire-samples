@@ -28,7 +28,7 @@ The schema is built up by three migrations, so the migration trace has more than
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample is written in C# and targets .NET 10. It requires the [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later.
+- This sample is written in C# and targets .NET 11. It requires the [.NET 11.0 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) or later.
 - The `dotnet ef` .NET tool is required. It can be installed by running the following in a terminal:
 
     ```shell

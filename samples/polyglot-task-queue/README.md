@@ -55,7 +55,7 @@ Each worker reports `processing` on the `task_status` queue and its outcome on t
 
 ## Running
 
-The TypeScript AppHost remains `apphost.mts`. The C# worker is a file-based app (`worker-csharp/Program.cs`) targeting .NET 10; install the .NET 11 SDK for its `#:include` directives and the .NET 10 runtime. Package dependencies are declared with `#:package`, and `#:include` compiles the existing helper files, including source-generated logging, without a `.csproj`.
+The TypeScript AppHost remains `apphost.mts`. The C# worker is a file-based app (`worker-csharp/Program.cs`) targeting .NET 11; install the .NET 11 SDK for its `#:include` directives. Package dependencies are declared with `#:package`, and `#:include` compiles the existing helper files, including source-generated logging, without a `.csproj`.
 
 ```bash
 aspire run

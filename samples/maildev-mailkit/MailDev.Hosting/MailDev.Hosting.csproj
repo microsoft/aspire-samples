@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- net10.0 is kept so the TypeScript AppHost (apphost.mts) can load this integration: the Aspire CLI restores it for net10.0. -->
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableAspireIntegrationAnalyzers>true</EnableAspireIntegrationAnalyzers>

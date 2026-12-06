@@ -25,7 +25,7 @@ Dependabot doesn't update the `#:package` versions in `apphost.cs` and `AspireSh
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`), plus the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, to run the apps
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`)
 
 ## Running the app
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk.Web
-#:package Microsoft.AspNetCore.OpenApi@10.0.15
-#:package Microsoft.OpenApi@2.13.1
+#:package Microsoft.AspNetCore.OpenApi@11.0.0
+#:package Microsoft.OpenApi@3.11.1
 #:package Scalar.AspNetCore@3.2.1
 #:project ../AspireJavaScript.ServiceDefaults/AspireJavaScript.ServiceDefaults.csproj
 #:include Shipments/*.cs
 #:property AssemblyName=AspireJavaScript.MinimalApi
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property InvariantGlobalization=true
 #:property PublishAot=false
 

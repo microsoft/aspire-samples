@@ -6,7 +6,7 @@
 #:package Aspire.Hosting.Azure.AppContainers@17.0.0
 #:package Aspire.Hosting.Dotnet@17.0.0
 #:property PublishAot=false
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property AssemblyName=Lumina.AppHost
 
 #pragma warning disable ASPIREAZURE002

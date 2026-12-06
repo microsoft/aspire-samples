@@ -6,7 +6,7 @@
 #:include OpenTelemetryCollector/OpenTelemetryCollectorResourceBuilderExtensions.cs
 #:property AssemblyName=MetricsApp.AppHost
 #:property UserSecretsId=ade3d09d-c834-4ce7-a99e-d02dc2278ca5
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using MetricsApp.AppHost.OpenTelemetryCollector;

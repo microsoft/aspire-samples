@@ -7,7 +7,7 @@
 #:package Microsoft.Extensions.Hosting@11.0.0
 #:property AssemblyName=VolumeMount.AppHost
 #:property UserSecretsId=969c2ebd-aca5-4e75-aac2-cffc93ee7e80
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using Aspire.Hosting;

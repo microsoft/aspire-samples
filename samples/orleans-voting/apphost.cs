@@ -6,7 +6,7 @@
 #:package Microsoft.Extensions.Hosting@11.0.0
 #:property AssemblyName=OrleansVoting.AppHost
 #:property UserSecretsId=c1604922-0d90-44b2-aa56-14f98b0699f1
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 var builder = DistributedApplication.CreateBuilder(args);

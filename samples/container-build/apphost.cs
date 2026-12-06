@@ -1,6 +1,6 @@
 #:package Aspire.Hosting.AppHost@17.0.0
 #:property PublishAot=false
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property AssemblyName=ContainerBuild.AppHost
 
 var builder = DistributedApplication.CreateBuilder(args);

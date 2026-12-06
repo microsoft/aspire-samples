@@ -304,7 +304,8 @@ public static class ServiceRequestEndpoints
         builder.AddOpenApiOperationTransformer((operation, _, _) =>
         {
             if (operation.Responses?.TryGetValue(statusCode.ToString(), out var response) == true
-                && response.Content?.TryGetValue("application/problem+json", out var content) == true)
+                && response.Content?.TryGetValue("application/problem+json", out var mediaType) == true
+                && mediaType is Microsoft.OpenApi.OpenApiMediaType content)
             {
                 var example = new JsonObject
                 {

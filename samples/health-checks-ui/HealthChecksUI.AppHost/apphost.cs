@@ -1,6 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property AssemblyName=HealthChecksUI.AppHost
 #:property UserSecretsId=4c1c2d4e-51aa-45a6-9939-c9f0d1c4baca
 #:package Aspire.Hosting.AppHost@17.0.0

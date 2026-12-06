@@ -23,7 +23,7 @@ The app is a Blazor WebAssembly client hosted by an ASP.NET Core API. **Live ord
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample is written in C# and targets .NET 10. It requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`) to build, and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, to run.
+- This sample is written in C# and targets .NET 11. It requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`).
 
 ## Running the sample
 

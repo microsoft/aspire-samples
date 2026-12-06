@@ -75,7 +75,8 @@ internal static class NotesOpenApi
                 {
                     documented.Description = description;
                 }
-                if (response.Content?.TryGetValue("application/problem+json", out var media) == true &&
+                if (response.Content?.TryGetValue("application/problem+json", out var mediaType) == true &&
+                    mediaType is OpenApiMediaType media &&
                     ProblemExample(status, invalidField: operation.RequestBody is null ? "id" : "text") is { } example)
                 {
                     media.Example = example;

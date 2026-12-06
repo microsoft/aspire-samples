@@ -5,7 +5,7 @@
 #:project ../VolumeMount.ServiceDefaults/VolumeMount.ServiceDefaults.csproj
 #:include InspectionDbInitializer.cs
 #:property AssemblyName=VolumeMount.MigrationService
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using VolumeMount.Data;

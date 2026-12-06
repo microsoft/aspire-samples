@@ -30,13 +30,13 @@ The sample consists of these projects:
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
 - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), for the `#:include` directives
-- The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime, because the apps target .NET 10
+- The [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), or the .NET 11 runtime plus the ASP.NET Core 11 runtime, because the apps target .NET 11
 
 ## Running the app
 
 If using the Aspire CLI, run `aspire run` from this directory.
 
-Use the .NET 11 SDK (pinned by `samples/global.json`) for the `#:include` directives. Both apps still target .NET 10.
+Use the .NET 11 SDK (pinned by `samples/global.json`) for the `#:include` directives. Both apps target .NET 11.
 
 The AppHost and payments API (`HealthChecksUI.ApiService/api.cs`) are file-based apps with explicit `#:include` directives for their supporting C# files. The solution file `HealthChecksUI.slnx` retains the Blazor web project and shared ServiceDefaults library; these stay project-based for Razor compilation and shared project references.
 

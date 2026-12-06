@@ -1,14 +1,14 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk.Web
-#:package Microsoft.EntityFrameworkCore@10.0.15
-#:package Microsoft.EntityFrameworkCore.Design@10.0.15
-#:package Npgsql.EntityFrameworkCore.PostgreSQL@10.0.3
+#:package Microsoft.EntityFrameworkCore@11.0.0
+#:package Microsoft.EntityFrameworkCore.Design@11.0.0
+#:package Npgsql.EntityFrameworkCore.PostgreSQL@11.0.0
 #:package Aspire.Npgsql.EntityFrameworkCore.PostgreSQL@17.0.0-preview.1.26567.5
 #:package Scalar.AspNetCore@2.14.11
-#:package Microsoft.AspNetCore.OpenApi@10.0.10
-#:package Microsoft.OpenApi@2.11.0
-#:package Microsoft.Extensions.Http.Resilience@10.6.0
-#:package Microsoft.Extensions.ServiceDiscovery@10.6.0
+#:package Microsoft.AspNetCore.OpenApi@11.0.0
+#:package Microsoft.OpenApi@3.11.1
+#:package Microsoft.Extensions.Http.Resilience@11.0.1
+#:package Microsoft.Extensions.ServiceDiscovery@11.0.1
 #:package OpenTelemetry.Exporter.OpenTelemetryProtocol@1.18.0
 #:package OpenTelemetry.Extensions.Hosting@1.18.0
 #:package OpenTelemetry.Instrumentation.AspNetCore@1.18.0
@@ -21,7 +21,7 @@
 #:include Models/*.cs
 #:include Services/*.cs
 #:property AssemblyName=Api
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using System.Text.Json.Nodes;
