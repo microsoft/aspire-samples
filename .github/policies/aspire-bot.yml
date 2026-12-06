@@ -1,0 +1,33 @@
+id: aspire.bot
+name: GitOps.PullRequestIssueManagement
+description: Approve pull requests that the Aspire Bot control plane validated for merge
+owner:
+resource: repository
+disabled: false
+where:
+configuration:
+  resourceManagementConfiguration:
+    eventResponderTasks:
+
+      - description: >-
+          Approve a pull request to main when the Aspire Bot App adds 'aspire-bot:merge-ready'.
+          The control plane (.github/workflows/aspire-bot-control.yml) adds the label only after a
+          PR passes its risk tier, review, CI Gate, and kill-switch checks, then merges it only at
+          the commit this approval covers. It dismisses this approval and removes the label when the
+          PR changes or stops being eligible. This rule approves only; it never enables auto-merge,
+          and a label added by anyone else is ignored. This approval satisfies the main ruleset, so
+          Aspire Bot doesn't need to bypass it.
+        if:
+          - payloadType: Pull_Request
+          - labelAdded:
+              label: aspire-bot:merge-ready
+          - targetsBranch:
+              branch: main
+          - or:
+            - isActivitySender:
+                user: aspire-repo-bot
+            - isActivitySender:
+                user: aspire-repo-bot[bot]
+        then:
+          - approvePullRequest:
+              comment: "Approved for the Aspire Bot control plane, which merges this pull request only at the commit it validated."
