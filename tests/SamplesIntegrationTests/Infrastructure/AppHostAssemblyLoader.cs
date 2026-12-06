@@ -34,10 +34,10 @@ internal static class AppHostAssemblyLoader
         if (Directory.Exists(runtimesDirectory))
         {
             var resolver = new AssemblyDependencyResolver(fullPath);
-            var loaded = AssemblyLoadContext.Default.Assemblies.Select(a => a.GetName().Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             lock (s_lock)
             {
+                var loaded = AssemblyLoadContext.Default.Assemblies.Select(a => a.GetName().Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var name in Directory.EnumerateFiles(runtimesDirectory, "*.dll", SearchOption.AllDirectories)
                     .Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
