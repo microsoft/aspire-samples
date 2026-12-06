@@ -187,3 +187,6 @@ if ($env:GITHUB_STEP_SUMMARY) {
         "- Windows ($($windows.Count)): $(($windows | ForEach-Object { '`' + $_.sample + '`' }) -join ', ')"
     ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 }
+
+# 'git grep' exits 1 when a sample has no match; don't let that become the script's exit code.
+exit 0
