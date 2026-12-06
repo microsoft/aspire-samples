@@ -32,12 +32,12 @@ public class TestCoverageTests
 
         Assert.True(unmapped.Count == 0,
             $"These tests wouldn't run in any per-sample CI job. Add [Trait(\"AppHost\", \"<AssemblyName>\")] " +
-            $"or [Trait(\"Category\", \"Unit\")], or feed the theory from an AppHost member data source: {string.Join(", ", unmapped)}");
+            $"or [Trait(\"Category\", \"Unit\")] (no other Category value is run), or feed the theory from an AppHost member data source: {string.Join(", ", unmapped)}");
     }
 
     private static bool IsMapped(MethodInfo method) =>
         method.GetCustomAttributesData().Any(data =>
             data.AttributeType == typeof(TraitAttribute) &&
-            data.ConstructorArguments[0].Value is "AppHost" or "Category") ||
+            (data.ConstructorArguments[0].Value, data.ConstructorArguments[1].Value) is ("AppHost", string { Length: > 0 }) or ("Category", "Unit")) ||
         method.GetCustomAttributes<MemberDataAttribute>().Any(data => s_appHostMemberData.Contains(data.MemberName));
 }
