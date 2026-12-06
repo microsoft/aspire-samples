@@ -1,5 +1,5 @@
 {
   "appHost": {
-    "path": "VolumeMount.AppHost/VolumeMount.AppHost.csproj"
+    "path": "VolumeMount.AppHost/apphost.cs"
   }
 }
