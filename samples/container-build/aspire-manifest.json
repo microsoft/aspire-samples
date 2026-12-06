@@ -1,0 +1,40 @@
+{
+  "resources": {
+    "goversion": {
+      "type": "parameter.v0",
+      "value": "{goversion.inputs.value}",
+      "inputs": {
+        "value": {
+          "type": "string",
+          "default": {
+            "value": "1.27.4"
+          }
+        }
+      }
+    },
+    "ginapp": {
+      "type": "container.v1",
+      "build": {
+        "context": "ginapp",
+        "dockerfile": "ginapp/Dockerfile",
+        "args": {
+          "GO_VERSION": "{goversion.value}"
+        }
+      },
+      "env": {
+        "PORT": "{ginapp.bindings.http.targetPort}",
+        "GIN_MODE": "release",
+        "TRUSTED_PROXIES": "all"
+      },
+      "bindings": {
+        "http": {
+          "scheme": "http",
+          "protocol": "tcp",
+          "transport": "http",
+          "targetPort": 5555,
+          "external": true
+        }
+      }
+    }
+  }
+}
