@@ -26,8 +26,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.2",
-    "@babel/preset-env": "^8.0.7",
+    "@babel/core": "^8.1.4",
+    "@babel/preset-env": "^8.1.4",
     "@babel/preset-react": "^8.0.1",
     "babel-loader": "^10.1.1",
     "css-loader": "^7.1.5",
