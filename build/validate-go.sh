@@ -7,11 +7,18 @@ aspire_cli="${ASPIRE_CLI:-aspire}"
 
 cd "$repo_root"
 
-mapfile -t apphosts < <(git ls-files ':(glob)samples/**/apphost.go' | sort)
+# Optional arguments limit validation to those directories (for example "samples/golang-api").
+roots=("${@:-samples}")
+apphost_specs=()
+for root in "${roots[@]}"; do
+    apphost_specs+=(":(glob)${root%/}/**/apphost.go")
+done
+
+mapfile -t apphosts < <(git ls-files "${apphost_specs[@]}" | sort)
 
 # Moving or renaming the AppHost must not turn this validation into a silent pass.
 if (( ${#apphosts[@]} == 0 )); then
-    echo "::error::No Go AppHosts found under samples/"
+    echo "::error::No Go AppHosts found under ${roots[*]}"
     exit 1
 fi
 

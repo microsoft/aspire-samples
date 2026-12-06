@@ -2,7 +2,10 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <SamplesDir>$(MSBuildThisFileDirectory)../samples/</SamplesDir>
+    <SamplesRoot>$(MSBuildThisFileDirectory)../samples/</SamplesRoot>
+    <SamplesDir>$(SamplesRoot)</SamplesDir>
+    <!-- CI builds one sample per job with -p:SampleName=<directory under samples/>. -->
+    <SamplesDir Condition="'$(SampleName)' != ''">$(SamplesRoot)$(SampleName)/</SamplesDir>
     <NodeModules>$(SamplesDir)**/node_modules/**/*.*</NodeModules>
     <AspireCliCommand Condition="'$(AspireCliCommand)' == '' and '$(ASPIRE_CLI)' != ''">$(ASPIRE_CLI)</AspireCliCommand>
     <AspireCliCommand Condition="'$(AspireCliCommand)' == ''">aspire</AspireCliCommand>
@@ -14,9 +17,9 @@
     <CandidateSingleFileCSharpAppHostFiles Include="$(SamplesDir)**/apphost.cs" Exclude="$(NodeModules)" />
     <SingleFileTypeScriptAppHostFiles Include="$(SamplesDir)**/apphost.mts" Exclude="$(NodeModules)" />
     <!-- These services are referenced by path from file-based AppHosts, not by a solution. -->
-    <CandidateStandaloneProjects Include="$(SamplesDir)image-gallery/api/api.csproj;
-                                          $(SamplesDir)image-gallery/worker/worker.csproj;
-                                          $(SamplesDir)polyglot-task-queue/worker-csharp/worker-csharp.csproj" />
+    <CandidateStandaloneProjects Include="$(SamplesRoot)image-gallery/api/api.csproj;
+                                          $(SamplesRoot)image-gallery/worker/worker.csproj;
+                                          $(SamplesRoot)polyglot-task-queue/worker-csharp/worker-csharp.csproj" />
     <!-- File-based service apps are the .cs files that start with a shebang ("#!/usr/bin/env dotnet").
          Files they pull in with #:include have no shebang, so they're not built on their own. -->
     <CandidateFileBasedServiceApps Include="$(SamplesDir)**/*.cs" Exclude="$(NodeModules);$(SamplesDir)**/bin/**;$(SamplesDir)**/obj/**;$(SamplesDir)**/apphost.cs" />
@@ -34,7 +37,7 @@
       <SingleFileCSharpAppHostFiles Include="@(CandidateSingleFileCSharpAppHostFiles)"
                                     ParentDir="%(CandidateSingleFileCSharpAppHostFiles.RootDir)%(CandidateSingleFileCSharpAppHostFiles.Directory)"
                                     Condition="'@(CandidateSingleFileCSharpAppHostFiles)' != '' and $([System.IO.Directory]::GetFiles('%(CandidateSingleFileCSharpAppHostFiles.RootDir)%(CandidateSingleFileCSharpAppHostFiles.Directory)','*.csproj').Length) == 0" />
-      <StandaloneProjects Include="@(CandidateStandaloneProjects)" Condition="Exists('%(CandidateStandaloneProjects.FullPath)')" />
+      <StandaloneProjects Include="@(CandidateStandaloneProjects)" Condition="Exists('%(CandidateStandaloneProjects.FullPath)') and $([System.String]::Copy('%(CandidateStandaloneProjects.Identity)').StartsWith('$(SamplesDir)'))" />
       <FileBasedServiceApps Include="@(CandidateFileBasedServiceApps)"
                             Condition="'@(CandidateFileBasedServiceApps)' != '' and $([System.IO.File]::ReadAllText('%(CandidateFileBasedServiceApps.FullPath)').StartsWith('#!')) and $([System.IO.Directory]::GetFiles('%(CandidateFileBasedServiceApps.RootDir)%(CandidateFileBasedServiceApps.Directory)','*.csproj').Length) == 0" />
     </ItemGroup>

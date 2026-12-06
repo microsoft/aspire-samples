@@ -1,4 +1,4 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Net;
@@ -18,6 +18,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
     private static readonly TimeSpan StartStopTimeout = TimeSpan.FromSeconds(120);
 
     [Fact]
+    [Trait("AppHost", "VolumeMount.AppHost")]
     public async Task VolumeMountFileBasedAppHostBuildsResourceModel()
     {
         Assert.Contains("VolumeMount.AppHost.dll",
@@ -41,6 +42,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("AppHost", "OrleansVoting.AppHost")]
     public async Task FileBasedOrleansAppHostResolvesServiceProject()
     {
         var appHost = await DistributedApplicationTestFactory.CreateAsync("OrleansVoting.AppHost.dll", testOutput);

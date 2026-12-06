@@ -96,6 +96,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("AppHost", "AspireJavaScript.AppHost")]
     public async Task GenerationPreservesExistingArtifacts()
     {
         var assembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "AspireJavaScript.AppHost.dll"));
@@ -122,6 +123,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void ManifestPathsAreRebasedToTheAppHostDirectory()
     {
         var appHostDir = Path.Combine(Path.GetTempPath(), "sample", "Example.AppHost");
