@@ -121,8 +121,8 @@ An Aspire Bot or Dependabot pull request is merged only when all of these are tr
 10. The policy service approved the head commit after the control plane added
     `aspire-bot:merge-ready`.
 
-The merge job re-reads each pull request immediately before merging it, and skips it if anything
-above changed.
+The merge job re-reads each pull request, its newest reviewer verdict, and CI on the default branch
+immediately before merging it, and skips it if anything above changed.
 
 A verdict counts only when it's the newest Aspire Bot review on the head commit, its footer is the
 last two lines, and neither marker appears anywhere else in the review.

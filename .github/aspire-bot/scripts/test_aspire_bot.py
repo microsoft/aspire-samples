@@ -1,8 +1,12 @@
 """Tests for the Aspire Bot control plane. Run: python3 -m unittest discover -s .github/aspire-bot/scripts"""
 
+import argparse
 import json
+import os
 import unittest
+from unittest import mock
 
+import aspire_bot
 from aspire_bot import (
     NOT_A_BOT_PR, Classification, classify, count_fix_attempts, decide, escalate_failing_ci, glob_to_regex,
     latest_verdict, load_policy, merge_approvals, merge_blockers, merges_enabled, push_provenance, resolve_mode,
@@ -452,6 +456,45 @@ class FailingCiTests(unittest.TestCase):
         again = self.gh(comments=[comment[2]])
         escalate_failing_ci(again, POLICY, "main", self.RUN)
         self.assertNotIn("repos/o/r/issues/7/comments", [path for _, path, _ in again.writes])
+
+
+class MergeCommandTests(unittest.TestCase):
+    """The merge job rechecks signals that can change after reconcile without moving the head SHA."""
+    APPROVED = f"aspire-bot-verdict: approve\naspire-bot-reviewed-sha: {SHA}"
+    CHANGES = f"aspire-bot-verdict: request-changes\naspire-bot-reviewed-sha: {SHA}"
+
+    def run_merge(self, ci="success", verdicts=(APPROVED,), author=BOT):
+        reviews = [{"id": 1, "user": {"login": POLICY["mergeApprover"]}, "commit_id": SHA, "state": "APPROVED"}]
+        reviews += [review(body, when=f"2026-01-0{i + 1}T00:00:00Z") for i, body in enumerate(verdicts)]
+        gh = RoutedGitHub({
+            "actions/workflows/": {"workflow_runs": [{"conclusion": ci, "head_sha": OTHER_SHA, "html_url": "u"}]},
+            "/check-runs": {"check_runs": [{"started_at": "t", "status": "completed", "conclusion": "success"}]},
+            f"commits/{OTHER_SHA}/pulls": [],
+            "/commits?sha=": [],
+            "/issues?state=open": [],
+            "/pulls/1/reviews": reviews,
+            "/pulls/1": dict(pr(author=author), state="open"),
+        })
+        get = gh.get
+        gh.get = lambda path, paginate=False: {"default_branch": "main"} if path == "repos/o/r" else get(path, paginate)
+        env = {"GITHUB_REPOSITORY": "o/r", "ASPIRE_BOT_MODE": "active", "ASPIRE_BOT_MERGE": "enabled"}
+        args = argparse.Namespace(bot_login=BOT, candidates=json.dumps([{"number": 1, "sha": SHA}]), dry_run=False)
+        with mock.patch.dict(os.environ, env), mock.patch.object(aspire_bot, "GitHub", lambda repo, dry_run: gh), \
+                mock.patch.object(aspire_bot, "write_summary"):
+            aspire_bot.merge_command(args)
+        return [w for w in gh.writes if w[1].endswith("/merge")]
+
+    def test_merges_when_still_eligible(self):
+        self.assertEqual(len(self.run_merge()), 1)
+
+    def test_default_branch_ci_failing_after_reconcile_blocks_merge(self):
+        self.assertEqual(self.run_merge(ci="failure"), [])
+
+    def test_newer_verdict_after_reconcile_blocks_merge(self):
+        self.assertEqual(self.run_merge(verdicts=(self.APPROVED, self.CHANGES)), [])
+        self.assertEqual(self.run_merge(verdicts=()), [])
+        self.assertEqual(self.run_merge(author="dependabot[bot]", verdicts=(self.CHANGES,)), [])
+        self.assertEqual(len(self.run_merge(author="dependabot[bot]", verdicts=())), 1)
 
 
 if __name__ == "__main__":

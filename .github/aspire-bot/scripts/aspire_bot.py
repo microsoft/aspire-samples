@@ -562,6 +562,19 @@ def merge_blockers(pr: dict, sha: str, policy: dict, default_branch: str) -> lis
     return reasons
 
 
+def verdict_blockers(pr: dict, reviews: list[dict], sha: str, bot_login: str, policy: dict) -> list[str]:
+    """Reasons the newest reviewer verdict on ``sha`` no longer permits a merge, using the same rules as ``decide``."""
+    kind = author_kind(pr["user"]["login"], bot_login, policy)
+    verdict = latest_verdict(reviews, bot_login, sha, policy)
+    if kind == "human":
+        return ["human-authored pull requests are never merged by Aspire Bot"]
+    if kind == "bot" and verdict != policy["verdict"]["approve"]:
+        return [f"no reviewer approval on the head commit (verdict: {verdict or 'none'})"]
+    if verdict == policy["verdict"]["requestChanges"]:
+        return ["reviewer requested changes on the head commit"]
+    return []
+
+
 def disable_auto_merge(gh: GitHub, pr: dict) -> None:
     try:
         gh.graphql("mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }",
@@ -866,6 +879,9 @@ def merge_command(args: argparse.Namespace) -> int:
             if stop_items:
                 blockers.append(stop_reason(stop_items, policy))
         if not blockers:
+            # CI on the default branch can fail while candidates are queued; reconcile's reading is stale.
+            blockers += main_ci_status(gh, policy, bot_login, default_branch)[0]
+        if not blockers:
             now = datetime.now(timezone.utc)
             merged = automated_merges_since(gh, default_branch, now - timedelta(days=1), logins)
             if merged >= limit:
@@ -882,6 +898,7 @@ def merge_command(args: argparse.Namespace) -> int:
             reviews = gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100", paginate=True)
             if not merge_approvals(reviews, sha, policy, keep=True)[0]:
                 reasons.append("the policy service hasn't approved this commit")
+            reasons += verdict_blockers(fresh, reviews, sha, bot_login, policy)
         if not reasons:
             gate = required_check_state(gh, sha, policy["requiredCheck"])
             if gate != "success":
