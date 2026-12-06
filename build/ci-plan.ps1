@@ -119,12 +119,13 @@ function Get-SampleInfo([string] $name) {
 
     $hasDotnet = [bool]($files -match '\.(cs|csproj|slnx)$')
     $hasJs = [bool]($files -match '(^|/)(package-lock\.json|apphost\.mts)$')
+    $hasTsAppHost = [bool]($files -match '(^|/)apphost\.mts$')
     $hasGo = [bool]($files -match '(^|/)apphost\.go$')
     $hasJava = [bool]($files -match '(^|/)mvnw$')
     $hasFunctions = [bool](git grep -l -e 'AddAzureFunctionsProject' -- $dir)
 
-    # Build.proj builds .NET and TypeScript AppHost samples; Go and Java are validated separately.
-    $buildable = $hasDotnet -or [bool]($files -match '(^|/)apphost\.mts$')
+    # Build.proj builds .NET and TypeScript AppHost samples. Go and Java are platform-neutral, so they're only validated on Linux.
+    $buildable = $hasDotnet -or $hasTsAppHost
 
     # DisplayName matches AppHost theory rows; the AppHost trait marks facts that load one AppHost.
     $filter = if ($appHosts.Count) {
@@ -135,6 +136,7 @@ function Get-SampleInfo([string] $name) {
         sample        = $name
         build         = $buildable
         js            = $hasJs
+        ts_apphost    = $hasTsAppHost
         go            = $hasGo
         java          = $hasJava
         functions     = $hasFunctions
@@ -159,7 +161,7 @@ foreach ($a in $names) {
 }
 
 $linux = @($linuxScope | ForEach-Object { $infos[$_] })
-$windows = @($windowsScope | ForEach-Object { $infos[$_] } | Where-Object { $_.build -or $_.java })
+$windows = @($windowsScope | ForEach-Object { $infos[$_] } | Where-Object { $_.build })
 
 $linuxJson = ConvertTo-Json -InputObject $linux -Compress -Depth 3
 $windowsJson = ConvertTo-Json -InputObject $windows -Compress -Depth 3

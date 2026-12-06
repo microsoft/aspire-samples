@@ -203,9 +203,12 @@ public class AppHostTests(ITestOutputHelper testOutput)
 
     public static TheoryData<string> AppHostAssemblies()
     {
-        var appHostAssemblies = GetSamplesAppHostAssemblyPaths();
-        var theoryData = new TheoryData<string, bool>();
-        return [.. appHostAssemblies.Select(p => Path.GetRelativePath(AppContext.BaseDirectory, p))];
+        // TestEndpointsReturnOk starts, waits for and stops the AppHost the same way before calling its endpoints,
+        // so only AppHosts without endpoint tests need this test.
+        var appHostsWithEndpoints = TestEndpoints().Select((object[] row) => ((TestEndpoints)row[0]).AppHost).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. GetSamplesAppHostAssemblyPaths()
+            .Where(p => !appHostsWithEndpoints.Contains(Path.GetFileNameWithoutExtension(p)))
+            .Select(p => Path.GetRelativePath(AppContext.BaseDirectory, p))];
     }
 
     public static TheoryData<TestEndpoints> TestEndpoints() =>

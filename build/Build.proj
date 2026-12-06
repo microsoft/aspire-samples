@@ -1,11 +1,13 @@
 <Project Sdk="Microsoft.Build.NoTargets/3.7.134">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <SamplesRoot>$(MSBuildThisFileDirectory)../samples/</SamplesRoot>
     <SamplesDir>$(SamplesRoot)</SamplesDir>
     <!-- CI builds one sample per job with -p:SampleName=<directory under samples/>. -->
     <SamplesDir Condition="'$(SampleName)' != ''">$(SamplesRoot)$(SampleName)/</SamplesDir>
+    <_BuildSamplesInParallel>true</_BuildSamplesInParallel>
+    <_BuildSamplesInParallel Condition="'$(SampleName)' != ''">false</_BuildSamplesInParallel>
     <NodeModules>$(SamplesDir)**/node_modules/**/*.*</NodeModules>
     <AspireCliCommand Condition="'$(AspireCliCommand)' == '' and '$(ASPIRE_CLI)' != ''">$(ASPIRE_CLI)</AspireCliCommand>
     <AspireCliCommand Condition="'$(AspireCliCommand)' == ''">aspire</AspireCliCommand>
@@ -64,7 +66,9 @@
     <!-- Execute the appropriate sample-building target for each sample -->
     <!-- Restore must be sequential to avoid package cache conflicts: https://github.com/NuGet/Home/issues/10935 (should be fixed in 10.0.200) -->
     <MSBuild Projects="@(BuildsPerSample)" Targets="RestoreSample" BuildInParallel="False" /> 
-    <MSBuild Projects="@(BuildsPerSample)" Targets="BuildSample" BuildInParallel="True" Properties="PropertyToForceNewEval=true" />
+    <!-- Within one sample, the solution and its file-based apps share projects such as ServiceDefaults, so separate
+         'dotnet build' processes would race on the same outputs. Each build is still parallel internally. -->
+    <MSBuild Projects="@(BuildsPerSample)" Targets="BuildSample" BuildInParallel="$(_BuildSamplesInParallel)" Properties="PropertyToForceNewEval=true" />
     <Message Text="@(BuildsPerSample->Count()) samples successfully built" Importance="High" />
   </Target>
 

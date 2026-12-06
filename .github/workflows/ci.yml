@@ -84,9 +84,16 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install Docker (latest version)
+    # Start pulling the sample's container images (listed in its committed publish manifests) while it builds,
+    # so the integration tests don't wait on them.
+    - name: Pre-pull container images
       if: matrix.integration
-      uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+      run: |
+        git ls-files ":(glob)samples/$SAMPLE/**/aspire-manifest.json" \
+          | xargs -r jq -r '.. | objects | .image? // empty | select(type == "string" and (contains("{") | not))' \
+          | sort -u > "$RUNNER_TEMP/images.txt"
+        cat "$RUNNER_TEMP/images.txt"
+        nohup xargs -r -P 4 -n 1 docker pull -q < "$RUNNER_TEMP/images.txt" > "$RUNNER_TEMP/pre-pull.log" 2>&1 &
 
     - name: Install Azure Functions Core Tools
       if: matrix.integration && matrix.functions
@@ -100,9 +107,13 @@ jobs:
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         global-json-file: ./build/global.json
-        # The samples target net10.0, so the .NET 10 runtime is installed alongside the SDK from global.json.
-        dotnet-version: 10.0.x
 
+    # The Aspire 17 CLI builds TypeScript AppHost integrations for net10.0, so those samples also need .NET 10.
+    - name: Install .NET 10 (TypeScript AppHosts)
+      if: matrix.ts_apphost
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: matrix.js
       with:
@@ -242,18 +253,18 @@ jobs:
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         global-json-file: ./build/global.json
-        dotnet-version: 10.0.x
 
+    # The Aspire 17 CLI builds TypeScript AppHost integrations for net10.0, so those samples also need .NET 10.
+    - name: Install .NET 10 (TypeScript AppHosts)
+      if: matrix.ts_apphost
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: matrix.js
       with:
         node-version: ${{ env.NODE_VERSION }}
 
-    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-      if: matrix.java
-      with:
-        distribution: temurin
-        java-version: '21'
 
     - name: Install Aspire CLI
       if: matrix.js
@@ -270,15 +281,6 @@ jobs:
         "ASPIRE_CLI=$aspirePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
         & $aspirePath --version
-
-    - name: Test Java
-      if: matrix.java
-      shell: pwsh
-      run: |
-        foreach ($wrapper in git ls-files ":(glob)samples/$env:SAMPLE/**/mvnw.cmd") {
-          Push-Location (Split-Path $wrapper)
-          try { .\mvnw.cmd test; if ($LASTEXITCODE) { exit $LASTEXITCODE } } finally { Pop-Location }
-        }
 
     - name: Build
       if: matrix.build

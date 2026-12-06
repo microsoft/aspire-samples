@@ -1,7 +1,6 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SamplesIntegrationTests.Infrastructure;
@@ -18,7 +17,7 @@ internal static class DistributedApplicationTestFactory
     {
         var appHostProjectName = Path.GetFileNameWithoutExtension(appHostAssemblyPath) ?? throw new InvalidOperationException("AppHost assembly was not found.");
 
-        var appHostAssembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, appHostAssemblyPath));
+        var appHostAssembly = AppHostAssemblyLoader.Load(appHostAssemblyPath);
 
         // AppHost projects have a generated "*_AppHost" type. File-based AppHosts don't, so fall back to
         // the type that holds their top-level statements.
