@@ -34,7 +34,8 @@ $repoRoot = (git rev-parse --show-toplevel).Trim()
 Set-Location $repoRoot
 
 if ($BaseRef) {
-    $ChangedFiles = @(git diff --name-only $BaseRef HEAD)
+    # Without rename detection, a file moved between samples reports both its old and new path.
+    $ChangedFiles = @(git diff --name-only --no-renames $BaseRef HEAD)
     if ($LASTEXITCODE) { throw "git diff against '$BaseRef' failed." }
 }
 $isFullRun = -not $BaseRef -and -not $PSBoundParameters.ContainsKey('ChangedFiles')
@@ -46,8 +47,10 @@ function Get-Scope {
     $windows = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
 
     if ($Samples) {
-        foreach ($name in $Samples -split '[,\s]+' | Where-Object { $_ }) {
-            if ($name -notin $allSamples) { throw "Unknown sample '$name'." }
+        foreach ($requested in $Samples -split '[,\s]+' | Where-Object { $_ }) {
+            # Git pathspecs are case-sensitive on Linux, so use the directory's actual name.
+            $name = $allSamples | Where-Object { $_ -ieq $requested } | Select-Object -First 1
+            if (-not $name) { throw "Unknown sample '$requested'." }
             [void]$linux.Add($name); [void]$windows.Add($name)
         }
         return $linux, $windows, 'requested samples'
@@ -120,7 +123,10 @@ function Get-SampleInfo([string] $name) {
     $hasDotnet = [bool]($files -match '\.(cs|csproj|slnx)$')
     $hasJs = [bool]($files -match '(^|/)(package-lock\.json|apphost\.mts)$')
     $hasTsAppHost = [bool]($files -match '(^|/)apphost\.mts$')
-    $hasGo = [bool]($files -match '(^|/)apphost\.go$')
+    # A go.mod that requires the generated Aspire module also marks a Go AppHost, so renaming or deleting
+    # apphost.go still runs validate-go.sh, which fails when it finds no AppHost.
+    $hasGo = [bool]($files -match '(^|/)apphost\.go$') -or
+        [bool](git grep -l -e 'apphost/modules/aspire' -- ":(glob)$dir/**/go.mod")
     $hasJava = [bool]($files -match '(^|/)mvnw$')
     $hasFunctions = [bool](git grep -l -e 'AddAzureFunctionsProject' -- $dir)
 
