@@ -1,4 +1,4 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Net;
@@ -18,6 +18,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
     private static readonly TimeSpan StartStopTimeout = TimeSpan.FromSeconds(120);
 
     [Fact]
+    [Trait("AppHost", "VolumeMount.AppHost")]
     public async Task VolumeMountFileBasedAppHostBuildsResourceModel()
     {
         Assert.Contains("VolumeMount.AppHost.dll",
@@ -41,6 +42,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("AppHost", "OrleansVoting.AppHost")]
     public async Task FileBasedOrleansAppHostResolvesServiceProject()
     {
         var appHost = await DistributedApplicationTestFactory.CreateAsync("OrleansVoting.AppHost.dll", testOutput);
@@ -201,9 +203,12 @@ public class AppHostTests(ITestOutputHelper testOutput)
 
     public static TheoryData<string> AppHostAssemblies()
     {
-        var appHostAssemblies = GetSamplesAppHostAssemblyPaths();
-        var theoryData = new TheoryData<string, bool>();
-        return [.. appHostAssemblies.Select(p => Path.GetRelativePath(AppContext.BaseDirectory, p))];
+        // TestEndpointsReturnOk starts, waits for and stops the AppHost the same way before calling its endpoints,
+        // so only AppHosts without endpoint tests need this test.
+        var appHostsWithEndpoints = TestEndpoints().Select((object[] row) => ((TestEndpoints)row[0]).AppHost).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. GetSamplesAppHostAssemblyPaths()
+            .Where(p => !appHostsWithEndpoints.Contains(Path.GetFileNameWithoutExtension(p)))
+            .Select(p => Path.GetRelativePath(AppContext.BaseDirectory, p))];
     }
 
     public static TheoryData<TestEndpoints> TestEndpoints() =>

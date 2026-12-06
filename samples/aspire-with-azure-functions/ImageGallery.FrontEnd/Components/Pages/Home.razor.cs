@@ -66,7 +66,9 @@ public sealed partial class Home(ClaimPhotoCatalog catalog, ClaimPhotoIntake int
                 }
 
                 _uploadedCount++;
+#pragma warning disable BL0012 // Re-render after each photo so the upload progress updates mid-loop.
                 StateHasChanged();
+#pragma warning restore BL0012
             }
         }
         finally

@@ -23,7 +23,7 @@ The Blazor app stays project-based for Razor compilation and static web assets. 
 ## Pre-requisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (for `#:include` support), plus the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime (the apps target `net10.0`)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 
 ## Running the app
 

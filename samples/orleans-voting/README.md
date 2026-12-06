@@ -22,7 +22,7 @@ The sample also shows what Aspire gives you while you build: the box office API 
 ## Sample prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- This sample targets .NET 10 and uses the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), as selected by `samples/global.json`. To run it, also install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET 10 runtime plus the ASP.NET Core 10 runtime.
+- This sample targets .NET 11 and uses the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), as selected by `samples/global.json`.
 
 ## Running the sample
 

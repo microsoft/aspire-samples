@@ -1,9 +1,9 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk.Web
-#:package Microsoft.AspNetCore.Components.WebAssembly.Server@10.0.15
-#:package Microsoft.AspNetCore.Identity.EntityFrameworkCore@10.0.15
-#:package Microsoft.AspNetCore.OpenApi@10.0.15
-#:package Microsoft.EntityFrameworkCore.InMemory@10.0.15
+#:package Microsoft.AspNetCore.Components.WebAssembly.Server@11.0.0
+#:package Microsoft.AspNetCore.Identity.EntityFrameworkCore@11.0.0
+#:package Microsoft.AspNetCore.OpenApi@11.0.0
+#:package Microsoft.EntityFrameworkCore.InMemory@11.0.0
 #:package Scalar.AspNetCore@3.0.2
 #:project ../MetricsApp.Client/MetricsApp.Client.csproj
 #:project ../ServiceDefaults/ServiceDefaults.csproj
@@ -20,7 +20,7 @@
 #:include Checkout/PaymentGateway.cs
 #:include Simulation/CheckoutTrafficSimulator.cs
 #:property AssemblyName=MetricsApp
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using System.Text.Json.Serialization;
@@ -68,7 +68,6 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
     app.MapScalarApiReference(options => options.WithTitle(OpenApiConfiguration.Title));
-    app.UseWebAssemblyDebugging();
 }
 else
 {

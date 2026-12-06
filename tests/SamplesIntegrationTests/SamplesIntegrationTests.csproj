@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks>net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -39,10 +39,17 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <!-- CI runs each sample's tests in its own job with -p:SampleName=<directory under samples/>,
+         so only that sample's AppHosts are built. -->
+    <_SampleGlob>**</_SampleGlob>
+    <_SampleGlob Condition="'$(SampleName)' != ''">$(SampleName)/**</_SampleGlob>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- Reference all sample AppHost projects in the repo -->
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
-    <ProjectReference Include="../../samples/**/*.AppHost/*.AppHost.csproj" />
+    <ProjectReference Include="../../samples/$(_SampleGlob)/*.AppHost/*.AppHost.csproj" />
     <ThisProject Include="$(MSBuildThisFileFullPath)" />
   </ItemGroup>
 
@@ -50,7 +57,7 @@
     <!-- File-based AppHosts can't be project references. The ones that declare an AssemblyName
          (for example "#:property AssemblyName=AspireShop.AppHost") are built into the output
          directory below, so AppHostTests finds them the same way it finds referenced AppHost projects. -->
-    <CandidateFileBasedAppHost Include="../../samples/**/apphost.cs" Exclude="../../samples/**/node_modules/**" />
+    <CandidateFileBasedAppHost Include="../../samples/$(_SampleGlob)/apphost.cs" Exclude="../../samples/**/node_modules/**" />
   </ItemGroup>
 
   <!-- Build can be invoked on this project without an output directory (for example by tooling that

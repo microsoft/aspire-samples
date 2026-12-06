@@ -1,6 +1,6 @@
 {
 	"name": "Aspire Samples",
-	"image": "mcr.microsoft.com/devcontainers/dotnet:dev-10.0",
+	"image": "mcr.microsoft.com/devcontainers/dotnet:dev-11.0",
 	"features": {
 		"ghcr.io/devcontainers/features/azure-cli:1": {},
 		"ghcr.io/azure/azure-dev/azd:0": {},
@@ -13,7 +13,7 @@
 		"ghcr.io/devcontainers/features/python:1": {},
 		"ghcr.io/devcontainers/features/go:1": {},
 		"ghcr.io/devcontainers/features/dotnet:2": {
-			// Adds the SDK that global.json pins next to the image's .NET 10 SDK and runtimes, which the net10.0 samples run on.
+			// The Aspire CLI runs TypeScript AppHosts on .NET 10, so add its ASP.NET Core runtime next to the image's .NET 11 SDK.
 			"version": "11.0",
 			"aspNetCoreRuntimeVersions": "10.0"
 		}

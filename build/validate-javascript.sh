@@ -7,7 +7,15 @@ aspire_cli="${ASPIRE_CLI:-aspire}"
 
 cd "$repo_root"
 
-mapfile -t apphosts < <(git ls-files ':(glob)samples/**/apphost.mts' | sort)
+# Optional arguments limit validation to those directories (for example "samples/aspire-with-node").
+roots=("${@:-samples}")
+apphost_specs=() lockfile_specs=()
+for root in "${roots[@]}"; do
+    apphost_specs+=(":(glob)${root%/}/**/apphost.mts")
+    lockfile_specs+=(":(glob)${root%/}/**/package-lock.json")
+done
+
+mapfile -t apphosts < <(git ls-files "${apphost_specs[@]}" | sort)
 for apphost in "${apphosts[@]}"; do
     sample_dir="$(dirname "$apphost")"
     echo "::group::Restore Aspire SDK for $sample_dir"
@@ -25,7 +33,7 @@ for apphost in "${apphosts[@]}"; do
     fi
 done
 
-mapfile -t lockfiles < <(git ls-files ':(glob)samples/**/package-lock.json' | sort)
+mapfile -t lockfiles < <(git ls-files "${lockfile_specs[@]}" | sort)
 for lockfile in "${lockfiles[@]}"; do
     package_dir="$(dirname "$lockfile")"
     package_json="$package_dir/package.json"

@@ -1,7 +1,7 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk.Web
-#:package Microsoft.AspNetCore.OpenApi@10.0.0
-#:package Microsoft.OpenApi@2.7.5
+#:package Microsoft.AspNetCore.OpenApi@11.0.0
+#:package Microsoft.OpenApi@3.11.1
 #:package Scalar.AspNetCore@2.16.18
 #:project ../MailKit.Client/MailKit.Client.csproj
 #:project ../ServiceDefaults/ServiceDefaults.csproj
@@ -12,7 +12,7 @@
 #:include Log.cs
 #:include NotificationTelemetry.cs
 #:include SampleEmails.cs
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using System.Text.Json;
@@ -77,7 +77,10 @@ builder.Services.AddOpenApi(options =>
         if (example is not null)
         {
             var json = context.ApplicationServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
-            schema.Example = JsonSerializer.SerializeToNode(example, example.GetType(), json);
+            if (JsonSerializer.SerializeToNode(example, example.GetType(), json) is { } node)
+            {
+                schema.Examples = [node];
+            }
         }
         return Task.CompletedTask;
     });

@@ -27,7 +27,7 @@ Every front end filters by status (Label created, In transit, Out for delivery, 
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
 - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (for `#:include` support)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), or the .NET Runtime 10 and ASP.NET Core Runtime 10: the apps target `net10.0`, and the shipments API runs on ASP.NET Core
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), or the .NET Runtime 11 and ASP.NET Core Runtime 11: the apps target `net11.0`, and the shipments API runs on ASP.NET Core
 - [Node.js](https://nodejs.org) - at least version 24.x
 
 ## Running the app

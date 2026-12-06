@@ -6,7 +6,7 @@
 #:package Aspire.Hosting.Redis@17.0.0
 #:property AssemblyName=AspireShop.AppHost
 #:property UserSecretsId=1d56e163-c575-42ac-a0a7-c6484d1729d9
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 using Microsoft.Extensions.DependencyInjection;

@@ -17,9 +17,9 @@ The app is based on the Aspire Starter App template, with the following addition
 
 ## Pre-requisites
 
-- A Windows OS supported by .NET 10 (e.g. Windows 11)
+- A Windows OS supported by .NET 11 (e.g. Windows 11)
 - [Aspire development environment](https://aspire.dev/get-stated/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 - [Visual Studio 2026](https://visualstudio.microsoft.com/vs/)
 
 ## Running the app

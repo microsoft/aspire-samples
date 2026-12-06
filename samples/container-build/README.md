@@ -61,7 +61,7 @@ When you edit a `.go` file, `openapi.json`, or `scalar.html` in the `ginapp` dir
 ## Pre-requisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/), including a container runtime such as Docker Desktop or Podman
-- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (selected by the repository's `global.json`) and the [.NET 10 ASP.NET Core Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for the AppHost
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (selected by the repository's `global.json`) for the AppHost
 
 ## Running the app
 

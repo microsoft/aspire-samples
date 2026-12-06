@@ -10,6 +10,11 @@ on:
 
   pull_request:
   workflow_dispatch:
+    inputs:
+      samples:
+        description: "Sample directories to validate (comma-separated). Leave empty for all samples."
+        required: false
+        default: ""
 
   schedule:
     - cron: "17 9 * * *"
@@ -25,38 +30,73 @@ env:
   ASPIRE_CLI_VERSION: '17.0.0'
   GO_VERSION: '1.26'
   NODE_VERSION: '24.18.0'
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+  DOTNET_MULTILEVEL_LOOKUP: false
+  ASPIRE_ALLOW_UNSECURED_TRANSPORT: true
+  ASPIRE_CLI_TELEMETRY_OPTOUT: true
+  SuppressNETCoreSdkPreviewMessage: true
 
 jobs:
-  build:
-    timeout-minutes: 45
+  # Samples are self-contained, so pull requests only validate the samples they change (see build/ci-plan.ps1).
+  # Every sample then validates in its own job, in parallel.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      linux_count: ${{ steps.plan.outputs.linux_count }}
+      windows: ${{ steps.plan.outputs.windows }}
+      windows_count: ${{ steps.plan.outputs.windows_count }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # A pull request checks out its merge commit; its first parent is the base branch.
+        fetch-depth: 2
+
+    - name: Plan sample jobs
+      id: plan
+      shell: pwsh
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        SAMPLES: ${{ inputs.samples }}
+      run: |
+        if ($env:EVENT_NAME -eq 'pull_request') {
+          ./build/ci-plan.ps1 -BaseRef HEAD^1
+        } else {
+          ./build/ci-plan.ps1 -Samples $env:SAMPLES
+        }
+
+  linux:
+    name: Linux (${{ matrix.sample }})
+    needs: plan
+    if: needs.plan.outputs.linux_count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            dotnet_install_dir: ''
-          - os: windows-2025
-            dotnet_install_dir: 'dotnet'
-    runs-on: ${{ matrix.os }}
-    name: Build & Test Samples
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
     env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: true
-      DOTNET_NOLOGO: true
-      DOTNET_MULTILEVEL_LOOKUP: false
-      DOTNET_INSTALL_DIR: ${{ matrix.dotnet_install_dir }}
-      ASPIRE_ALLOW_UNSECURED_TRANSPORT: true
-      ASPIRE_CLI_TELEMETRY_OPTOUT: true
-      SuppressNETCoreSdkPreviewMessage: true
       DCP_DIAGNOSTICS_LOG_LEVEL: 'debug'
+      SAMPLE: ${{ matrix.sample }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  
-    - name: Install Docker (latest version)
-      if: runner.os == 'Linux'
-      uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+
+    # Start pulling the sample's container images (listed in its committed publish manifests) while it builds,
+    # so the integration tests don't wait on them.
+    - name: Pre-pull container images
+      if: matrix.integration
+      run: |
+        git ls-files ":(glob)samples/$SAMPLE/**/aspire-manifest.json" \
+          | xargs -r jq -r '.. | objects | .image? // empty | select(type == "string" and (contains("{") | not))' \
+          | sort -u > "$RUNNER_TEMP/images.txt"
+        cat "$RUNNER_TEMP/images.txt"
+        nohup xargs -r -P 4 -n 1 docker pull -q < "$RUNNER_TEMP/images.txt" > "$RUNNER_TEMP/pre-pull.log" 2>&1 &
 
     - name: Install Azure Functions Core Tools
-      if: runner.os == 'Linux'
+      if: matrix.integration && matrix.functions
       run: |
         wget -q https://packages.microsoft.com/config/ubuntu/20.04/packages-microsoft-prod.deb
         sudo dpkg -i packages-microsoft-prod.deb
@@ -67,29 +107,31 @@ jobs:
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         global-json-file: ./build/global.json
-        # The samples target net10.0, so the .NET 10 runtime is installed alongside the SDK from global.json.
+
+    # The Aspire 17 CLI builds TypeScript AppHost integrations for net10.0, so those samples also need .NET 10.
+    - name: Install .NET 10 (TypeScript AppHosts)
+      if: matrix.ts_apphost
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
         dotnet-version: 10.0.x
-    
-    - name: Print .NET info
-      working-directory: ./build
-      run: dotnet --info
 
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: matrix.js
       with:
         node-version: ${{ env.NODE_VERSION }}
 
     # The aspire-with-python sample's FastAPI app is run with uv by the integration tests.
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      if: runner.os == 'Linux'
+      if: matrix.integration
 
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      if: matrix.java
       with:
         distribution: temurin
         java-version: '21'
 
-    - name: Install Aspire CLI (Ubuntu)
-      if: runner.os == 'Linux'
-      shell: bash
+    - name: Install Aspire CLI
+      if: matrix.js || matrix.go
       run: |
         install_path="$RUNNER_TEMP/aspire-cli"
         curl -fsSL https://aspire.dev/install.sh | bash -s -- --install-path "$install_path" --version "$ASPIRE_CLI_VERSION" --skip-path
@@ -97,8 +139,151 @@ jobs:
         echo "ASPIRE_CLI=$install_path/aspire" >> "$GITHUB_ENV"
         "$install_path/aspire" --version
 
-    - name: Install Aspire CLI (Windows)
-      if: runner.os == 'Windows'
+    - name: Install & trust dev-certs
+      if: matrix.integration || matrix.test_projects != ''
+      working-directory: ./build
+      run: |
+        trust_dir="$HOME/.aspnet/dev-certs/trust"
+        echo "SSL_CERT_DIR=$trust_dir:/usr/lib/ssl/certs" >> "$GITHUB_ENV"
+        SSL_CERT_DIR="$trust_dir:/usr/lib/ssl/certs" dotnet dev-certs https --trust
+
+    - name: Validate JavaScript packages
+      if: matrix.js
+      run: bash ./build/validate-javascript.sh "samples/$SAMPLE"
+
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      if: matrix.go
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        # The repository has no root go.sum for the module cache to key on.
+        cache: false
+
+    - name: Validate Go AppHosts
+      if: matrix.go
+      run: bash ./build/validate-go.sh "samples/$SAMPLE"
+
+    - name: Test Java
+      if: matrix.java
+      run: |
+        git ls-files ":(glob)samples/$SAMPLE/**/mvnw" | while read -r wrapper; do
+          (cd "$(dirname "$wrapper")" && ./mvnw test)
+        done
+
+    - name: Build
+      if: matrix.build
+      working-directory: ./build
+      # Validate JavaScript packages already restored the TypeScript AppHosts and installed their packages.
+      run: ./build.sh -p:SampleName="$SAMPLE" -p:SkipTypeScriptRestore=true
+
+    - name: Integration tests
+      if: matrix.integration
+      timeout-minutes: 20
+      working-directory: ./tests
+      env:
+        TEST_FILTER: ${{ matrix.test_filter }}
+      # Note that the space after the last double dash (--) is intentional
+      run: >
+        dotnet test ./SamplesIntegrationTests/SamplesIntegrationTests.csproj
+        -p:SampleName="$SAMPLE" --filter "$TEST_FILTER"
+        --logger console --logger trx --logger GitHubActions
+        --results-directory ../TestResults --blame
+        -- 
+        RunConfiguration.CollectSourceInformation=true
+
+    # The test filter matches nothing when an expected AppHost assembly is missing, which would otherwise pass.
+    - name: Verify AppHost assemblies were built
+      if: matrix.integration
+      env:
+        APP_HOSTS: ${{ matrix.app_hosts }}
+      run: |
+        status=0
+        for app_host in $APP_HOSTS; do
+          if [ -z "$(find ./tests/SamplesIntegrationTests/bin -name "$app_host.dll" -print -quit)" ]; then
+            echo "::error::Expected AppHost assembly '$app_host.dll' was not built for samples/$SAMPLE"
+            status=1
+          fi
+        done
+        exit $status
+
+    - name: Unit tests
+      if: matrix.test_projects != ''
+      working-directory: ./tests
+      env:
+        TEST_PROJECTS: ${{ matrix.test_projects }}
+      run: |
+        for project in $TEST_PROJECTS; do
+          dotnet test "../$project" --logger console --logger trx --logger GitHubActions --results-directory ../TestResults \
+            -- RunConfiguration.CollectSourceInformation=true
+        done
+
+    - name: Copy DCP logs
+      if: always() && matrix.integration
+      run: |
+        mkdir -p ./TestResults/DCPLogs
+        TEMP_DIR="${TMPDIR:-/tmp}"
+        if [ -d "$TEMP_DIR/dcp/logs" ]; then
+          cp -a "$TEMP_DIR/dcp/logs/." ./TestResults/DCPLogs/
+        else
+          echo "No DCP logs found"
+        fi
+
+    - name: Publish Test Results
+      if: always() && (matrix.integration || matrix.test_projects != '')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: TestResults_linux_${{ matrix.sample }}
+        path: ./TestResults
+        if-no-files-found: ignore
+
+    - name: Copy binlog files
+      if: failure()
+      shell: pwsh
+      run: ./build/copy-binlogs.ps1
+
+    - name: Publish binlog files
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: BuildLogs_linux_${{ matrix.sample }}
+        path: ./BuildLogs
+        if-no-files-found: ignore
+
+  windows:
+    name: Windows (${{ matrix.sample }})
+    needs: plan
+    if: needs.plan.outputs.windows_count != '0'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.windows) }}
+    env:
+      DOTNET_INSTALL_DIR: dotnet
+      SAMPLE: ${{ matrix.sample }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install .NET SDK (global.json)
+      if: matrix.build
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        global-json-file: ./build/global.json
+
+    # The Aspire 17 CLI builds TypeScript AppHost integrations for net10.0, so those samples also need .NET 10.
+    - name: Install .NET 10 (TypeScript AppHosts)
+      if: matrix.ts_apphost
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: matrix.js
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+
+    - name: Install Aspire CLI
+      if: matrix.js
       shell: pwsh
       run: |
         $installScript = Join-Path $env:RUNNER_TEMP 'aspire-install.ps1'
@@ -113,109 +298,22 @@ jobs:
 
         & $aspirePath --version
 
-    - name: Install & trust dev-certs
-      id: install-dev-certs
-      # Trusting certs on Windows throws a prompt so will halt the build
-      if: runner.os == 'Linux'
-      shell: bash
+    - name: Build
+      if: matrix.build
       working-directory: ./build
-      run: |
-        trust_dir="$HOME/.aspnet/dev-certs/trust"
-        echo "SSL_CERT_DIR=$trust_dir:/usr/lib/ssl/certs" >> "$GITHUB_ENV"
-        SSL_CERT_DIR="$trust_dir:/usr/lib/ssl/certs" dotnet dev-certs https --trust
-
-    - name: Validate JavaScript packages
-      if: runner.os == 'Linux'
-      shell: bash
-      run: bash ./build/validate-javascript.sh
-
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      if: runner.os == 'Linux'
-      with:
-        go-version: ${{ env.GO_VERSION }}
-        # The repository has no root go.sum for the module cache to key on.
-        cache: false
-
-    - name: Validate Go AppHosts
-      if: runner.os == 'Linux'
-      shell: bash
-      run: bash ./build/validate-go.sh
-
-    - name: Test Spring Petclinic API
-      shell: pwsh
-      working-directory: ./samples/spring-petclinic/api
-      run: |
-        $mavenWrapper = if ($IsWindows) { '.\mvnw.cmd' } else { './mvnw' }
-        & $mavenWrapper test
-
-    - name: Build (Ubuntu)
-      if: runner.os == 'Linux'
-      working-directory: ./build
-      run: ./build.sh -p:SkipTypeScriptRestore=true
-
-    - name: Build (Windows)
-      if: runner.os == 'Windows'
-      working-directory: ./build
-      run: .\build.cmd
+      run: .\build.cmd -p:SampleName="$env:SAMPLE"
 
     - name: Copy binlog files
-      if: always()
+      if: failure()
       shell: pwsh
-      run: |
-        $repositoryRoot = (Get-Location).Path
-        $binlogFiles = Get-ChildItem -Path . -Filter *.binlog -Recurse
-        if ($binlogFiles.Count -gt 0) {
-          $buildLogs = Join-Path $repositoryRoot 'BuildLogs'
-          foreach ($file in $binlogFiles) {
-            $relativePath = [System.IO.Path]::GetRelativePath($repositoryRoot, $file.FullName)
-            $destination = Join-Path $buildLogs $relativePath
-            New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
-            Copy-Item -Path $file.FullName -Destination $destination
-            Write-Host "Copied: $relativePath"
-          }
-        } else {
-          Write-Host "No .binlog files found"
-        }
+      run: ./build/copy-binlogs.ps1
 
     - name: Publish binlog files
-      if: always()
+      if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: BuildLogs_${{ matrix.os }}
+        name: BuildLogs_windows_${{ matrix.sample }}
         path: ./BuildLogs
-        if-no-files-found: ignore
-
-    - name: Test
-      id: test
-      # We only test on Ubuntu because Windows agents don't support Docker with WSL
-      if: runner.os == 'Linux'
-      timeout-minutes: 20
-      working-directory: ./tests
-      # Note that the space after the last double dash (--) is intentional
-      run: >
-        dotnet test ./SamplesTests.slnx
-        --logger console --logger trx --logger GitHubActions
-        --results-directory ../TestResults --blame
-        -- 
-        RunConfiguration.CollectSourceInformation=true
-
-    - name: Copy DCP logs
-      if: always() && runner.os == 'Linux'
-      run: |
-        mkdir -p ./TestResults/DCPLogs
-        TEMP_DIR="${TMPDIR:-/tmp}"
-        if [ -d "$TEMP_DIR/dcp/logs" ]; then
-          cp -a "$TEMP_DIR/dcp/logs/." ./TestResults/DCPLogs/
-        else
-          echo "No DCP logs found"
-        fi
-    
-    - name: Publish Test Results
-      if: always() && runner.os == 'Linux'
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: TestResults_${{ matrix.os }}
-        path: ./TestResults
         if-no-files-found: ignore
 
   ci-gate:
@@ -223,16 +321,30 @@ jobs:
     if: always()
     needs:
       # Every required validation job must be listed here.
-      - build
+      - plan
+      - linux
+      - windows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
     - name: Verify required jobs succeeded
-      shell: bash
       env:
-        BUILD_RESULT: ${{ needs.build.result }}
+        PLAN_RESULT: ${{ needs.plan.result }}
+        LINUX_RESULT: ${{ needs.linux.result }}
+        WINDOWS_RESULT: ${{ needs.windows.result }}
       run: |
-        if [ "$BUILD_RESULT" != "success" ]; then
-          echo "::error::Build & Test Samples completed with '$BUILD_RESULT'"
-          exit 1
+        status=0
+        if [ "$PLAN_RESULT" != "success" ]; then
+          echo "::error::Plan completed with '$PLAN_RESULT'"
+          status=1
         fi
+        # Sample jobs are skipped when the plan has nothing for them to validate.
+        for job in LINUX WINDOWS; do
+          result_var="${job}_RESULT"
+          result="${!result_var}"
+          if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+            echo "::error::$job sample jobs completed with '$result'"
+            status=1
+          fi
+        done
+        exit $status

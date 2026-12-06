@@ -83,7 +83,7 @@ The AppHost model retains parameter and endpoint references instead of embedding
 
 ## Run the sample
 
-Prerequisites are the .NET 11 SDK (for multi-file file-based apps); the .NET 10 SDK, or the .NET 10 runtime plus the ASP.NET Core 10 runtime (the apps still target `net10.0`); Node.js 24 or a supported Node.js 20/22 release; Docker; and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
+Prerequisites are the .NET 11 SDK (for multi-file file-based apps; the apps target `net11.0`); Node.js 24 or a supported Node.js 20/22 release; Docker; and the [Aspire 17.0 CLI targeted by this repository](../../README.md#aspire-version).
 
 ```powershell
 aspire restore

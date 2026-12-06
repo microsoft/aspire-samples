@@ -1,11 +1,11 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk.Web
 #:property PublishAot=false
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property RootNamespace=HealthChecksUI.ApiService
 #:property AssemblyName=HealthChecksUI.ApiService
 #:package Aspire.StackExchange.Redis@17.0.0
-#:package Microsoft.AspNetCore.OpenApi@10.0.15
+#:package Microsoft.AspNetCore.OpenApi@11.0.0
 #:package Scalar.AspNetCore@3.0.2
 #:project ../HealthChecksUI.ServiceDefaults/HealthChecksUI.ServiceDefaults.csproj
 #:include Dependencies.cs

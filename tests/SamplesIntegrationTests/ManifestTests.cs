@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SamplesIntegrationTests.Infrastructure;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -64,7 +65,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
             Assert.Fail($"'{UpdateEnvironmentVariable}' must not be set when running on CI; expected manifests can only be regenerated locally.");
         }
 
-        var appHostAssembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, appHostPath));
+        var appHostAssembly = AppHostAssemblyLoader.Load(appHostPath);
         var appHostType = GetAppHostType(appHostAssembly)
             ?? throw new InvalidOperationException($"Could not find the AppHost entry point type in '{appHostPath}'.");
         var appHostDir = GetAppHostDirectory(appHostAssembly);
@@ -96,9 +97,10 @@ public class ManifestTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("AppHost", "AspireJavaScript.AppHost")]
     public async Task GenerationPreservesExistingArtifacts()
     {
-        var assembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "AspireJavaScript.AppHost.dll"));
+        var assembly = AppHostAssemblyLoader.Load("AspireJavaScript.AppHost.dll");
         var appHostType = GetAppHostType(assembly)!;
         var tempRoot = Directory.CreateTempSubdirectory("aspire-manifest-test-");
 
@@ -122,6 +124,7 @@ public class ManifestTests(ITestOutputHelper testOutput)
     }
 
     [Fact]
+    [Trait("Category", "Unit")]
     public void ManifestPathsAreRebasedToTheAppHostDirectory()
     {
         var appHostDir = Path.Combine(Path.GetTempPath(), "sample", "Example.AppHost");

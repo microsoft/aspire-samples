@@ -8,7 +8,7 @@ Drive a real REST TUI from AppHost code. **Run terminal walkthrough** presses ke
 ## Prerequisites and startup
 
 - Aspire CLI **17.0.0**, installed using the [root installation instructions](../../../README.md#aspire-version).
-- The .NET 10 SDK selected by [`samples/global.json`](../../global.json).
+- The .NET 11 SDK selected by [`samples/global.json`](../../global.json).
 - A running Linux container runtime.
 
 See the collection's [Aspire version requirements](../README.md#aspire-version). Keep the sibling [`basics-csharp`](../basics-csharp/) directory: this sample reuses its API, ServiceDefaults, and Slumber Dockerfile rather than duplicating them. It launches its **own** API, Redis, and Slumber resources; the basic AppHost does not need to be running.

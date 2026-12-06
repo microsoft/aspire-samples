@@ -5,7 +5,7 @@
 #:package Microsoft.Extensions.Hosting@11.0.0
 #:property AssemblyName=AspireJavaScript.AppHost
 #:property UserSecretsId=6ec891d1-c9d2-4da9-8c6b-12a6c40f11d5
-#:property TargetFramework=net10.0
+#:property TargetFramework=net11.0
 #:property PublishAot=false
 
 var builder = DistributedApplication.CreateBuilder(args);

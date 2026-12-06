@@ -17,7 +17,7 @@ One upload produces **one distributed trace** across the front end, the blob wri
 ## Pre-requisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 - [Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local?tabs=windows%2Cisolated-process%2Cnode-v4%2Cpython-v2%2Chttp-trigger%2Ccontainer-apps&pivots=programming-language-csharp) (`func` on your `PATH`)
 - A trusted ASP.NET Core development certificate (`dotnet dev-certs https --trust`) for the local Azure Functions HTTPS endpoint
 - A container runtime such as Docker Desktop, for the Azurite storage emulator

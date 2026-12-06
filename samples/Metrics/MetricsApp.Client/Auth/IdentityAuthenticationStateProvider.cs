@@ -10,7 +10,9 @@ public class IdentityAuthenticationStateProvider : AuthenticationStateProvider
 
     private UserInfo? _userInfo;
 
-    public override Task<AuthenticationState> GetAuthenticationStateAsync()
+    public override Task<AuthenticationState> GetAuthenticationStateAsync() => CreateAuthenticationStateTask();
+
+    private Task<AuthenticationState> CreateAuthenticationStateTask()
     {
         if (_userInfo is null)
         {
@@ -31,7 +33,7 @@ public class IdentityAuthenticationStateProvider : AuthenticationStateProvider
     public void SetUserInfo(UserInfo? userInfo)
     {
         _userInfo = userInfo;
-        NotifyAuthenticationStateChanged(GetAuthenticationStateAsync());
+        NotifyAuthenticationStateChanged(CreateAuthenticationStateTask());
     }
 
     public UserInfo? GetUserInfo() => _userInfo;
