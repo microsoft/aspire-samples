@@ -51,38 +51,9 @@
         }
       }
     },
-    "catalogdbmanager": {
-      "type": "project.v0",
-      "path": "AspireShop.CatalogDbManager/AspireShop.CatalogDbManager.csproj",
-      "env": {
-        "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
-        "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
-        "HTTP_PORTS": "{catalogdbmanager.bindings.http.targetPort}",
-        "ConnectionStrings__catalogdb": "{catalogdb.connectionString}",
-        "CATALOGDB_HOST": "{postgres.bindings.tcp.host}",
-        "CATALOGDB_PORT": "{postgres.bindings.tcp.port}",
-        "CATALOGDB_USERNAME": "postgres",
-        "CATALOGDB_PASSWORD": "{postgres-password.value}",
-        "CATALOGDB_URI": "postgresql://postgres:{postgres-password-uri-encoded.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
-        "CATALOGDB_JDBCCONNECTIONSTRING": "jdbc:postgresql://{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
-        "CATALOGDB_DATABASENAME": "catalogdb"
-      },
-      "bindings": {
-        "http": {
-          "scheme": "http",
-          "protocol": "tcp",
-          "transport": "http"
-        },
-        "https": {
-          "scheme": "https",
-          "protocol": "tcp",
-          "transport": "http"
-        }
-      }
-    },
     "catalogservice": {
       "type": "project.v0",
-      "path": "AspireShop.CatalogService/Program.cs",
+      "path": "AspireShop.CatalogService/AspireShop.CatalogService.csproj",
       "env": {
         "OTEL_DOTNET_EXPERIMENTAL_OTLP_RETRY": "in_memory",
         "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
@@ -107,6 +78,45 @@
           "protocol": "tcp",
           "transport": "http"
         }
+      }
+    },
+    "catalog-migrations": {
+      "type": "container.v1",
+      "build": {
+        "context": "aspire-manifest.g.json/efmigrations",
+        "dockerfile": "catalog-migrations.Dockerfile"
+      },
+      "env": {
+        "ConnectionStrings__catalogdb": "{catalogdb.connectionString}",
+        "CATALOGDB_HOST": "{postgres.bindings.tcp.host}",
+        "CATALOGDB_PORT": "{postgres.bindings.tcp.port}",
+        "CATALOGDB_USERNAME": "postgres",
+        "CATALOGDB_PASSWORD": "{postgres-password.value}",
+        "CATALOGDB_URI": "postgresql://postgres:{postgres-password-uri-encoded.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
+        "CATALOGDB_JDBCCONNECTIONSTRING": "jdbc:postgresql://{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
+        "CATALOGDB_DATABASENAME": "catalogdb"
+      }
+    },
+    "ef-tool-catalog-migrations": {
+      "type": "executable.v0",
+      "workingDirectory": "../../AspireShop.CatalogService",
+      "command": "dotnet",
+      "args": [
+        "tool",
+        "exec",
+        "dotnet-ef",
+        "--yes",
+        "--"
+      ],
+      "env": {
+        "ConnectionStrings__catalogdb": "{catalogdb.connectionString}",
+        "CATALOGDB_HOST": "{postgres.bindings.tcp.host}",
+        "CATALOGDB_PORT": "{postgres.bindings.tcp.port}",
+        "CATALOGDB_USERNAME": "postgres",
+        "CATALOGDB_PASSWORD": "{postgres-password.value}",
+        "CATALOGDB_URI": "postgresql://postgres:{postgres-password-uri-encoded.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
+        "CATALOGDB_JDBCCONNECTIONSTRING": "jdbc:postgresql://{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/catalogdb",
+        "CATALOGDB_DATABASENAME": "catalogdb"
       }
     },
     "basketservice": {

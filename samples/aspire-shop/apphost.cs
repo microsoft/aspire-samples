@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:package Aspire.Hosting.AppHost@17.0.0
 #:package Aspire.Hosting.Dotnet@17.0.0
+#:package Aspire.Hosting.EntityFrameworkCore@17.0.0-preview.1.26567.5
 #:package Aspire.Hosting.Keycloak@17.0.0-preview.1.26567.5
 #:package Aspire.Hosting.PostgreSQL@17.0.0
 #:package Aspire.Hosting.Redis@17.0.0
@@ -8,8 +9,6 @@
 #:property UserSecretsId=1d56e163-c575-42ac-a0a7-c6484d1729d9
 #:property TargetFramework=net11.0
 #:property PublishAot=false
-
-using Microsoft.Extensions.DependencyInjection;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -29,32 +28,8 @@ var basketCache = builder.AddRedis("basketcache")
     .WithDataVolume()
     .WithRedisCommander();
 
-var catalogDbManager = builder.AddDotnetProject("catalogdbmanager", "./AspireShop.CatalogDbManager/AspireShop.CatalogDbManager.csproj")
+var catalogService = builder.AddDotnetProject("catalogservice", "./AspireShop.CatalogService/AspireShop.CatalogService.csproj")
     .WithReference(catalogDb)
-    .WaitFor(catalogDb)
-    .WithHttpHealthCheck("/health");
-
-// The manager reverts every migration (dev-only endpoint), then the command restarts it to re-apply them and re-seed
-catalogDbManager.WithHttpCommand("/reset-db", "Reset database", commandName: "reset-database", commandOptions: new()
-{
-    Description = "Reverts the catalog's EF Core migrations, then restarts the manager to re-apply them and re-seed the products.",
-    ConfirmationMessage = "Reset the catalog database to its seeded state?",
-    IconName = "DatabaseLightning",
-    GetCommandResult = async context =>
-    {
-        if (!context.Response.IsSuccessStatusCode)
-        {
-            return CommandResults.Failure($"The catalog manager couldn't revert the migrations ({(int)context.Response.StatusCode} {context.Response.ReasonPhrase}).");
-        }
-
-        var commands = context.Services.GetRequiredService<ResourceCommandService>();
-        return await commands.ExecuteCommandAsync(catalogDbManager.Resource, KnownResourceCommands.RestartCommand, context.CancellationToken);
-    }
-});
-
-var catalogService = builder.AddDotnetProject("catalogservice", "./AspireShop.CatalogService/Program.cs")
-    .WithReference(catalogDb)
-    .WaitFor(catalogDbManager)
     .WithHttpHealthCheck("/health")
     .WithUrls(context =>
     {
@@ -68,6 +43,17 @@ var catalogService = builder.AddDotnetProject("catalogservice", "./AspireShop.Ca
         context.Urls.Add(new() { Url = "/scalar", DisplayText = "API reference (Scalar)", Endpoint = endpoint });
         context.Urls.Add(new() { Url = "/openapi/v1.json", DisplayText = "OpenAPI JSON", Endpoint = endpoint });
     });
+
+// Applies the catalog's EF Core migrations (and the seeding configured in the catalog service) with `dotnet ef`, using
+// catalogservice as the startup project. Also adds database commands (update, reset, add migration, ...) to catalog-migrations.
+var catalogMigrations = catalogService.AddEFMigrations("catalog-migrations")
+    .WithMigrationsProject("./AspireShop.CatalogDb/AspireShop.CatalogDb.csproj")
+    .WithReference(catalogDb)
+    .WaitFor(catalogDb)
+    .RunDatabaseUpdateOnStart()
+    .PublishAsMigrationBundle(publishContainer: true);
+
+catalogService.WaitForCompletion(catalogMigrations);
 
 var basketService = builder.AddDotnetProject("basketservice", "./AspireShop.BasketService/AspireShop.BasketService.csproj")
     .WithReference(basketCache)
