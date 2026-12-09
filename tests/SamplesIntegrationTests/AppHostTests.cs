@@ -7,7 +7,6 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using SamplesIntegrationTests.Infrastructure;
-using Xunit.Abstractions;
 using Xunit.Sdk;
 
 namespace SamplesIntegrationTests;
@@ -201,18 +200,23 @@ public class AppHostTests(ITestOutputHelper testOutput)
         return stopException;
     }
 
-    public static TheoryData<string> AppHostAssemblies()
+    public static IEnumerable<TheoryDataRow<string>> AppHostAssemblies()
     {
         // TestEndpointsReturnOk starts, waits for and stops the AppHost the same way before calling its endpoints,
         // so only AppHosts without endpoint tests need this test.
-        var appHostsWithEndpoints = TestEndpoints().Select((object[] row) => ((TestEndpoints)row[0]).AppHost).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return [.. GetSamplesAppHostAssemblyPaths()
+        var appHostsWithEndpoints = TestEndpoints().Select(row => row.Data.AppHost).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return GetSamplesAppHostAssemblyPaths()
             .Where(p => !appHostsWithEndpoints.Contains(Path.GetFileNameWithoutExtension(p)))
-            .Select(p => Path.GetRelativePath(AppContext.BaseDirectory, p))];
+            .Select(p => new TheoryDataRow<string>(Path.GetRelativePath(AppContext.BaseDirectory, p))
+                .WithTrait("AppHost", Path.GetFileNameWithoutExtension(p)));
     }
 
-    public static TheoryData<TestEndpoints> TestEndpoints() =>
-        new([
+    // Each row carries an AppHost trait so CI's per-sample filter (see build/ci-plan.ps1) selects it.
+    public static IEnumerable<TheoryDataRow<TestEndpoints>> TestEndpoints() =>
+        EndpointsByAppHost().Select(endpoints => new TheoryDataRow<TestEndpoints>(endpoints).WithTrait("AppHost", endpoints.AppHost!));
+
+    private static TestEndpoints[] EndpointsByAppHost() =>
+        [
             new TestEndpoints("AspireShop.AppHost", new() {
                 { "catalogservice", ["/alive", "/health", "/scalar", "/openapi/v1.json", "/api/v1/catalog/items/type/all"] },
                 // Can't send non-gRPC requests over non-TLS connection to the BasketService unless client is manually configured to use HTTP/2
@@ -269,7 +273,7 @@ public class AppHostTests(ITestOutputHelper testOutput)
                 { "api", ["/alive", "/health", "/api/images", "/openapi/v1.json", "/scalar"] },
                 { "frontend", ["/"] }
             }),
-        ]);
+        ];
 
     private static IEnumerable<string> GetSamplesAppHostAssemblyPaths()
     {
@@ -299,8 +303,8 @@ public class TestEndpoints : IXunitSerializable
     public void Deserialize(IXunitSerializationInfo info)
     {
         AppHost = info.GetValue<string>(nameof(AppHost));
-        WaitForResources = JsonSerializer.Deserialize<List<ResourceWait>>(info.GetValue<string>(nameof(WaitForResources)));
-        ResourceEndpoints = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(info.GetValue<string>(nameof(ResourceEndpoints)));
+        WaitForResources = JsonSerializer.Deserialize<List<ResourceWait>>(info.GetValue<string>(nameof(WaitForResources)) ?? "null");
+        ResourceEndpoints = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(info.GetValue<string>(nameof(ResourceEndpoints)) ?? "null");
     }
 
     public void Serialize(IXunitSerializationInfo info)

@@ -143,9 +143,9 @@ function Get-SampleInfo([string] $name) {
     # Build.proj builds .NET and TypeScript AppHost samples. Go and Java are platform-neutral, so they're only validated on Linux.
     $buildable = $hasDotnet -or $hasTsAppHost
 
-    # DisplayName matches AppHost theory rows; the AppHost trait marks facts that load one AppHost.
+    # The AppHost trait marks the tests (and theory rows) that load one AppHost.
     $filter = if ($appHosts.Count) {
-        (@($appHosts | ForEach-Object { "DisplayName~$_|AppHost=$_" }) + 'Category=Unit') -join '|'
+        (@($appHosts | ForEach-Object { "--filter-trait AppHost=$_" }) + '--filter-trait Category=Unit') -join ' '
     } else { '' }
 
     [ordered]@{

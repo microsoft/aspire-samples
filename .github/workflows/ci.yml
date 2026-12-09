@@ -178,17 +178,16 @@ jobs:
     - name: Integration tests
       if: matrix.integration
       timeout-minutes: 20
-      working-directory: ./tests
+      # This directory's global.json runs dotnet test on Microsoft.Testing.Platform.
+      working-directory: ./tests/SamplesIntegrationTests
       env:
         TEST_FILTER: ${{ matrix.test_filter }}
-      # Note that the space after the last double dash (--) is intentional
+      # TEST_FILTER holds --filter-trait options, so it's intentionally unquoted.
       run: >
-        dotnet test ./SamplesIntegrationTests/SamplesIntegrationTests.csproj
-        -p:SampleName="$SAMPLE" --filter "$TEST_FILTER"
-        --logger console --logger trx --logger GitHubActions
-        --results-directory ../TestResults --blame
-        -- 
-        RunConfiguration.CollectSourceInformation=true
+        dotnet test --project ./SamplesIntegrationTests.csproj
+        -p:SampleName="$SAMPLE" $TEST_FILTER
+        --report-xunit-trx --report-github
+        --results-directory ../../TestResults
 
     # The test filter matches nothing when an expected AppHost assembly is missing, which would otherwise pass.
     - name: Verify AppHost assemblies were built

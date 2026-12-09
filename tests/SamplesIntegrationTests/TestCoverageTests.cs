@@ -12,7 +12,7 @@ namespace SamplesIntegrationTests;
 /// </summary>
 public class TestCoverageTests
 {
-    // Theories whose rows are AppHosts; the per-sample filter matches the AppHost name in their display names.
+    // Theories whose rows are AppHosts; each row carries the AppHost trait that the per-sample filter matches.
     private static readonly HashSet<string> s_appHostMemberData = new(StringComparer.Ordinal)
     {
         nameof(AppHostTests.AppHostAssemblies),

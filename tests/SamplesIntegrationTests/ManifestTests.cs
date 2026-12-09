@@ -9,7 +9,6 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SamplesIntegrationTests.Infrastructure;
-using Xunit.Abstractions;
 using Xunit.Sdk;
 
 namespace SamplesIntegrationTests;
@@ -24,9 +23,10 @@ namespace SamplesIntegrationTests;
 /// the tests locally with the <c>ASPIRE_UPDATE_MANIFESTS</c> environment variable set to
 /// <c>true</c>, then review and commit the updated <c>aspire-manifest.json</c> files:
 /// <list type="bullet">
-///   <item><description>PowerShell: <c>$env:ASPIRE_UPDATE_MANIFESTS='true'; dotnet test --filter "FullyQualifiedName~ManifestTests"</c></description></item>
-///   <item><description>bash: <c>ASPIRE_UPDATE_MANIFESTS=true dotnet test --filter "FullyQualifiedName~ManifestTests"</c></description></item>
+///   <item><description>PowerShell: <c>$env:ASPIRE_UPDATE_MANIFESTS='true'; dotnet test --filter-class "*.ManifestTests"</c></description></item>
+///   <item><description>bash: <c>ASPIRE_UPDATE_MANIFESTS=true dotnet test --filter-class "*.ManifestTests"</c></description></item>
 /// </list>
+/// Run these from the <c>tests/SamplesIntegrationTests</c> directory, whose <c>global.json</c> selects Microsoft.Testing.Platform.
 /// Update mode is intentionally disabled when running on CI.
 /// </remarks>
 [Collection(ManifestTestsCollection.Name)]
@@ -362,10 +362,11 @@ public class ManifestTests(ITestOutputHelper testOutput)
         return builder.ToString().ToLowerInvariant();
     }
 
-    public static TheoryData<string> AppHostAssemblies() =>
-        [.. Directory.GetFiles(AppContext.BaseDirectory, "*.AppHost.dll")
+    public static IEnumerable<TheoryDataRow<string>> AppHostAssemblies() =>
+        Directory.GetFiles(AppContext.BaseDirectory, "*.AppHost.dll")
             .Where(fileName => !fileName.EndsWith("Aspire.Hosting.AppHost.dll", StringComparison.OrdinalIgnoreCase))
-            .Select(path => Path.GetRelativePath(AppContext.BaseDirectory, path))];
+            .Select(path => new TheoryDataRow<string>(Path.GetRelativePath(AppContext.BaseDirectory, path))
+                .WithTrait("AppHost", Path.GetFileNameWithoutExtension(path)));
 
     private const string UpdateEnvironmentVariable = "ASPIRE_UPDATE_MANIFESTS";
 
