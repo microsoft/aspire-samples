@@ -4,7 +4,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SamplesIntegrationTests.Infrastructure;
-using Xunit.Abstractions;
 
 namespace SamplesIntegrationTests;
 

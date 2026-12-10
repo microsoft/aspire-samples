@@ -1,8 +1,8 @@
-﻿using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace AspireShop.CatalogDbManager.Migrations
+namespace AspireShop.CatalogDb.Migrations
 {
     /// <inheritdoc />
     public partial class Initial : Migration

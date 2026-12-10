@@ -26,6 +26,17 @@ internal static class AppHostAssemblyLoader
 
     private static readonly Lock s_lock = new();
 
+    static AppHostAssemblyLoader()
+    {
+        // The test executable's deps.json doesn't list the AppHosts' dependencies, so fall back to the
+        // output directory they're copied into (VSTest's testhost used to probe it for us).
+        AssemblyLoadContext.Default.Resolving += static (context, name) =>
+        {
+            var candidate = Path.Combine(AppContext.BaseDirectory, $"{name.Name}.dll");
+            return File.Exists(candidate) ? context.LoadFromAssemblyPath(candidate) : null;
+        };
+    }
+
     public static Assembly Load(string appHostAssemblyPath)
     {
         var fullPath = Path.GetFullPath(appHostAssemblyPath, AppContext.BaseDirectory);

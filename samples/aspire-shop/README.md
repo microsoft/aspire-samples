@@ -13,19 +13,37 @@ The sample also shows what Aspire gives you while you build: the Catalog API is 
 The app consists of four .NET services:
 
 - **AspireShop.Frontend**: An ASP.NET Core Blazor app that displays a paginated catalog of products, lets users add products to a shopping cart, and checks the cart out into an order once the shopper signs in with Keycloak.
-- **AspireShop.CatalogService**: A [file-based app](https://learn.microsoft.com/dotnet/core/sdk/file-based-apps) (`AspireShop.CatalogService/Program.cs`) and HTTP API that provides access to the catalog of products stored in a PostgreSQL database. It's documented with OpenAPI and [Scalar](https://scalar.com) and returns [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details for errors.
-- **AspireShop.CatalogDbManager**: An HTTP API that applies the EF Core migrations to the catalog database and seeds it with products.
+- **AspireShop.CatalogService**: An HTTP API that provides access to the catalog of products stored in a PostgreSQL database. It's documented with OpenAPI and [Scalar](https://scalar.com) and returns [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details for errors.
 - **AspireShop.BasketService**: A gRPC service that provides access to the shopping cart stored in Redis and turns it into an order at checkout.
 
 The AppHost also runs PostgreSQL, Redis, and a [Keycloak](https://www.keycloak.org) container that signs shoppers in.
-The AppHost is a file-based app, `apphost.cs`, in this directory. The Frontend (Blazor), BasketService (gRPC), and CatalogDbManager (EF Core migrations) stay projects because those tools need a project file. The app also includes a .NET class library project, **AspireShop.ServiceDefaults**, that contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
+The AppHost is a file-based app, `apphost.cs`, in this directory. The services are projects because the tools they use (Blazor, gRPC code generation, and `dotnet ef`) need a project file. The app also includes two .NET class library projects: **AspireShop.CatalogDb**, which holds the catalog's EF Core `DbContext`, migrations, and seed data, and **AspireShop.ServiceDefaults**, which contains the code-based defaults used by the .NET service projects, including OpenTelemetry registration for every `AspireShop.*` meter and activity source.
 
-Dependabot doesn't update the `#:package` versions in `apphost.cs` and `AspireShop.CatalogService/Program.cs` yet, so they're updated by hand as described in the [contributing guide](../../CONTRIBUTING.md#engineering-rules).
+Dependabot doesn't update the `#:package` versions in `apphost.cs` yet, so they're updated by hand as described in the [contributing guide](../../CONTRIBUTING.md#engineering-rules).
 
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
-- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (file-based apps use `#:include`)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
+
+## Database migrations
+
+The AppHost applies the catalog's EF Core migrations with the [Aspire EF Core hosting integration](https://aspire.dev/integrations/databases/efcore/migrations/) (`Aspire.Hosting.EntityFrameworkCore`, in preview):
+
+```csharp
+var catalogMigrations = catalogService.AddEFMigrations("catalog-migrations")
+    .WithMigrationsProject("./AspireShop.CatalogDb/AspireShop.CatalogDb.csproj")
+    .WithReference(catalogDb)
+    .WaitFor(catalogDb)
+    .RunDatabaseUpdateOnStart()
+    .PublishAsMigrationBundle(publishContainer: true);
+
+catalogService.WaitForCompletion(catalogMigrations);
+```
+
+- **On start**: the `catalog-migrations` resource runs `dotnet ef database update`, using the catalog service as the startup project and `AspireShop.CatalogDb` as the migrations project. The catalog service waits for it to finish.
+- **Seeding**: the catalog service registers its `DbContext` with `UseCatalogSeeding()`, which configures EF Core's `UseSeeding` and `UseAsyncSeeding`. EF Core runs them after it applies migrations, so `dotnet ef database update` adds the catalog brand, types, and products when the tables are empty.
+- **When you deploy**: `PublishAsMigrationBundle(publishContainer: true)` builds an [EF Core migration bundle](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying#bundles) during `aspire publish` and deploys it as a container that applies the migrations before the catalog service starts.
 
 ## Running the app
 
@@ -66,7 +84,7 @@ Keycloak sign-in is adapted from Alistair Matthews' [#1738](https://github.com/m
 
 - On the **frontend** resource, run **Simulate shopper traffic**. It starts 20 simulated shoppers who browse one or two catalog pages, add items to a basket, and then check out, abandon the basket, or leave it open. The command result is a JSON summary such as `{"shoppers":20,"ordersPlaced":15,"basketsAbandoned":4,"basketsLeftOpen":1,"failed":0,"revenue":1264.0}`. The endpoint behind it, `POST /dev/simulate-traffic`, is only mapped in development.
 - On the **catalogservice** resource, open **API reference (Scalar)** to try the Catalog API, or **OpenAPI JSON** to see the raw document. The raw endpoint URLs are listed on the resource details page.
-- On the **catalogdbmanager** resource, run **Reset database** to return the catalog to its seeded state. After you confirm, the development-only `POST /reset-db` endpoint reverts every EF Core migration, and the command then restarts the resource through `ResourceCommandService`, so the manager re-applies the migrations and re-seeds the products on startup.
+- On the **catalog-migrations** resource, run **Reset Database** to return the catalog to its seeded state. The EF Core integration drops the database and re-applies every migration, and EF Core's seeding adds the products again. The resource also has commands to update or drop the database, add or remove migrations, and show migration status.
 - The **postgres** resource has pgAdmin and the **basketcache** resource has Redis Commander, for inspecting the underlying data.
 
 ### API reference
@@ -92,7 +110,6 @@ Invalid paging (`before` and `after` together, a cursor below 1, or a `pageSize`
 - **checkout**: the frontend `checkout` span wraps the `BasketApi.Basket/CheckoutBasket` gRPC call. In the basket service, the `checkout basket` span carries `aspireshop.buyer.id`, `aspireshop.order.id`, `aspireshop.order.item_count`, `aspireshop.order.total`, and `aspireshop.checkout.outcome`, and records the `basket.taken` and `order.created` events. The basket is taken with a single Redis `GETDEL`, so when two checkouts of the same basket overlap, only one creates an order and the other is rejected as `not_found`.
 - **add to cart**: the frontend span covers reading the basket and the gRPC `UpdateBasket` call. The basket service saves the basket with Redis `SET ... GET`, and its `update basket` span records a `basket.changed` event with the number of items added and removed compared with the basket that write replaced. `UpdateBasket` accepts quantities from 1 to 99 and unit prices of zero or more, and returns `InvalidArgument` for anything else.
 - **Catalog requests**: the catalog service tags its request spans with `aspireshop.catalog.filter`, `aspireshop.catalog.page.direction`, `aspireshop.catalog.page.size`, and `aspireshop.catalog.page.item_count`.
-- **initialize catalog database**: the catalog manager's startup trace covers the EF Core migrations and the `seed catalog` span.
 
 ### Metrics
 
@@ -129,7 +146,8 @@ This sample is built for local development and leaves out several things a produ
 - **Demo identity provider**: Keycloak runs in development mode (`start-dev`) with its embedded H2 database, the realm import seeds a `shopper` user whose password is `shopper`, and the realm's redirect URIs are the local storefront URLs. For a deployment, run Keycloak in production mode with its own database and TLS, remove the demo user, and register the deployed storefront URLs. The frontend only accepts Keycloak metadata over plain HTTP in the Development environment.
 - **Internal services accept any caller**: the gRPC Basket service and the Catalog API have no authentication or authorization; the Keycloak sign-in only protects the storefront's checkout. The AppHost only exposes the frontend externally; keep the other services internal and add service-to-service authentication before running them anywhere shared.
 - **Order totals use prices captured by the frontend**: the Basket service totals each order from the unit prices stored with the basket items, and only checks that quantities are from 1 to 99 and prices aren't negative. A real checkout re-prices every item from the catalog on the server, and checks stock, before it creates the order.
-- **Development-only endpoints and commands**: `POST /reset-db` on the catalog manager and `POST /dev/simulate-traffic` on the frontend back the dashboard commands. They're mapped only in the Development environment, have no authentication or antiforgery protection, and listen on fixed localhost ports, so another page open in your browser could call them unless the browser blocks requests to local addresses. Calling `/reset-db` directly, instead of through the **Reset database** command, drops the catalog tables without restarting the manager, so restart `catalogdbmanager` afterwards. Never set `ASPNETCORE_ENVIRONMENT=Development` in a deployment.
+- **Development-only endpoints**: `POST /dev/simulate-traffic` on the frontend backs the **Simulate shopper traffic** command. It's mapped only in the Development environment, has no authentication or antiforgery protection, and listens on a fixed localhost port, so another page open in your browser could call it unless the browser blocks requests to local addresses. Never set `ASPNETCORE_ENVIRONMENT=Development` in a deployment.
+- **Seed data runs with migrations**: EF Core seeding adds the demo catalog whenever migrations are applied to an empty catalog, including from the deployed migration bundle. Remove `UseCatalogSeeding()` or replace the seed data before deploying a real catalog.
 - **API reference is Development-only**: `/scalar` and `/openapi/v1.json` are mapped only in the Development environment, so the dashboard links return `404` elsewhere. If you need the API reference in a deployed environment, serve it behind authentication.
 - **Telemetry includes buyer, customer, and order data**: spans and logs record buyer ids, the signed-in shopper's Keycloak user id, order ids, and order totals. Treat the telemetry store as holding personal data, or remove or hash the ids before exporting telemetry.
 - **Order numbers are short display ids**: an order number (`ORD-` plus 8 hexadecimal characters) is easy to guess. Don't use it to look up orders or as an access token; use a full unique id tied to the buyer.

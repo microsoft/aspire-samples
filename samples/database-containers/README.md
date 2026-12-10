@@ -1,6 +1,6 @@
 # Working with database containers in an Aspire application
 
-This sample demonstrates working with database containers in an Aspire app, using the features of the underlying container image to create and seed the database during container startup. This is especially helpful when not using an ORM like Entity Framework Core that can run migrations on application startup (e.g., [as in the Aspire Shop sample](../aspire-shop/AspireShop.CatalogDbManager)) and handle cases when the database configured in the AppHost is not yet created.
+This sample demonstrates working with database containers in an Aspire app, using the features of the underlying container image to create and seed the database during container startup. This is especially helpful when not using an ORM like Entity Framework Core that can run migrations on application startup (e.g., [as in the Aspire Shop sample](../aspire-shop/README.md#database-migrations)) and handle cases when the database configured in the AppHost is not yet created.
 
 The sample is the store API for Contoso Outfitters, an outdoor gear retailer that keeps each part of its business in a different database container: the product catalog in PostgreSQL, customer accounts in MySQL, orders in SQL Server, and product reviews as JSON documents in Azure Cosmos DB. Placing an order uses the three relational databases, and the Aspire dashboard shows the whole thing in a single trace.
 
