@@ -20,13 +20,11 @@ const openMeteo = await builder
     });
 
 // The Express API scores each leg of a delivery route for weather risk and recommends
-// go / delay / reroute. It is written in TypeScript: load the tsx runtime so Node can run
-// `.ts` files directly, then preload the OpenTelemetry SDK so it can patch Express, fetch
-// and pino before the app imports them. Telemetry goes to the dashboard over OTLP/HTTP
-// (see api/src/instrumentation.ts).
+// go / delay / reroute. It is written in TypeScript: its `start` script runs it with tsx and
+// preloads the OpenTelemetry SDK so it can patch Express, fetch and pino before the app imports
+// them. Telemetry goes to the dashboard over OTLP/HTTP (see api/src/instrumentation.ts).
 const api = await builder
-    .addNodeApp("api", "./api", "src/index.ts")
-    .withEnvironment("NODE_OPTIONS", "--import tsx --import ./src/instrumentation.ts")
+    .addJavaScriptApp("api", "./api", { runScriptName: "start" })
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
     .withReference(openMeteo)
     .withEnvironment("OPEN_METEO_URL", openMeteoUrl)
@@ -57,16 +55,24 @@ await api
 // Browser telemetry: the Vite dev server gets the dashboard's OTLP/HTTP endpoint (not the
 // default gRPC one) and API key, and relays the browser's same-origin `POST /otlp/v1/traces`
 // requests to the dashboard (see frontend/vite.config.ts).
-const frontend = await builder
+// When published, the frontend becomes its own static website served by YARP, which proxies
+// /api to the API, so the browser keeps calling the API on the same origin.
+await builder
     .addViteApp("frontend", "./frontend")
     .withReference(api)
     .waitFor(api)
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
     .withUrlForEndpoint("http", async (url) => {
         url.displayText = "Dispatch board";
-    });
+    })
+    // Experimental: adds a frontend-browser-logs child resource whose "Open tracked browser" command
+    // streams the browser's console, errors and network events into the dashboard.
+    .withBrowserLogs()
+    .publishAsStaticWebsite({ apiPath: "/api", apiTarget: api })
+    .withExternalHttpEndpoints();
 
-// Bundle the frontend build output into the API container for publish/deploy.
-await api.publishWithContainerFiles(frontend, "./static");
+// Publish the API as a standalone Node.js server: `npm run build` bundles it into dist/server.cjs
+// (see api/build.mjs), and the container runs that single file with no node_modules.
+await api.publishAsNodeServer("dist/server.cjs", { outputPath: "dist" });
 
 await builder.build().run();

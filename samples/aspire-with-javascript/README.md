@@ -29,6 +29,7 @@ Every front end filters by status (Label created, In transit, Out for delivery, 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (for `#:include` support)
 - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0), or the .NET Runtime 11 and ASP.NET Core Runtime 11: the apps target `net11.0`, and the shipments API runs on ASP.NET Core
 - [Node.js](https://nodejs.org) - at least version 24.x
+- Microsoft Edge or Google Chrome, for the optional browser logs
 
 ## Running the app
 
@@ -64,6 +65,15 @@ Once the app is running, the Aspire dashboard launches in your browser. Each fro
 ![React and Vite tracking board with neon status chips and CTS-48214387 selected, showing a weather-delay exception at the top of its scan log (light theme)](./images/aspire-with-javascript-vite-light.png#gh-light-mode-only)
 ![React and Vite tracking board with neon status chips and CTS-48214387 selected, showing a weather-delay exception at the top of its scan log (dark theme)](./images/aspire-with-javascript-vite-dark.png#gh-dark-mode-only)
 
+## Publishing
+
+Each front end owns a different production shape:
+
+- **angular**, **react**, and **vue** call `PublishAsStaticWebsite("/api", shipmentsApi)`. Each one publishes as its own static website served by YARP, which also proxies `/api/*` to the shipments API so the browser keeps calling the API on the same origin. Angular sets `OutputPath` to `dist/tracking-board/browser`; React and Vue use the default `dist`.
+- **reactvite** is copied into the shipments API's `wwwroot` with `PublishWithContainerFiles`, so the API serves it.
+
+`PublishAsStaticWebsite` is stable as of Aspire 17.0.1. This sample is on 17.0.0, where it's still flagged with `ASPIREJAVASCRIPT001`, so `apphost.cs` suppresses that diagnostic.
+
 ## What to explore in the Aspire dashboard
 
 ### Resources and commands
@@ -74,6 +84,7 @@ Once the app is running, the Aspire dashboard launches in your browser. Each fro
 - On the **shipmentsapi** resource, run **Simulate tracking lookups**. The [HTTP command](https://aspire.dev/fundamentals/custom-resource-commands/) calls `POST /dev/simulate-lookups`, which is mapped in Development only. It simulates 10 customers who each open the board (some with a status filter) and look up 3 shipments, including mistyped tracking numbers and shipments in the `Exception` status. Each customer gets its own trace, linked to the command request. The result is a JSON summary such as `{"boardQueries":10,"lookups":30,"notFound":3,"exceptionsObserved":3,"durationMs":2868.3}`.
 - The **shipmentsapi** resource links to **API reference (Scalar)** and **OpenAPI JSON**. Its raw endpoint URLs are on the resource details page.
 - Each front end has a named link (**Angular tracking board**, **React tracking board**, **Vue tracking board**, and **React + Vite tracking board**) and waits for the API to be healthy before it starts.
+- The `reactvite-browser-logs` resource comes from the experimental `WithBrowserLogs()` API (the `Aspire.Hosting.Browsers` preview package, with `ASPIREBROWSERLOGS001` suppressed in `apphost.cs`). Run its **Open tracked browser** command to open the React + Vite board in an Aspire-managed Edge or Chrome session; the page's console messages, errors and network requests stream to that resource's console logs. **Capture screenshot** attaches a screenshot of the session to the command result.
 
 ### API reference
 
@@ -139,7 +150,7 @@ Each front end loads the OpenTelemetry web SDK with **document-load** and **fetc
 - The dev server relays only the browser exporter's `POST /otlp/v1/traces` to the dashboard's OTLP/HTTP endpoint (as `/v1/traces`) and adds the `OTEL_EXPORTER_OTLP_HEADERS` API key **server-side**, so the key never reaches the browser and the dashboard needs no CORS configuration. Any other request under `/otlp` gets a `404`.
 - `/api/*` is also proxied to `shipmentsapi`, so the API is same-origin. The fetch instrumentation's `traceparent` header therefore reaches ASP.NET Core, and the server spans join the browser's trace.
 - The SDK uses `StackContextManager`, which keeps a span active only synchronously, so each UI span starts its `fetch` before its first `await`.
-- Browser telemetry only runs from the dev server under Aspire. Production builds never load the SDK, and the published containers don't proxy `/otlp`.
+- Browser telemetry only runs from the dev server under Aspire. Production builds never load the SDK, and the published static websites don't proxy `/otlp`.
 
 Each framework gets its (non-secret) settings differently:
 
@@ -156,4 +167,4 @@ This sample is built to run and inspect locally. The following are known limitat
 - **Permissive CORS in Development.** In Development the API allows any origin, method, and header. The front ends call `/api` on their own origin through a proxy, so they don't need it. In a real app, list specific origins with `WithOrigins(...)` or leave CORS off.
 - **The browser telemetry relay is for local development only.** With `aspire run`, each dev server holds the dashboard's OTLP API key and adds it to the browser trace exports it relays. The dev servers listen on `localhost` only; don't expose them to other machines (for example with `--host`), and don't reuse this relay in production. For production browser telemetry, send it to your own collector with origin checks and rate limits, and never put OTLP credentials in a bundle.
 - **Shipment details and request URLs are recorded in telemetry.** Spans and logs record tracking numbers, scan locations and descriptions, and rejected request values, and the browser's fetch spans record full request URLs. With real data these can include personal data such as recipient names and addresses. Before deploying, remove or redact them from spans and logs, and set retention and access for your telemetry backend.
-- **No response hardening in publish mode.** The published nginx front ends and the API (which also serves the Vite build from `wwwroot`) add no Content Security Policy, HSTS, or `X-Content-Type-Options` headers. Before exposing the app publicly, add these headers along with authentication.
+- **No response hardening in publish mode.** The published YARP static websites and the API (which also serves the Vite build from `wwwroot`) add no Content Security Policy, HSTS, or `X-Content-Type-Options` headers. Before exposing the app publicly, add these headers along with authentication.

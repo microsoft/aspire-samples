@@ -26,6 +26,7 @@
     }
   },
   "packages": {
+    "Aspire.Hosting.Browsers": "17.0.0-preview.1.26567.5",
     "Aspire.Hosting.JavaScript": "17.0.0"
   }
 }

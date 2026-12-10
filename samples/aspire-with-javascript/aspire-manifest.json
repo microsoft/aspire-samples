@@ -35,23 +35,26 @@
       "type": "container.v1",
       "build": {
         "context": "AspireJavaScript.Angular",
-        "dockerfile": "AspireJavaScript.Angular/Dockerfile"
+        "dockerfile": "angular.Dockerfile"
       },
-      "entrypoint": "/docker-entrypoint.sh",
       "env": {
         "NODE_ENV": "development",
         "SHIPMENTSAPI_HTTP": "{shipmentsapi.bindings.http.url}",
         "services__shipmentsapi__http__0": "{shipmentsapi.bindings.http.url}",
         "SHIPMENTSAPI_HTTPS": "{shipmentsapi.bindings.https.url}",
         "services__shipmentsapi__https__0": "{shipmentsapi.bindings.https.url}",
-        "PORT": "{angular.bindings.http.targetPort}"
+        "PORT": "{angular.bindings.http.targetPort}",
+        "YARP_ENABLE_STATIC_FILES": "true",
+        "REVERSEPROXY__ROUTES__api__CLUSTERID": "api",
+        "REVERSEPROXY__ROUTES__api__MATCH__PATH": "/api/{**catch-all}",
+        "REVERSEPROXY__CLUSTERS__api__DESTINATIONS__destination1__ADDRESS": "https\u002Bhttp://shipmentsapi"
       },
       "bindings": {
         "http": {
           "scheme": "http",
           "protocol": "tcp",
           "transport": "http",
-          "targetPort": 8000,
+          "targetPort": 5000,
           "external": true
         }
       }
@@ -60,9 +63,8 @@
       "type": "container.v1",
       "build": {
         "context": "AspireJavaScript.React",
-        "dockerfile": "AspireJavaScript.React/Dockerfile"
+        "dockerfile": "react.Dockerfile"
       },
-      "entrypoint": "/docker-entrypoint.sh",
       "env": {
         "NODE_ENV": "development",
         "SHIPMENTSAPI_HTTP": "{shipmentsapi.bindings.http.url}",
@@ -70,14 +72,18 @@
         "SHIPMENTSAPI_HTTPS": "{shipmentsapi.bindings.https.url}",
         "services__shipmentsapi__https__0": "{shipmentsapi.bindings.https.url}",
         "BROWSER": "none",
-        "PORT": "{react.bindings.http.targetPort}"
+        "PORT": "{react.bindings.http.targetPort}",
+        "YARP_ENABLE_STATIC_FILES": "true",
+        "REVERSEPROXY__ROUTES__api__CLUSTERID": "api",
+        "REVERSEPROXY__ROUTES__api__MATCH__PATH": "/api/{**catch-all}",
+        "REVERSEPROXY__CLUSTERS__api__DESTINATIONS__destination1__ADDRESS": "https\u002Bhttp://shipmentsapi"
       },
       "bindings": {
         "http": {
           "scheme": "http",
           "protocol": "tcp",
           "transport": "http",
-          "targetPort": 8001,
+          "targetPort": 5000,
           "external": true
         }
       }
@@ -86,23 +92,26 @@
       "type": "container.v1",
       "build": {
         "context": "AspireJavaScript.Vue",
-        "dockerfile": "AspireJavaScript.Vue/Dockerfile"
+        "dockerfile": "vue.Dockerfile"
       },
-      "entrypoint": "/docker-entrypoint.sh",
       "env": {
         "NODE_ENV": "development",
         "SHIPMENTSAPI_HTTP": "{shipmentsapi.bindings.http.url}",
         "services__shipmentsapi__http__0": "{shipmentsapi.bindings.http.url}",
         "SHIPMENTSAPI_HTTPS": "{shipmentsapi.bindings.https.url}",
         "services__shipmentsapi__https__0": "{shipmentsapi.bindings.https.url}",
-        "PORT": "{vue.bindings.http.targetPort}"
+        "PORT": "{vue.bindings.http.targetPort}",
+        "YARP_ENABLE_STATIC_FILES": "true",
+        "REVERSEPROXY__ROUTES__api__CLUSTERID": "api",
+        "REVERSEPROXY__ROUTES__api__MATCH__PATH": "/api/{**catch-all}",
+        "REVERSEPROXY__CLUSTERS__api__DESTINATIONS__destination1__ADDRESS": "https\u002Bhttp://shipmentsapi"
       },
       "bindings": {
         "http": {
           "scheme": "http",
           "protocol": "tcp",
           "transport": "http",
-          "targetPort": 8002,
+          "targetPort": 5000,
           "external": true
         }
       }
@@ -128,7 +137,7 @@
           "scheme": "http",
           "protocol": "tcp",
           "transport": "http",
-          "targetPort": 8003
+          "targetPort": 8000
         }
       }
     }
