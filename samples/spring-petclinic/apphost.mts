@@ -73,6 +73,7 @@ if (isRunMode) {
 // Browser telemetry: the Angular dev server gets the dashboard's OTLP/HTTP endpoint and API key, and relays the
 // browser's same-origin POST /otlp/v1/traces requests to it (see frontend/proxy.conf.cjs). /api is proxied same-origin
 // too, so the browser's traceparent header reaches Spring and one click is one trace.
+// When published, the front end becomes its own static website served by YARP, which proxies /api to the API.
 await builder.addJavaScriptApp("frontend", "./frontend", { runScriptName: "start" })
   .withHttpEndpoint({ targetPort: 4200 })
   .withEnvironment("PETCLINIC_API_URL", api.getEndpoint("http").property(EndpointProperty.Url))
@@ -83,6 +84,7 @@ await builder.addJavaScriptApp("frontend", "./frontend", { runScriptName: "start
   .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
   .withUrlForEndpoint("http", async (url) => {
     url.displayText = "Front desk";
-  });
+  })
+  .publishAsStaticWebsite({ apiPath: "/api", apiTarget: api, outputPath: "dist/frontend/browser" });
 
 await builder.build().run();

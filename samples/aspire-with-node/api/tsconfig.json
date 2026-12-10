@@ -1,6 +1,9 @@
 {
-  "extends": "../tsconfig.json",
   "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,

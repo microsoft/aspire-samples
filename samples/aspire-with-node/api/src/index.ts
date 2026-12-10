@@ -1,10 +1,9 @@
 /**
  * Fleet Weather API: scores delivery routes for weather risk and recommends go / delay / reroute.
  *
- * Express 5 runs on tsx; instrumentation.ts is preloaded through NODE_OPTIONS (see apphost.mts).
+ * Express 5 runs on tsx; the `start` script preloads instrumentation.ts. When published, build.mjs
+ * bundles both into dist/server.cjs.
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { trace } from '@opentelemetry/api';
 import { apiReference } from '@scalar/express-api-reference';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
@@ -192,15 +191,10 @@ app.get('/reference', (_req, res) => {
   res.redirect(301, '/scalar');
 });
 
-// In publish mode the frontend build is copied into ./static (publishWithContainerFiles in apphost.mts).
-const staticDir = join(import.meta.dirname, '..', 'static');
-if (existsSync(staticDir)) {
-  app.use(express.static(staticDir));
-} else {
-  app.get('/', (_req, res) => {
-    res.redirect('/scalar');
-  });
-}
+// In publish mode the frontend is its own static website (publishAsStaticWebsite in apphost.mts).
+app.get('/', (_req, res) => {
+  res.redirect('/scalar');
+});
 
 const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof UpstreamError) {

@@ -36,6 +36,8 @@ flowchart LR
 - `withUrl` links to **API reference (Scalar)** and **OpenAPI JSON**, and friendly **API** and **Front desk** link names
 - `withHttpCommand` buttons, **Seed sample visits** and **Simulate clinic traffic**, backed by run-mode-only endpoints
 - `withOtlpExporter(OtlpProtocol.HttpProtobuf)` so the Angular dev server can forward browser spans to the dashboard
+- `publishAsStaticWebsite` so the published front desk is its own static website, served by YARP, that proxies
+  `/api` to the API (`outputPath` points at Angular's `dist/frontend/browser`)
 - Domain spans, a domain meter, and Logback logs with key-value attributes, all correlated in the dashboard
 - A TypeScript AppHost orchestrating Java, TypeScript, and a container resource
 

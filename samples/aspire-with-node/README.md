@@ -30,7 +30,9 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Browser -->|SPA + /api/*| Express[Express API<br/>serves ./static build output + API]
+    Browser -->|SPA| Site[frontend<br/>YARP static website]
+    Browser -->|/api/*| Site
+    Site -. proxy .-> Express[Express API<br/>node dist/server.cjs]
     Express --> OpenMeteo[Open-Meteo<br/>external service]
     Browser -. map & radar tiles .-> Tiles[Esri / OSM<br/>RainViewer]
 ```
@@ -38,18 +40,21 @@ flowchart LR
 ## What this demonstrates
 
 - **addExternalService + withHttpHealthCheck**: model the third-party Open-Meteo API as a first-class Aspire resource with a health check surfaced on the dashboard.
-- **addNodeApp**: run the TypeScript Express API directly with `tsx`, and preload the OpenTelemetry SDK with `NODE_OPTIONS=--import tsx --import ./src/instrumentation.ts`.
+- **addJavaScriptApp**: run the TypeScript Express API through its `start` script, which uses `tsx` and preloads the OpenTelemetry SDK with `--import ./src/instrumentation.ts`.
 - **withOtlpExporter(OtlpProtocol.HttpProtobuf)**: send the API's and the browser's telemetry to the dashboard over OTLP/HTTP.
 - **withHttpHealthCheck / waitFor**: the frontend starts once the API's `/health` endpoint reports healthy.
 - **withUrl / withUrlForEndpoint**: label the dashboard links **API**, **API reference (Scalar)**, **OpenAPI JSON** and **Dispatch board**.
 - **withHttpCommand**: an **Assess all routes** button on the `api` resource that scores the whole fleet and shows the JSON summary.
 - **addViteApp + withReference**: run the React + Vite frontend with hot module replacement, proxying `/api` to the API.
-- **publishWithContainerFiles**: bundle the Vite build output into the API container so a single container serves both the SPA and the API in publish mode.
+- **withBrowserLogs** (experimental): add a `frontend-browser-logs` resource that opens a tracked browser and streams its console and network events to the dashboard.
+- **publishAsNodeServer**: publish the API as a standalone Node.js server. `npm run build` bundles it into `dist/server.cjs` (see `api/build.mjs`), and the container runs that one file with no `node_modules`.
+- **publishAsStaticWebsite**: publish the frontend as its own static website, served by YARP, that proxies `/api` to the API.
 
 ## Prerequisites
 
 - [Aspire development environment](https://aspire.dev/get-started/prerequisites/)
 - [Node.js](https://nodejs.org) - version 20.19+, 22.13+, or 24+ (see the `engines` field in `package.json`)
+- Microsoft Edge or Google Chrome, for the optional browser logs
 
 ## Running the app
 
@@ -101,6 +106,7 @@ A route is **rerouted** when any leg has a severe wind, snow or icing hazard, be
 - `open-meteo` is an external service resource with its own health check.
 - The `api` resource links to **API**, **API reference (Scalar)** and **OpenAPI JSON**. Run **Assess all routes** from its actions to score the whole fleet. The command result is a JSON summary, for example `{"windowHours":24,"totals":{"go":2,"delay":2,"reroute":1},"routes":[...]}`.
 - The `frontend` resource links to the **Dispatch board**.
+- The `frontend-browser-logs` resource is experimental. Run its **Open tracked browser** command to open the board in an Aspire-managed Edge or Chrome session; the page's console messages, errors and network requests stream to that resource's console logs. **Capture screenshot** attaches a screenshot of the session to the command result.
 
 ### Traces
 
@@ -149,7 +155,7 @@ Open **API reference (Scalar)** on the `api` resource. The OpenAPI document (`ap
 
 ## OpenTelemetry setup
 
-- **API**: `api/src/instrumentation.ts` starts the Node.js SDK with OTLP/HTTP (protobuf) exporters for traces, metrics and logs, plus the HTTP, Express, pino and runtime instrumentations. The Open-Meteo client (`api/src/openMeteo.ts`) uses `node:https` rather than `fetch` so that concurrent calls on a cold connection pool still get their own client spans under the right `assess leg`. The AppHost preloads it through `NODE_OPTIONS`, and it registers the `import-in-the-middle` loader hook so that Express and pino can be patched when they're imported from ES modules. OTLP/HTTP is used because the gRPC exporter doesn't trust the dashboard's local development certificate. The domain tracer and meter live in `api/src/telemetry.ts`.
+- **API**: `api/src/instrumentation.ts` starts the Node.js SDK with OTLP/HTTP (protobuf) exporters for traces, metrics and logs, plus the HTTP, Express, pino and runtime instrumentations. The Open-Meteo client (`api/src/openMeteo.ts`) uses `node:https` rather than `fetch` so that concurrent calls on a cold connection pool still get their own client spans under the right `assess leg`. The API's `start` script preloads it, and it registers the `import-in-the-middle` loader hook so that Express and pino can be patched when they're imported from ES modules. The published bundle has no `node_modules` to patch at runtime, so `api/build.mjs` uses the community [opentelemetry-esbuild-plugin-node](https://github.com/DrewCorlin/opentelemetry-node-bundler-plugins) plugin to apply the Express and pino instrumentations at build time, and builds CommonJS so the HTTP instrumentation's `require` hooks still work. The plugin only recognizes POSIX paths, so a bundle built on Windows runs without Express and pino telemetry; the published container builds it on Linux. OTLP/HTTP is used because the gRPC exporter doesn't trust the dashboard's local development certificate. The domain tracer and meter live in `api/src/telemetry.ts`.
 - **Browser**: `frontend/src/telemetry.ts` registers the web tracer with document-load and fetch instrumentation, and `frontend/src/lib/tracing.ts` wraps UI actions in spans. In run mode the Vite resource receives the dashboard's OTLP/HTTP endpoint (`ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL` in `aspire.config.json`) and API key. The browser posts spans to the same-origin `/otlp/v1/traces` path, and the Vite dev server relays only those requests to the dashboard, adding the API key server-side (see `frontend/vite.config.ts`). Because `/api` is also same-origin, the fetch instrumentation adds `traceparent` without CORS. Browser telemetry is run-mode only: production builds don't include the SDK.
 
 ## Attributions
@@ -170,7 +176,7 @@ This sample is built to run and inspect locally. The API validates input at the 
 - **Route details are recorded in telemetry and sent to Open-Meteo.** Custom route and stop names appear in span attributes (`fleetweather.route.name`, `fleetweather.leg.from`/`to`) and structured logs, and every leg's coordinates appear in the Open-Meteo client span URLs and are sent to Open-Meteo. Treat them as user data: before deploying, drop or redact them from telemetry if your routes are sensitive, and set retention and access for your telemetry backend accordingly.
 - **The browser telemetry relay is for local development only.** With `aspire run`, the Vite dev server adds the dashboard's OTLP API key to the trace exports it relays. Don't expose the dev server to other machines, and don't reuse this relay in production; send browser telemetry to an authenticated collector instead.
 - **The API reference is public once deployed.** `/scalar` and `/openapi.json` are served without authentication, and the Scalar page loads a pinned `@scalar/api-reference` script from jsDelivr. Before deploying, turn them off outside development or put them behind authentication, and self-host the script if you can't load third-party code.
-- **No response hardening headers in publish mode.** The API serves the SPA without a Content Security Policy, `X-Content-Type-Options` or `frame-ancestors`. Before deploying, add them (for example with [helmet](https://helmetjs.github.io)), allowing the Esri, OpenStreetMap and RainViewer tile hosts the map needs, and jsDelivr if you keep `/scalar`.
+- **No response hardening headers in publish mode.** The static website and the API add no Content Security Policy, `X-Content-Type-Options` or `frame-ancestors` headers. Before deploying, add them (for example with YARP response transforms on the static website and [helmet](https://helmetjs.github.io) on the API), allowing the Esri, OpenStreetMap and RainViewer tile hosts the map needs, and jsDelivr if you keep `/scalar`.
 - **Map and radar tiles come straight from third parties.** The browser loads tiles directly from Esri, OpenStreetMap and RainViewer, which see each user's IP address and map viewport. Before deploying, check each provider's usage policy and mention them in your privacy notice, or serve tiles through your own proxy.
 
 For production applications, see the [Node.js security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices), [Express security best practices](https://expressjs.com/en/advanced/best-practice-security.html), and the [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/).

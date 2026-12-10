@@ -1,9 +1,9 @@
 /**
  * OpenTelemetry bootstrap for the API.
  *
- * Preload this module before the app (`node --import ./src/instrumentation.ts`; the AppHost
- * sets NODE_OPTIONS) so the instrumentations can patch http, Express and pino before
- * `index.ts` imports them.
+ * Preload this module before the app (`tsx --import ./src/instrumentation.ts`; see the `start`
+ * script) so the instrumentations can patch http, Express and pino before `index.ts` imports them.
+ * The published bundle imports it first instead (see build.mjs).
  *
  * Aspire injects OTEL_EXPORTER_OTLP_ENDPOINT / _HEADERS / _PROTOCOL and OTEL_SERVICE_NAME.
  * The AppHost asks for OTLP over HTTP/protobuf: the gRPC exporter (@grpc/grpc-js) ignores
@@ -27,7 +27,11 @@ import { NodeSDK } from '@opentelemetry/sdk-node';
 if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
   // The app imports Express, pino and node:http(s) as ES modules, which bypasses require()
   // patching. The import-in-the-middle loader hook lets the instrumentations patch them.
-  register('@opentelemetry/instrumentation/hook.mjs', import.meta.url);
+  // The published bundle (build.mjs) is CommonJS with no import.meta.url: require() hooks patch
+  // node:http(s) there, and Express and pino were patched at build time, so it skips the hook.
+  if (import.meta.url) {
+    register('@opentelemetry/instrumentation/hook.mjs', import.meta.url);
+  }
 
   const sdk = new NodeSDK({
     traceExporter: new OTLPTraceExporter(),
