@@ -51,7 +51,7 @@ var catalogMigrations = catalogService.AddEFMigrations("catalog-migrations")
     .WithReference(catalogDb)
     .WaitFor(catalogDb)
     .RunDatabaseUpdateOnStart()
-    .PublishAsMigrationBundle(publishContainer: true);
+    .PublishAsMigrationBundle(publishContainer: true, baseImage: "mcr.microsoft.com/dotnet/aspnet:11.0");
 
 catalogService.WaitForCompletion(catalogMigrations);
 
