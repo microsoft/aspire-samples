@@ -24,7 +24,7 @@
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
     <PackageReference Include="Microsoft.OpenApi" Version="3.11.1" />
-    <PackageReference Include="Scalar.AspNetCore" Version="3.4.1" />
+    <PackageReference Include="Scalar.AspNetCore" Version="3.4.2" />
   </ItemGroup>
 
 </Project>
