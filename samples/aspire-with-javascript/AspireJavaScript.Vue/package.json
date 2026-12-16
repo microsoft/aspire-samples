@@ -16,14 +16,14 @@
     "format": "prettier --write src/"
   },
   "dependencies": {
-    "@fontsource-variable/outfit": "5.3.0",
-    "@lucide/vue": "1.75.0",
+    "@fontsource-variable/outfit": "5.3.1",
+    "@lucide/vue": "1.89.0",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/core": "^3.1.1",
-    "@opentelemetry/exporter-trace-otlp-proto": "^0.301.2",
-    "@opentelemetry/instrumentation": "^0.301.2",
-    "@opentelemetry/instrumentation-document-load": "^0.70.1",
-    "@opentelemetry/instrumentation-fetch": "^0.301.2",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/instrumentation": "^0.302.0",
+    "@opentelemetry/instrumentation-document-load": "^0.71.1",
+    "@opentelemetry/instrumentation-fetch": "^0.302.0",
     "@opentelemetry/resources": "^3.1.1",
     "@opentelemetry/sdk-trace": "^3.1.1",
     "vue": "^3.5.41"
@@ -38,11 +38,11 @@
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
-    "npm-run-all2": "^9.0.4",
-    "prettier": "^3.10.1",
+    "npm-run-all2": "^9.1.0",
+    "prettier": "^3.10.2",
     "typescript": "~6.0.3",
     "vite": "^8.2.1",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.1"
   },
   "overrides": {
     "postcss": "8.5.23"
