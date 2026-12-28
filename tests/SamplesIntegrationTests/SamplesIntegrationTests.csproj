@@ -30,7 +30,7 @@
 
     <PackageReference Include="GitHubActionsTestLogger" Version="3.0.6" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.0.1" />
-    <PackageReference Include="MartinCostello.Logging.XUnit" Version="0.7.1" />
+    <PackageReference Include="MartinCostello.Logging.XUnit" Version="0.7.2" />
   </ItemGroup>
 
   <ItemGroup>
